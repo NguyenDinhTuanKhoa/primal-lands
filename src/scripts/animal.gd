@@ -5,8 +5,7 @@ extends CharacterBody2D
 ## Đã thuần hoá thì quanh quẩn quanh "nhà" — nên rào lại để bóng đêm không ăn thịt.
 
 enum State { WILD, TAMED }
-
-const MAX_HP := 34.0
+ # hello
 const WANDER_SPEED := 26.0
 const FLEE_SPEED := 70.0
 const FLEE_RANGE := 78.0          # chỉ bỏ chạy khi người chơi tới khá gần -> vẫn bấm E kịp
