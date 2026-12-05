@@ -8,6 +8,8 @@
 [ext_resource type="Texture2D" uid="uid://c01k0yb707ihk" path="res://assets/ground.png" id="3_3ubp5"]
 [ext_resource type="Script" uid="uid://cjk8nronimk5r" path="res://addons/TileMapDual/tile_map_dual.gd" id="4_3f04b"]
 [ext_resource type="PackedScene" uid="uid://bu2qp8q7o4y04" path="res://scenes/Player.tscn" id="5_0r3e3"]
+[ext_resource type="Resource" path="res://resources/res_rock.tres" id="6_rock"]
+[ext_resource type="Resource" path="res://resources/res_bush.tres" id="7_bush"]
 
 [sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_b2v0n"]
 texture = ExtResource("3_3ubp5")
@@ -128,10 +130,10 @@ player_scene = ExtResource("5_0r3e3")
 script = ExtResource("1_k7lwj")
 tilemap_layer = NodePath("../TileMapDual")
 entity_container = NodePath("../EntityContainer")
-entity_types = Array[ExtResource("2_3ubp5")]([ExtResource("3_3f04b")])
+entity_types = Array[ExtResource("2_3ubp5")]([ExtResource("3_3f04b"), ExtResource("6_rock"), ExtResource("7_bush")])
 
 [node name="TileMapDual" type="TileMapLayer" parent="." unique_id=711120560]
-material = ExtResource("2_sjff8")
+z_index = -2
 tile_set = SubResource("TileSet_0i8vi")
 script = ExtResource("4_3f04b")
 godot_4_3_compatibility = false

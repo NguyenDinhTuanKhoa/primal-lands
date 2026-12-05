@@ -1,0 +1,277 @@
+class_name Enemy
+extends CharacterBody2D
+
+## Bóng đêm: chỉ xuất hiện ban đêm, đuổi theo người chơi, sợ lửa trại.
+
+const MAX_HP := 22.0
+const SPEED := 66.0
+const DAMAGE := 9.0
+const ATTACK_RANGE := 42.0
+const ATTACK_COOLDOWN := 1.25
+const AGGRO_RANGE := 460.0
+const FIRE_PANIC_RANGE := 205.0   # vào gần lửa là bị thiêu
+const FIRE_BURN_DPS := 9.0
+const KNOCKBACK := 170.0
+const WALL_DAMAGE := 22.0         # mỗi cú đập (rào 90 máu -> ~5 giây)
+
+var hp := MAX_HP
+var _dead := false
+var _attack_timer := 0.0
+var _knockback := Vector2.ZERO
+var _hit_flash := 0.0
+var _walk_t := 0.0
+
+var _sprite: Sprite2D
+var _bar_bg: ColorRect
+var _bar_fill: ColorRect
+
+
+func _ready() -> void:
+	add_to_group("enemy")
+	collision_layer = 4      # tầng riêng, không đụng người chơi
+	collision_mask = 8       # xuyên cây đá, nhưng bị hàng rào chặn lại
+	z_index = 3
+	_build_visual()
+	_build_collision()
+
+
+## Phải có hình va chạm thì Area2D của người chơi mới "thấy" được bóng đêm
+## (nếu không sẽ không bao giờ chọn được mục tiêu để đánh).
+func _build_collision() -> void:
+	var shape := CollisionShape2D.new()
+	shape.name = "CollisionShape2D"
+	shape.position = Vector2(0, -10)
+	var circle := CircleShape2D.new()
+	circle.radius = 13.0
+	shape.shape = circle
+	add_child(shape)
+
+
+func _build_visual() -> void:
+	VFX.add_drop_shadow(self, Vector2(24, 11), Vector2(0, 2))
+
+	_sprite = Sprite2D.new()
+	_sprite.name = "Sprite2D"
+	_sprite.texture = load("res://assets/enemy_shadow.png")
+	_sprite.offset = Vector2(0, -22)
+	add_child(_sprite)
+
+	_bar_bg = ColorRect.new()
+	_bar_bg.color = Color(0, 0, 0, 0.7)
+	_bar_bg.position = Vector2(-17, -50)
+	_bar_bg.size = Vector2(34, 5)
+	_bar_bg.visible = false
+	add_child(_bar_bg)
+
+	_bar_fill = ColorRect.new()
+	_bar_fill.color = Color("d84a4a")
+	_bar_fill.position = Vector2(-16, -49)
+	_bar_fill.size = Vector2(32, 3)
+	_bar_fill.visible = false
+	add_child(_bar_fill)
+
+
+func _physics_process(delta: float) -> void:
+	if _dead:
+		return
+
+	_attack_timer -= delta
+	_hit_flash = maxf(0.0, _hit_flash - delta)
+	_sprite.modulate = Color(2.2, 1.5, 1.5) if _hit_flash > 0.0 else Color.WHITE
+
+	var player := _nearest_target()
+	if player == null:
+		return
+
+	var to_player := player.global_position - global_position
+	var dist := to_player.length()
+
+	# sợ và bị thiêu khi lại gần lửa trại
+	var fire := _nearest_fire()
+	var fleeing := false
+	if fire != null and global_position.distance_to(fire.global_position) < FIRE_PANIC_RANGE:
+		fleeing = true
+		_burn(FIRE_BURN_DPS * delta)
+
+	var dir := Vector2.ZERO
+	if fleeing:
+		dir = (global_position - fire.global_position).normalized()
+	elif dist < AGGRO_RANGE:
+		if dist > ATTACK_RANGE * 0.85:
+			dir = to_player.normalized()
+		elif _attack_timer <= 0.0:
+			_attack(player)
+
+	_knockback = _knockback.lerp(Vector2.ZERO, clampf(delta * 7.0, 0.0, 1.0))
+	velocity = dir * SPEED + _knockback
+	move_and_slide()
+
+	# bị hàng rào chặn thì đập rào thay vì đứng nhìn
+	if dir != Vector2.ZERO:
+		_attack_blocking_wall()
+
+	if absf(dir.x) > 0.05:
+		_sprite.flip_h = dir.x < 0
+
+	# Hiệu ứng bồng bềnh và nghiêng theo hướng lướt
+	_walk_t += delta * (7.5 if dir != Vector2.ZERO else 3.2)
+	_sprite.position.y = sin(_walk_t) * 2.5
+	_sprite.rotation = lerpf(_sprite.rotation, dir.x * 0.14, clampf(delta * 10.0, 0.0, 1.0))
+
+
+## Đập rào theo nhịp (không phải mỗi khung hình) để hiệu ứng rung còn thấy được.
+func _attack_blocking_wall() -> void:
+	if _attack_timer > 0.0:
+		return
+	for i in get_slide_collision_count():
+		var other = get_slide_collision(i).get_collider()
+		if other and other.has_method("damage"):
+			_attack_timer = ATTACK_COOLDOWN
+			other.damage(WALL_DAMAGE)
+			return
+
+
+func _attack(player: Node2D) -> void:
+	_attack_timer = ATTACK_COOLDOWN
+	# vật nuôi cũng là mồi — nên mới cần rào chuồng
+	if player is Animal:
+		player.hurt(DAMAGE * 0.75, global_position)
+	else:
+		GameState.hurt(DAMAGE, "Bóng đêm cào trúng bạn!")
+
+	var tw := create_tween()
+	tw.tween_property(_sprite, "position", Vector2(0, -14), 0.07)
+	tw.tween_property(_sprite, "position", Vector2.ZERO, 0.14)
+
+
+func _burn(amount: float) -> void:
+	# thiêu không gây choáng, chỉ trừ máu
+	hp -= amount
+	_update_bar()
+	if hp <= 0.0:
+		_die()
+
+
+func hurt(amount: float, from_position: Vector2) -> void:
+	if _dead:
+		return
+	hp -= amount
+	_hit_flash = 0.13
+	_knockback = (global_position - from_position).normalized() * KNOCKBACK
+	EventBus.play_sfx_2d.emit(load("res://assets/sfx_hit.wav"), global_position, 1.25, -3.0)
+	VFX.spawn_burst(get_parent(), global_position + Vector2(0, -14), Color(0.55, 0.35, 0.80, 0.9), 7, 90.0, 0.8, 120.0)
+	_update_bar()
+	if hp <= 0.0:
+		_die()
+
+
+func _update_bar() -> void:
+	if not _bar_fill:
+		return
+	var ratio := clampf(hp / MAX_HP, 0.0, 1.0)
+	_bar_fill.size.x = 32.0 * ratio
+	var show := hp < MAX_HP
+	_bar_bg.visible = show
+	_bar_fill.visible = show
+
+
+func _die() -> void:
+	if _dead:
+		return
+	_dead = true
+	remove_from_group("enemy")
+	collision_layer = 0
+	EventBus.play_sfx_2d.emit(load("res://assets/sfx_hurt.wav"), global_position, 0.7, -6.0)
+
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(self, "modulate:a", 0.0, 0.45)
+	tw.tween_property(_sprite, "scale", Vector2(1.4, 0.5), 0.45)
+	tw.tween_property(_sprite, "position", Vector2(0, -6), 0.45)
+	tw.chain().tween_callback(queue_free)
+
+
+func is_dead() -> bool:
+	return _dead
+
+
+func despawn_at_dawn() -> void:
+	if _dead:
+		return
+	_dead = true
+	remove_from_group("enemy")
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(self, "modulate:a", 0.0, 0.5)
+	tw.tween_property(_sprite, "position", Vector2(0, 18), 0.5)
+	tw.chain().tween_callback(queue_free)
+
+
+func _nearest_player() -> Node2D:
+	var best: Node2D = null
+	var best_d := INF
+	for p in get_tree().get_nodes_in_group("player"):
+		if not is_instance_valid(p):
+			continue
+		var d := global_position.distance_squared_to(p.global_position)
+		if d < best_d:
+			best_d = d
+			best = p
+	return best
+
+
+## Mục tiêu gần nhất: người chơi hoặc vật nuôi đã thuần hoá.
+func _nearest_target() -> Node2D:
+	var best := _nearest_player()
+	var best_d := INF if best == null else global_position.distance_squared_to(best.global_position)
+
+	for a in get_tree().get_nodes_in_group("animal"):
+		if not is_instance_valid(a) or not a.is_tamed():
+			continue
+		var d := global_position.distance_squared_to(a.global_position)
+		if d < best_d:
+			best_d = d
+			best = a
+	return best
+
+
+func _nearest_fire() -> Node2D:
+	var best: Node2D = null
+	var best_d := INF
+	for f in get_tree().get_nodes_in_group("fire"):
+		if not is_instance_valid(f):
+			continue
+		var d := global_position.distance_squared_to(f.global_position)
+		if d < best_d:
+			best_d = d
+			best = f
+	return best
+
+
+# --- Giao diện tương tác chung ----------------------------------------------
+
+func get_prompt() -> String:
+	if _dead:
+		return ""
+	return "E — Đánh Bóng Đêm   ·   %d/%d máu" % [int(ceil(hp)), int(MAX_HP)]
+
+
+func interact(player: Node2D) -> void:
+	if _dead:
+		return
+	var dmg := 1.0
+	if GameState.count("iron_sword") > 0:
+		dmg = 7.0
+	elif GameState.count("dino_spear") > 0:
+		dmg = 6.0
+	elif GameState.count("spear") > 0 or GameState.count("iron_axe") > 0:
+		dmg = 4.0
+	elif GameState.has_axe():
+		dmg = 2.0
+	hurt(dmg, player.global_position)
+
+
+func set_highlight(on: bool) -> void:
+	if _dead or not _sprite:
+		return
+	_sprite.scale = Vector2(1.14, 1.14) if on else Vector2(1.0, 1.0)

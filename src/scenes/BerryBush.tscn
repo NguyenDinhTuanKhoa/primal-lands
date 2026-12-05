@@ -1,0 +1,29 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/resource_node.gd" id="1_res"]
+[ext_resource type="Texture2D" path="res://assets/berry_bush.png" id="2_bush"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_bush"]
+radius = 12.0
+
+[node name="BerryBush" type="StaticBody2D"]
+collision_layer = 2
+collision_mask = 0
+script = ExtResource("1_res")
+item_id = "berry"
+max_hits = 2
+drop_amount = 2
+display_name = "Bụi quả"
+hit_sound = "res://assets/sfx_chop.wav"
+leafy = true
+bonus_item = "seed"
+bonus_chance = 0.45
+bonus_amount = 1
+
+[node name="Sprite2D" type="Sprite2D" parent="."]
+texture = ExtResource("2_bush")
+offset = Vector2(0, -22)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+position = Vector2(0, -8)
+shape = SubResource("CircleShape2D_bush")

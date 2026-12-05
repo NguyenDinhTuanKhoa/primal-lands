@@ -528,11 +528,14 @@ properties/2/spawn = true
 properties/2/replication_mode = 1
 
 [node name="Player" type="CharacterBody2D" unique_id=937704250]
+collision_mask = 9
 script = ExtResource("1_v6fml")
 sfx_footstep = ExtResource("2_3li8b")
 
 [node name="Camera2D" type="Camera2D" parent="." unique_id=1171311435]
 zoom = Vector2(2, 2)
+position_smoothing_enabled = true
+position_smoothing_speed = 8.5
 
 [node name="Sprite2D" type="Sprite2D" parent="." unique_id=905344730]
 

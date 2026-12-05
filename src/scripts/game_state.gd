@@ -1,0 +1,397 @@
+extends Node
+
+## Trạng thái sống còn của người chơi: máu, đói, ấm + túi đồ.
+## Chỉ tồn tại một bản (autoload) nên HUD và Player đọc chung.
+
+signal stats_changed
+signal inventory_changed
+signal message_requested(text: String, color: Color)
+signal player_died
+signal game_won
+signal ate_food(food_name: String)
+signal crafted(id: String)
+signal tamed_animal(species: String)
+signal hotbar_changed(index: int)
+signal build_item_changed(id: String)
+
+const MAX_HEALTH := 100.0
+const MAX_HUNGER := 100.0
+const MAX_WARMTH := 100.0
+
+# --- Cân bằng độ khó ---------------------------------------------------------
+const HUNGER_DRAIN := 0.60          # mỗi giây
+const WARMTH_DRAIN_NIGHT := 2.45    # mỗi giây khi đêm và không có lửa
+const TORCH_WARMTH_MULT := 0.55     # cầm đuốc giảm một nửa tốc độ mất ấm
+const WARMTH_REGEN_FIRE := 11.0     # mỗi giây khi đứng gần lửa
+const WARMTH_REGEN_DAY := 2.2       # mỗi giây ban ngày
+const STARVE_DAMAGE := 1.4          # máu/giây khi đói = 0
+const FREEZE_DAMAGE := 2.2          # máu/giây khi ấm = 0
+const SPRINT_HUNGER_MULT := 2.2
+
+var health := MAX_HEALTH
+var hunger := 80.0
+var warmth := MAX_WARMTH
+
+var inventory := {}          # id -> số lượng
+var nights_survived := 0
+var has_built_fire := false
+var has_farm := false
+var has_animal := false
+var animals_tamed := 0
+
+var active := false          # chỉ tick khi đang trong màn chơi
+var is_dead := false
+var has_won := false
+var near_fire := false
+var in_shelter := false      # đang đứng trong nhà có sàn + tường che chắn
+var is_raining := false      # trời đang mưa rào
+var sprinting := false
+var load_on_start := false   # cờ một lần: lần vào World tới thì nạp file lưu
+var selected_slot := 5       # mặc định trỏ vào Rìu đá trên hotbar (ItemDB.HOTBAR[5])
+var build_item := ""         # công trình đang chọn để đặt bằng chuột
+
+var _damage_cooldown := 0.0
+
+
+func _ready() -> void:
+	tamed_animal.connect(_on_tamed_animal)
+
+
+func _on_tamed_animal(_species: String) -> void:
+	has_animal = true
+	animals_tamed += 1
+
+
+func _process(delta: float) -> void:
+	if not active or is_dead or has_won:
+		return
+
+	var drain := HUNGER_DRAIN * (SPRINT_HUNGER_MULT if sprinting else 1.0)
+	hunger = maxf(0.0, hunger - drain * delta)
+
+	if TimeManager.is_night:
+		if near_fire:
+			warmth = minf(MAX_WARMTH, warmth + WARMTH_REGEN_FIRE * delta)
+		else:
+			var mult := TORCH_WARMTH_MULT if count("torch") > 0 else 1.0
+			if count("wool_coat") > 0:
+				mult *= 0.50   # Áo choàng lông cừu giảm một nửa mất ấm
+			if in_shelter:
+				mult *= 0.25   # trong nhà chắn gió lạnh: giảm 75% tốc độ mất ấm
+			elif is_raining:
+				mult *= 1.25   # dầm mưa ngoài trời lạnh nhanh hơn
+			warmth = maxf(0.0, warmth - WARMTH_DRAIN_NIGHT * mult * delta)
+	else:
+		if near_fire:
+			warmth = minf(MAX_WARMTH, warmth + WARMTH_REGEN_FIRE * delta)
+		else:
+			warmth = minf(MAX_WARMTH, warmth + WARMTH_REGEN_DAY * delta)
+
+	_damage_cooldown -= delta
+	if hunger <= 0.0:
+		_apply_damage(STARVE_DAMAGE * delta, "Bạn đang chết đói...")
+	if warmth <= 0.0:
+		_apply_damage(FREEZE_DAMAGE * delta, "Bạn chết cóng...")
+
+	stats_changed.emit()
+
+
+func _apply_damage(amount: float, reason: String) -> void:
+	if is_dead:
+		return
+	health = maxf(0.0, health - amount)
+	if health <= 0.0:
+		is_dead = true
+		active = false
+		EventBus.play_sfx.emit(_sfx("res://assets/sfx_hurt.wav"), 0.8, -2.0)
+		player_died.emit()
+	elif _damage_cooldown <= 0.0:
+		_damage_cooldown = 4.0
+		EventBus.play_sfx.emit(_sfx("res://assets/sfx_hurt.wav"), 1.0, -6.0)
+		message_requested.emit(reason, Color("ff6b6b"))
+
+
+func hurt(amount: float, reason: String = "") -> void:
+	if is_dead:
+		return
+	health = maxf(0.0, health - amount)
+	if health <= 0.0:
+		is_dead = true
+		active = false
+		player_died.emit()
+	else:
+		EventBus.play_sfx.emit(_sfx("res://assets/sfx_hurt.wav"), 1.0, -4.0)
+	stats_changed.emit()
+
+
+# --- Túi đồ ------------------------------------------------------------------
+
+func add_item(id: String, amount: int = 1) -> void:
+	inventory[id] = int(inventory.get(id, 0)) + amount
+	inventory_changed.emit()
+	# đang cầm ô khối này mà vừa có thêm -> tự bật lại chế độ đặt
+	if selected_item() == id and is_buildable(id) and build_item != id:
+		set_build_item(id)
+
+
+func remove_item(id: String, amount: int = 1) -> bool:
+	var have := int(inventory.get(id, 0))
+	if have < amount:
+		return false
+	if have == amount:
+		inventory.erase(id)
+	else:
+		inventory[id] = have - amount
+	inventory_changed.emit()
+	return true
+
+
+func count(id: String) -> int:
+	return int(inventory.get(id, 0))
+
+
+func has_axe() -> bool:
+	return count("axe") > 0 or count("iron_axe") > 0
+
+
+func selected_item() -> String:
+	if selected_slot >= 0 and selected_slot < ItemDB.HOTBAR.size():
+		return ItemDB.HOTBAR[selected_slot]
+	return ""
+
+
+func select_slot(idx: int) -> void:
+	var n := ItemDB.HOTBAR.size()
+	if n <= 0:
+		return
+	selected_slot = posmod(idx, n)
+	var item_id := selected_item()
+	if is_buildable(item_id) and count(item_id) > 0:
+		set_build_item(item_id)
+	else:
+		set_build_item("")
+	hotbar_changed.emit(selected_slot)
+
+
+func cycle_slot(step: int) -> void:
+	select_slot(selected_slot + step)
+
+
+## Đang cầm một ô khối xây dựng trên hotbar hoặc build_item (kể cả khi đã hết, vẫn phá khối được).
+func in_build_mode() -> bool:
+	return build_item != "" or is_buildable(selected_item())
+
+
+func exit_build_mode() -> void:
+	set_build_item("")
+	var axe_idx := ItemDB.HOTBAR.find("axe")
+	if axe_idx != -1:
+		select_slot(axe_idx)
+
+
+func is_buildable(id: String) -> bool:
+	return id in ["wood_floor", "house_wall", "wall", "fence_gate", "door", "bed", "chest", "furnace", "beehive", "torch_post", "campfire", "farm", "trough", "fish_pond", "beacon"]
+
+
+func set_build_item(id: String) -> void:
+	if id != "" and (not is_buildable(id) or count(id) <= 0):
+		id = ""
+	if build_item != id:
+		build_item = id
+		if id != "":
+			var hb := ItemDB.HOTBAR.find(id)
+			if hb != -1 and hb != selected_slot:
+				selected_slot = hb
+				hotbar_changed.emit(selected_slot)
+		build_item_changed.emit(build_item)
+
+
+func cycle_build_item() -> void:
+	var owned: Array[String] = []
+	for id in ["wood_floor", "house_wall", "wall", "fence_gate", "door", "bed", "chest", "furnace", "beehive", "torch_post", "campfire", "farm", "trough", "fish_pond", "beacon"]:
+		if count(id) > 0:
+			owned.append(id)
+	if owned.is_empty():
+		set_build_item("")
+		return
+	var idx := owned.find(build_item)
+	if idx == -1:
+		set_build_item(owned[0])
+	elif idx + 1 >= owned.size():
+		set_build_item("")
+	else:
+		set_build_item(owned[idx + 1])
+
+
+func can_afford(cost: Dictionary) -> bool:
+	for id in cost.keys():
+		if count(id) < int(cost[id]):
+			return false
+	return true
+
+
+func pay(cost: Dictionary) -> bool:
+	if not can_afford(cost):
+		return false
+	for id in cost.keys():
+		remove_item(id, int(cost[id]))
+	return true
+
+
+func craft(id: String, auto_place: bool = true) -> bool:
+	var recipe: Dictionary = ItemDB.RECIPES.get(id, {})
+	if recipe.is_empty():
+		return false
+
+	var req_nights := int(recipe.get("requires_nights", 0))
+	if req_nights > 0 and nights_survived < req_nights:
+		message_requested.emit("Cần sống qua %d đêm trước đã." % req_nights, Color("ffb84d"))
+		return false
+
+	if bool(recipe.get("requires_fire", false)) and not near_fire:
+		message_requested.emit("Cần đứng gần Lửa trại đang cháy để nấu món này!", Color("ffb84d"))
+		return false
+
+	if recipe.get("unique", false) and count(id) > 0:
+		message_requested.emit("Bạn đã có %s rồi." % ItemDB.item_name(id), Color("ffb84d"))
+		return false
+
+	if not pay(recipe.get("cost", {})):
+		message_requested.emit("Không đủ nguyên liệu.", Color("ff6b6b"))
+		return false
+
+	var out_qty := int(recipe.get("amount", 1))
+	add_item(id, out_qty)
+	var hb_idx := ItemDB.HOTBAR.find(id)
+	if hb_idx != -1:
+		select_slot(hb_idx)
+	if bool(recipe.get("requires_fire", false)):
+		EventBus.play_sfx.emit(ProceduralAudio.sfx_sizzle(), 1.0, -3.0)
+	else:
+		EventBus.play_sfx.emit(_sfx("res://assets/sfx_craft.wav"), 1.0, -3.0)
+	message_requested.emit("Đã chế tạo: %s" % ItemDB.item_name(id), Color("8ee88e"))
+	if auto_place or not is_buildable(id):
+		crafted.emit(id)
+	else:
+		set_build_item(id)
+	return true
+
+
+func eat_food() -> void:
+	var food := ItemDB.best_food(inventory)
+	if food.is_empty():
+		message_requested.emit("Không có gì để ăn.", Color("ffb84d"))
+		return
+	remove_item(String(food["id"]), 1)
+	hunger = minf(MAX_HUNGER, hunger + float(food["hunger"]))
+	health = minf(MAX_HEALTH, health + float(food["health"]))
+	warmth = minf(MAX_WARMTH, warmth + float(food.get("warmth", 0.0)))
+	EventBus.play_sfx.emit(_sfx("res://assets/sfx_eat.wav"), 1.0, -2.0)
+	ate_food.emit(String(food["name"]))
+	message_requested.emit("+%d đói" % int(food["hunger"]), Color("ffd166"))
+	stats_changed.emit()
+
+
+## Giữ tên cũ cho tương thích (Q giờ ăn món no nhất đang có).
+func eat_berry() -> void:
+	eat_food()
+
+
+## Trả lại nguyên liệu khi đặt công trình thất bại.
+func refund(recipe_id: String) -> void:
+	var recipe: Dictionary = ItemDB.RECIPES.get(recipe_id, {})
+	if recipe.is_empty():
+		return
+	remove_item(recipe_id, 1)
+	var cost: Dictionary = recipe.get("cost", {})
+	for mat in cost.keys():
+		add_item(String(mat), int(cost[mat]))
+	message_requested.emit("Không đặt được ở đây — đã trả lại nguyên liệu.", Color("ffb84d"))
+
+
+# --- Vòng đời ----------------------------------------------------------------
+
+func start_new_run() -> void:
+	health = MAX_HEALTH
+	hunger = 80.0
+	warmth = MAX_WARMTH
+	inventory = {}
+	nights_survived = 0
+	has_built_fire = false
+	has_farm = false
+	has_animal = false
+	animals_tamed = 0
+	is_dead = false
+	has_won = false
+	near_fire = false
+	in_shelter = false
+	is_raining = false
+	sprinting = false
+	build_item = ""
+	selected_slot = maxi(0, ItemDB.HOTBAR.find("axe"))
+	active = true
+	stats_changed.emit()
+	inventory_changed.emit()
+	build_item_changed.emit("")
+
+
+func reset_to_menu() -> void:
+	active = false
+	is_dead = false
+	has_won = false
+	near_fire = false
+	in_shelter = false
+	is_raining = false
+	sprinting = false
+	build_item = ""
+	inventory = {}
+	has_built_fire = false
+	has_farm = false
+	has_animal = false
+	animals_tamed = 0
+	nights_survived = 0
+	health = MAX_HEALTH
+	hunger = 80.0
+	warmth = MAX_WARMTH
+	inventory_changed.emit()
+	stats_changed.emit()
+
+
+func on_night_passed() -> void:
+	nights_survived += 1
+
+
+func win() -> void:
+	if has_won:
+		return
+	has_won = true
+	active = false
+	game_won.emit()
+
+
+func get_objective() -> String:
+	if has_won:
+		return "Bạn đã được cứu."
+	if nights_survived >= 3:
+		return "Đốt Tín hiệu lửa (C) để gọi cứu."
+	if TimeManager.is_night:
+		if near_fire:
+			return "Đêm %d — đang sưởi ấm bên lửa. Chờ bình minh." % TimeManager.day
+		return "Đêm %d — tìm lửa trại ngay, bạn đang mất thân nhiệt!" % TimeManager.day
+	if not has_built_fire and TimeManager.day == 1:
+		return "Chế Rìu đá (C) để chặt nhanh hơn, rồi dựng Lửa trại trước khi trời tối."
+	if count("seed") > 0 and not has_farm:
+		return "Đang có hạt giống — chế Đất trồng (C) rồi gieo xuống trước mặt."
+	if not has_farm and TimeManager.day >= 2:
+		return "Dựng Đất trồng và Hàng rào để có lương thực lẫn chỗ trú qua đêm."
+	if not has_animal and TimeManager.day >= 2:
+		return "Thuần hoá một con vật (E khi đứng gần) rồi dựng Máng ăn cho nó."
+	if nights_survived < 3:
+		return "Sống sót qua đêm thứ %d. Tích thêm gỗ và đá." % (nights_survived + 1)
+	return "Dựng Tín hiệu lửa."
+
+
+func _sfx(path: String) -> AudioStream:
+	if ResourceLoader.exists(path):
+		return load(path) as AudioStream
+	return null

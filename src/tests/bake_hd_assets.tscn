@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tests/bake_hd_assets.gd" id="1_bake"]
+
+[node name="BakeHDAssets" type="Node"]
+script = ExtResource("1_bake")

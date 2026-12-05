@@ -1,0 +1,456 @@
+class_name Animal
+extends CharacterBody2D
+
+## Vật nuôi: sống hoang trong ngày, cho ăn để thuần hoá, rồi định kỳ sinh sản phẩm.
+## Đã thuần hoá thì quanh quẩn quanh "nhà" — nên rào lại để bóng đêm không ăn thịt.
+
+enum State { WILD, TAMED }
+
+const MAX_HP := 34.0
+const WANDER_SPEED := 26.0
+const FLEE_SPEED := 70.0
+const FLEE_RANGE := 78.0          # chỉ bỏ chạy khi người chơi tới khá gần -> vẫn bấm E kịp
+const LEASH_RADIUS := 92.0
+const HUNGER_MAX := 100.0
+const HUNGER_DRAIN := 0.42        # mỗi giây
+const FEED_VALUE := 46.0          # một suất ăn hồi bao nhiêu đói
+const PRODUCE_HUNGER_MIN := 42.0  # phải no hơn mức này mới sinh sản phẩm
+const PRODUCE_HUNGER_COST := 12.0
+const TROUGH_RANGE := 132.0
+const TAME_COST := 2              # số suất ăn để thuần hoá
+const HIT_FLASH_TIME := 0.14
+const FEED_ITEMS := ["fern_shoot", "berry", "crop", "veg", "carrot", "apple"]
+const LURE_RANGE := 230.0
+const LURE_SPEED := 58.0
+const GROW_ADULT_TIME := 90.0
+const BREED_COOLDOWN_TIME := 90.0
+
+@export var species := "fowl"
+@export var display_name := "Gà rừng"
+@export var product_id := "egg"
+@export var produce_time := 48.0
+
+var state: State = State.WILD
+var hp := MAX_HP
+var hunger := HUNGER_MAX
+var produce_timer := 0.0
+var home := Vector2.ZERO
+var is_baby := false
+var grow_timer := 0.0
+var _love_timer := 0.0
+var _breed_cooldown := 0.0
+var _guard_timer := 0.0
+
+var _dead := false
+var _wander_point := Vector2.ZERO
+var _wander_timer := 0.0
+var _trough_timer := 0.0
+var _speed := WANDER_SPEED
+var _hit_flash := 0.0
+var _walk_t := 0.0
+
+var _sprite: Sprite2D
+var _tex_normal: Texture2D
+
+
+func _ready() -> void:
+	add_to_group("animal")
+	collision_layer = 16     # tầng riêng cho vật nuôi
+	collision_mask = 9       # va vào cây/đá (1) và hàng rào (8) -> không xuyên gốc cây, vẫn nhốt được trong chuồng
+	z_index = 0              # dùng Y-sort của EntityContainer để đứng trước/sau cây tự nhiên
+	home = global_position
+	if species == "triceratops":
+		hp = 75.0
+	elif species == "parasaur":
+		hp = 52.0
+	_build_visual()
+	_build_collision()
+	_wander_point = home
+	_wander_timer = randf_range(0.5, 2.5)
+
+
+func _build_visual() -> void:
+	VFX.add_drop_shadow(self, Vector2(20, 9), Vector2(0, 2))
+
+	_tex_normal = load("res://assets/%s.png" % species)
+	_sprite = Sprite2D.new()
+	_sprite.name = "Sprite2D"
+	_sprite.texture = _tex_normal
+	if _tex_normal:
+		_sprite.offset = Vector2(0, -_tex_normal.get_height() * 0.5 + 2.0)
+	add_child(_sprite)
+
+
+func _build_collision() -> void:
+	# bắt buộc: không có shape thì Area2D của người chơi không phát hiện được
+	var shape := CollisionShape2D.new()
+	shape.name = "CollisionShape2D"
+	shape.position = Vector2(0, -8)
+	var circle := CircleShape2D.new()
+	circle.radius = 10.0
+	shape.shape = circle
+	add_child(shape)
+
+
+func _physics_process(delta: float) -> void:
+	if _dead:
+		return
+
+	_hit_flash = maxf(0.0, _hit_flash - delta)
+	if _sprite:
+		_sprite.modulate = Color(2.0, 1.4, 1.4) if _hit_flash > 0.0 else Color.WHITE
+		var target_sc := 0.62 if is_baby else 1.0
+		if absf(_sprite.scale.x - target_sc) > 0.02 and _hit_flash <= 0.0:
+			_sprite.scale = _sprite.scale.lerp(Vector2(target_sc, target_sc), clampf(delta * 6.0, 0.0, 1.0))
+
+	if GameState.active:
+		hunger = maxf(0.0, hunger - HUNGER_DRAIN * delta)
+		_breed_cooldown = maxf(0.0, _breed_cooldown - delta)
+		_guard_timer = maxf(0.0, _guard_timer - delta)
+		if state == State.TAMED and not is_baby and species == "triceratops" and _guard_timer <= 0.0:
+			_try_triceratops_guard()
+		if _love_timer > 0.0:
+			_love_timer = maxf(0.0, _love_timer - delta)
+			_update_breeding()
+		if is_baby:
+			grow_timer += delta
+			if grow_timer >= GROW_ADULT_TIME:
+				is_baby = false
+				grow_timer = 0.0
+				EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal(species), global_position, 1.15, -6.0)
+				GameState.message_requested.emit("%s non đã trưởng thành!" % display_name, Color("8ee88e"))
+
+	_update_production(delta)
+	_update_trough(delta)
+	_update_movement(delta)
+
+
+func _player_holding_feed() -> bool:
+	var sel := GameState.selected_item()
+	return sel in FEED_ITEMS and GameState.count(sel) > 0
+
+
+func _find_love_mate() -> Animal:
+	if _love_timer <= 0.0 or is_baby or state != State.TAMED:
+		return null
+	for a in get_tree().get_nodes_in_group("animal"):
+		if a == self or not is_instance_valid(a) or not (a is Animal):
+			continue
+		var other := a as Animal
+		if other.is_dead() or other.is_baby or other.species != species or other._love_timer <= 0.0:
+			continue
+		if global_position.distance_to(other.global_position) < 130.0:
+			return other
+	return null
+
+
+func _update_breeding() -> void:
+	var mate := _find_love_mate()
+	if mate == null:
+		return
+	if global_position.distance_to(mate.global_position) <= 46.0:
+		_love_timer = 0.0
+		mate._love_timer = 0.0
+		_breed_cooldown = BREED_COOLDOWN_TIME
+		mate._breed_cooldown = BREED_COOLDOWN_TIME
+		if get_tree().get_nodes_in_group("animal").size() >= 14:
+			return
+		var world := get_tree().get_first_node_in_group("world")
+		if world and world.has_method("_spawn_animal"):
+			var mid := (global_position + mate.global_position) * 0.5
+			var baby: Animal = world._spawn_animal(mid, species)
+			baby.state = State.TAMED
+			baby.is_baby = true
+			baby.home = home
+			if baby._sprite:
+				baby._sprite.scale = Vector2(0.62, 0.62)
+			GameState.tamed_animal.emit(species)
+			VFX.spawn_floating_text(get_parent(), mid, "♥ %s non!" % display_name, Color("ff85a2"))
+			EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal(species), mid, 1.35, -4.0)
+
+
+func _try_triceratops_guard() -> void:
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if not is_instance_valid(e) or not (e is Enemy):
+			continue
+		var foe := e as Enemy
+		if foe.is_dead():
+			continue
+		if global_position.distance_to(foe.global_position) < 145.0:
+			_guard_timer = 1.6
+			foe.hurt(10.0, global_position)
+			EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal("triceratops"), global_position, 1.0, -4.0)
+			if _sprite:
+				var tw := create_tween()
+				tw.tween_property(_sprite, "scale", Vector2(1.18, 0.88), 0.08)
+				tw.tween_property(_sprite, "scale", Vector2.ONE, 0.14)
+			return
+
+
+func _update_movement(delta: float) -> void:
+	var dir := Vector2.ZERO
+	var player := _nearest_player()
+	var mate := _find_love_mate()
+
+	if state == State.WILD and species != "triceratops" and player != null \
+			and global_position.distance_to(player.global_position) < FLEE_RANGE:
+		dir = (global_position - player.global_position).normalized()
+		_speed = FLEE_SPEED
+	elif mate != null:
+		dir = (mate.global_position - global_position).normalized()
+		_speed = WANDER_SPEED * 1.6
+	elif state == State.TAMED and player != null and _player_holding_feed() \
+			and global_position.distance_to(player.global_position) < LURE_RANGE:
+		var dp := global_position.distance_to(player.global_position)
+		if dp > 28.0:
+			dir = (player.global_position - global_position).normalized()
+			_speed = LURE_SPEED
+		# Dẫn vào chuồng thì tự cập nhật nhà mới theo vị trí đứng
+		home = global_position
+	else:
+		_wander_timer -= delta
+		if _wander_timer <= 0.0:
+			_pick_wander_point()
+			_wander_timer = randf_range(2.2, 4.8)
+		if _wander_point.distance_to(global_position) > 8.0:
+			dir = (_wander_point - global_position).normalized()
+			_speed = WANDER_SPEED
+
+	velocity = velocity.lerp(dir * _speed, clampf(delta * 10.0, 0.0, 1.0))
+	move_and_slide()
+
+	if absf(dir.x) > 0.05 and _sprite:
+		# Tất cả sprite thú quay đầu sang trái -> đi sang phải thì lật ngang
+		_sprite.flip_h = dir.x > 0
+
+	if _sprite:
+		if velocity.length() > 6.0:
+			_walk_t += delta * (14.0 if _speed > WANDER_SPEED else 9.0)
+			_sprite.position.y = -absf(sin(_walk_t)) * 3.5
+			_sprite.rotation = sin(_walk_t) * 0.07
+		else:
+			_sprite.position.y = lerpf(_sprite.position.y, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+			_sprite.rotation = lerpf(_sprite.rotation, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+
+
+func _pick_wander_point() -> void:
+	var angle := randf() * TAU
+	_wander_point = home + Vector2(cos(angle), sin(angle)) * randf_range(12.0, LEASH_RADIUS)
+
+
+func _update_production(delta: float) -> void:
+	if is_baby or state != State.TAMED or hunger < PRODUCE_HUNGER_MIN:
+		return
+	produce_timer += delta
+	if produce_timer < produce_time:
+		return
+
+	produce_timer = 0.0
+	hunger = maxf(0.0, hunger - PRODUCE_HUNGER_COST)
+	_drop_product()
+
+
+func _drop_product() -> void:
+	var world := get_tree().get_first_node_in_group("world")
+	var pos := global_position + Vector2(0, -8)
+	if world and world.has_method("spawn_pickup"):
+		world.spawn_pickup(product_id, 1, pos)
+	else:
+		GameState.add_item(product_id, 1)
+	EventBus.play_sfx_2d.emit(load("res://assets/sfx_pickup.wav"), pos, 1.2, -8.0)
+	if _sprite:
+		var tw := create_tween()
+		tw.tween_property(_sprite, "scale", Vector2(1.12, 0.9), 0.1)
+		tw.tween_property(_sprite, "scale", Vector2.ONE, 0.16)
+
+
+func _update_trough(delta: float) -> void:
+	if state != State.TAMED or hunger > 72.0:
+		return
+	_trough_timer -= delta
+	if _trough_timer > 0.0:
+		return
+	_trough_timer = 0.6
+
+	for t in get_tree().get_nodes_in_group("trough"):
+		if not is_instance_valid(t):
+			continue
+		if global_position.distance_to(t.global_position) > TROUGH_RANGE:
+			continue
+		if t.take_feed(1):
+			hunger = minf(HUNGER_MAX, hunger + FEED_VALUE)
+			EventBus.play_sfx_2d.emit(load("res://assets/sfx_eat.wav"), global_position, 1.25, -10.0)
+			return
+
+
+func _nearest_player() -> Node2D:
+	var best: Node2D = null
+	var best_d := INF
+	for p in get_tree().get_nodes_in_group("player"):
+		if not is_instance_valid(p):
+			continue
+		var d := global_position.distance_squared_to(p.global_position)
+		if d < best_d:
+			best_d = d
+			best = p
+	return best
+
+
+# --- Ăn / thuần hoá ----------------------------------------------------------
+
+func _feed_count() -> int:
+	var n := 0
+	for id in FEED_ITEMS:
+		n += GameState.count(id)
+	return n
+
+
+func _take_feed(amount: int) -> bool:
+	if _feed_count() < amount:
+		return false
+	var left := amount
+	for id in FEED_ITEMS:
+		while left > 0 and GameState.count(id) > 0:
+			GameState.remove_item(id, 1)
+			left -= 1
+	return true
+
+
+func is_tamed() -> bool:
+	return state == State.TAMED and not _dead
+
+
+func is_dead() -> bool:
+	return _dead
+
+
+func progress_ratio() -> float:
+	return clampf(produce_timer / produce_time, 0.0, 1.0)
+
+
+# --- Giao diện tương tác chung ----------------------------------------------
+
+func get_prompt() -> String:
+	if _dead:
+		return ""
+	if state == State.WILD:
+		return "E — Thuần hoá %s (%d thức ăn)" % [display_name, TAME_COST]
+	if is_baby:
+		return "%s non (đang lớn %d%%)" % [display_name, int(clampf(grow_timer / GROW_ADULT_TIME, 0.0, 1.0) * 100.0)]
+	if hunger < PRODUCE_HUNGER_MIN:
+		return "%s đang đói   ·   E cho ăn để có %s" % [display_name, ItemDB.item_name(product_id)]
+	return "E — Cho ăn   ·   %s %d%%" % [ItemDB.item_name(product_id), int(progress_ratio() * 100.0)]
+
+
+func interact(_player: Node2D) -> void:
+	if _dead:
+		return
+
+	if state == State.WILD:
+		if not _take_feed(TAME_COST):
+			GameState.message_requested.emit(
+				"Cần %d thức ăn (quả mọng hoặc củ mì) để thuần hoá." % TAME_COST, Color("ffb84d"))
+			return
+		state = State.TAMED
+		home = global_position
+		hunger = HUNGER_MAX
+		produce_timer = 0.0
+		_tame_pop()
+		EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal(species), global_position, 1.05, -4.0)
+		GameState.message_requested.emit("Đã thuần hoá %s (cầm quả/củ trên tay để dẫn vào chuồng)." % display_name, Color("8ee88e"))
+		GameState.tamed_animal.emit(species)
+		return
+
+	var was_well_fed := hunger >= 75.0
+	if not _take_feed(1):
+		GameState.message_requested.emit("Không có thức ăn cho %s." % display_name, Color("ffb84d"))
+		return
+	hunger = minf(HUNGER_MAX, hunger + FEED_VALUE)
+	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal(species), global_position, 1.15, -5.0)
+	if not is_baby and was_well_fed and _breed_cooldown <= 0.0 and _love_timer <= 0.0:
+		_love_timer = 24.0
+		VFX.spawn_floating_text(get_parent(), global_position, "♥", Color("ff6b9d"))
+		GameState.message_requested.emit("%s sẵn sàng ghép đôi! Cho thêm 1 con cùng loài ăn nhé." % display_name, Color("ff9ebb"))
+	else:
+		GameState.message_requested.emit("%s đã ăn." % display_name, Color("8ee88e"))
+
+
+func _tame_pop() -> void:
+	if not _sprite:
+		return
+	var tw := create_tween()
+	tw.tween_property(_sprite, "scale", Vector2(1.3, 1.3), 0.12)
+	tw.tween_property(_sprite, "scale", Vector2.ONE, 0.22) \
+		.set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+
+
+func set_highlight(on: bool) -> void:
+	if _dead or not _sprite:
+		return
+	_sprite.modulate = Color(1.25, 1.2, 1.05) if on else Color.WHITE
+
+
+# --- Bị bóng đêm cắn ---------------------------------------------------------
+
+func hurt(amount: float, from_position: Vector2) -> void:
+	if _dead:
+		return
+	hp -= amount
+	_hit_flash = HIT_FLASH_TIME
+	var away := (global_position - from_position).normalized()
+	velocity = away * 120.0
+	EventBus.play_sfx_2d.emit(load("res://assets/sfx_hit.wav"), global_position, 1.1, -5.0)
+	if hp <= 0.0:
+		_die()
+
+
+func _die() -> void:
+	if _dead:
+		return
+	_dead = true
+	remove_from_group("animal")
+	collision_layer = 0
+	if state == State.TAMED:
+		GameState.message_requested.emit("%s đã bị bóng đêm giết." % display_name, Color("ff6b6b"))
+	else:
+		var meat_qty := 3 if species in ["triceratops", "parasaur"] else (2 if species in ["boar", "goat", "sheep"] else 1)
+		var world := get_tree().get_first_node_in_group("world")
+		if world and world.has_method("spawn_pickup"):
+			world.spawn_pickup("raw_meat", meat_qty, global_position + Vector2(0, -6))
+
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(self, "modulate:a", 0.0, 0.5)
+	tw.tween_property(_sprite, "rotation_degrees", 70.0, 0.5)
+	tw.chain().tween_callback(queue_free)
+
+
+# --- Lưu / nạp ---------------------------------------------------------------
+
+func get_save_data() -> Dictionary:
+	return {
+		"species": species,
+		"x": global_position.x,
+		"y": global_position.y,
+		"state": int(state),
+		"hp": hp,
+		"hunger": hunger,
+		"produce": produce_timer,
+		"is_baby": is_baby,
+		"grow": grow_timer,
+		"home": [home.x, home.y],
+	}
+
+
+func restore(data: Dictionary) -> void:
+	state = int(data.get("state", State.WILD)) as State
+	hp = float(data.get("hp", MAX_HP))
+	hunger = float(data.get("hunger", HUNGER_MAX))
+	produce_timer = float(data.get("produce", 0.0))
+	is_baby = bool(data.get("is_baby", false))
+	grow_timer = float(data.get("grow", 0.0))
+	if is_baby and _sprite:
+		_sprite.scale = Vector2(0.62, 0.62)
+	var h: Array = data.get("home", [global_position.x, global_position.y])
+	if h.size() >= 2:
+		home = Vector2(float(h[0]), float(h[1]))

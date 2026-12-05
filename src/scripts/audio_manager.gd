@@ -9,6 +9,7 @@ var _available_sfx_2d_players: Array[AudioStreamPlayer2D] = []
 
 # Music Player
 var _music_player: AudioStreamPlayer
+var _music_tween: Tween
 
 func _ready() -> void:
 	_setup_audio_pools()
@@ -42,6 +43,7 @@ func _connect_signals() -> void:
 	EventBus.play_sfx.connect(play_sfx)
 	EventBus.play_sfx_2d.connect(play_sfx_2d)
 	EventBus.play_music.connect(play_music)
+	EventBus.stop_music.connect(stop_music)
 
 # --- XỬ LÝ PLAY SFX ---
 
@@ -65,12 +67,34 @@ func play_sfx_2d(stream: AudioStream, global_pos: Vector2, pitch_scale: float = 
 	player.play()
 
 func play_music(stream: AudioStream, crossfade_time: float = 1.0) -> void:
-	if not stream: return
-	if _music_player.stream == stream and _music_player.playing: return
-	
-	# Đơn giản hóa: Đổi nhạc nền ngay lập tức (Có thể dùng Tween nếu muốn Fade in/out)
-	_music_player.stream = stream
-	_music_player.play()
+	if not stream:
+		return
+	if _music_player.stream == stream and _music_player.playing:
+		return
+	if _music_tween and _music_tween.is_valid():
+		_music_tween.kill()
+
+	if _music_player.playing and crossfade_time > 0.05:
+		_music_tween = create_tween()
+		_music_tween.tween_property(_music_player, "volume_db", -42.0, crossfade_time * 0.5)
+		_music_tween.tween_callback(func() -> void:
+			_music_player.stream = stream
+			_music_player.play()
+		)
+		_music_tween.tween_property(_music_player, "volume_db", -12.0, crossfade_time * 0.5)
+	else:
+		_music_player.stream = stream
+		_music_player.volume_db = -32.0
+		_music_player.play()
+		_music_tween = create_tween()
+		_music_tween.tween_property(_music_player, "volume_db", -12.0, maxf(0.1, crossfade_time))
+
+
+func stop_music() -> void:
+	if _music_tween and _music_tween.is_valid():
+		_music_tween.kill()
+	if _music_player and _music_player.playing:
+		_music_player.stop()
 
 # --- POOL MANAGEMENT ---
 

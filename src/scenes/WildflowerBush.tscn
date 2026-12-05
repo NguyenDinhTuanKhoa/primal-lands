@@ -1,0 +1,29 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/resource_node.gd" id="1_res"]
+[ext_resource type="Texture2D" path="res://assets/wildflower_bush.png" id="2_tex"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_flw"]
+radius = 12.0
+
+[node name="WildflowerBush" type="StaticBody2D" groups=["flower"]]
+collision_layer = 2
+collision_mask = 0
+script = ExtResource("1_res")
+item_id = "seed"
+max_hits = 1
+drop_amount = 1
+display_name = "Bụi hoa hướng dương"
+hit_sound = "res://assets/sfx_pickup.wav"
+leafy = true
+bonus_item = "carrot_seed"
+bonus_chance = 0.65
+bonus_amount = 1
+
+[node name="Sprite2D" type="Sprite2D" parent="."]
+texture = ExtResource("2_tex")
+offset = Vector2(0, -14)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+position = Vector2(0, -4)
+shape = SubResource("CircleShape2D_flw")

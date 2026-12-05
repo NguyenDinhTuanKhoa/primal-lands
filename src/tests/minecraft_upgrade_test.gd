@@ -1,0 +1,245 @@
+extends Node
+
+## Kiểm thử toàn bộ gói nâng cấp kiểu Minecraft:
+## Auto-connect tường/rào, cổng chuồng, cửa xoay, trú ẩn trong nhà, rương gỗ, nấu ăn, dẫn thú & nhân giống, âm thanh.
+
+const WORLD_SCENE := preload("res://scenes/World.tscn")
+
+var _world: Node2D
+var _passed := 0
+var _failed := 0
+
+
+func _ready() -> void:
+	print("\n=== MINECRAFT UPGRADE TEST ===")
+	_world = WORLD_SCENE.instantiate()
+	add_child(_world)
+	GameState.active = true
+	TimeManager.active = true
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	await _test_procedural_audio()
+	await _test_auto_connect_and_shelter()
+	await _test_chest_and_cooking()
+	await _test_lure_and_breeding()
+	await _test_flora_ores_iron_and_wildlife()
+
+	print("\n--- UPGRADE: %d PASS / %d FAIL ---" % [_passed, _failed])
+	get_tree().quit(0 if _failed == 0 else 1)
+
+
+func _check(cond: bool, label: String, detail: String = "") -> void:
+	if cond:
+		_passed += 1
+		print("  PASS  %s" % label)
+	else:
+		_failed += 1
+		print("  FAIL  %s%s" % [label, ("  [" + detail + "]") if detail != "" else ""])
+
+
+func _place_direct(item_id: String, tile: Vector2i) -> Node2D:
+	var script_res: Script = _world._script_for_item(item_id)
+	var node: Node2D = script_res.new()
+	_world.entity_container.add_child(node)
+	_world._structures.append(node)
+	node.global_position = _world.world_generation.tilemap_layer.map_to_local(tile)
+	node.set("tile_pos", tile)
+	if item_id == "wood_floor":
+		_world._floor_occupied[tile] = node
+	else:
+		_world._occupied[tile] = node
+		_world.refresh_neighbors(tile)
+	return node
+
+
+func _test_procedural_audio() -> void:
+	print("\n[1] Âm thanh & Nhạc nền tự sinh")
+	_check(ProceduralAudio.sfx_place_wood().data.size() > 500, "SFX đặt khối gỗ hợp lệ")
+	_check(ProceduralAudio.sfx_break_wood().data.size() > 500, "SFX phá khối gỗ hợp lệ")
+	_check(ProceduralAudio.sfx_door(true).data.size() > 500, "SFX mở cửa hợp lệ")
+	_check(ProceduralAudio.sfx_splash().data.size() > 500, "SFX câu cá bắn nước hợp lệ")
+	_check(ProceduralAudio.music_day().data.size() > 10000, "Nhạc nền ban ngày hợp lệ")
+	_check(ProceduralAudio.music_night().data.size() > 10000, "Nhạc nền ban đêm hợp lệ")
+
+
+func _test_auto_connect_and_shelter() -> void:
+	print("\n[2] Tự nối Tường nhà / Hàng rào, Cửa tự xoay & Trú ẩn trong nhà")
+	# Dựng chuồng rào dọc Bắc-Nam có Cổng rào ở giữa: (-3,-1), (-3,0)=cổng, (-3,1)
+	var f_top := _place_direct("wall", Vector2i(-3, -1))
+	var gate := _place_direct("fence_gate", Vector2i(-3, 0))
+	var f_bot := _place_direct("wall", Vector2i(-3, 1))
+
+	_check(int(f_top.get("_conn_mask")) == 4, "Rào trên nối xuống Nam (mask=4)", str(f_top.get("_conn_mask")))
+	_check(int(f_bot.get("_conn_mask")) == 1, "Rào dưới nối lên Bắc (mask=1)", str(f_bot.get("_conn_mask")))
+	_check(bool(gate.get("is_vertical")) == true, "Cổng chuồng tự xoay dọc giữa 2 rào Bắc-Nam")
+
+	gate.interact(_world.local_player)
+	_check(bool(gate.get("is_open")) == true and gate.collision_layer == 2, "Mở cổng chuồng cho đi qua")
+	gate.interact(_world.local_player)
+	_check(bool(gate.get("is_open")) == false and gate.collision_layer == 8, "Đóng cổng chuồng chặn lại")
+
+	# Dựng căn nhà nhỏ quanh ô (2, 2): sàn ở (2,2), tường ở Bắc (2,1), Nam (2,3), Tây (1,2), cửa ở Đông (3,2)
+	_place_direct("wood_floor", Vector2i(2, 2))
+	var w_n := _place_direct("house_wall", Vector2i(2, 1))
+	var w_s := _place_direct("house_wall", Vector2i(2, 3))
+	_place_direct("house_wall", Vector2i(1, 2))
+	_place_direct("house_wall", Vector2i(3, 1))
+	_place_direct("house_wall", Vector2i(3, 3))
+	var door := _place_direct("door", Vector2i(3, 2))
+
+	_check(int(w_n.get("_conn_mask")) != 0, "Tường nhà tự nối góc với láng giềng")
+	_check(bool(door.get("is_vertical")) == true, "Cửa gỗ tự xoay dọc theo vách Đông")
+
+	_world.local_player.global_position = _world.world_generation.tilemap_layer.map_to_local(Vector2i(2, 2))
+	_world._update_shelter()
+	_check(GameState.in_shelter == true, "Nhận diện đang đứng TRONG NHÀ ấm áp")
+
+
+func _test_chest_and_cooking() -> void:
+	print("\n[3] Rương cất đồ & Nấu ăn bên Lửa trại")
+	var chest := _place_direct("chest", Vector2i(2, 4))
+	GameState.inventory.clear()
+	GameState.add_item("wood", 5)
+	_check(chest.deposit("wood", 3), "Gửi 3 gỗ vào rương")
+	_check(GameState.count("wood") == 2 and int(chest.items.get("wood", 0)) == 3, "Số lượng túi và rương khớp")
+	_check(chest.withdraw("wood", 1) and GameState.count("wood") == 3, "Lấy 1 gỗ từ rương ra túi")
+
+	# Nấu cá nướng
+	GameState.add_item("fish", 1)
+	GameState.near_fire = false
+	_check(not GameState.craft("cooked_fish"), "Xa lửa trại thì không nướng được cá")
+	GameState.near_fire = true
+	_check(GameState.craft("cooked_fish"), "Đứng gần lửa trại nướng được Cá nướng")
+	GameState.warmth = 50.0
+	GameState.hunger = 40.0
+	GameState.eat_food()
+	_check(GameState.warmth > 50.0 and GameState.hunger > 80.0, "Ăn Cá nướng hồi cả đói lẫn độ ấm")
+
+
+func _test_lure_and_breeding() -> void:
+	print("\n[4] Dẫn thú bằng thức ăn & Nhân giống thú non")
+	for a in get_tree().get_nodes_in_group("animal"):
+		a.queue_free()
+	await get_tree().process_frame
+
+	var p: Node2D = _world.local_player
+	p.global_position = Vector2(0, 0)
+	var a1: Animal = _world._spawn_animal(Vector2(90, 0), "fowl")
+	a1.state = Animal.State.TAMED
+	a1.home = Vector2(90, 0)
+
+	# Cầm quả mọng trên hotbar -> gà đi theo về phía người chơi và cập nhật home
+	GameState.inventory.clear()
+	GameState.add_item("berry", 6)
+	var berry_slot := ItemDB.HOTBAR.find("berry")
+	GameState.select_slot(berry_slot)
+
+	await get_tree().create_timer(0.6).timeout
+	_check(a1.global_position.x < 82.0, "Gà đi theo khi người chơi cầm thức ăn trên tay", "x=%.1f" % a1.global_position.x)
+	_check(absf(a1.home.x - a1.global_position.x) < 5.0, "Home của thú tự cập nhật theo vị trí dẫn tới")
+
+	# Nhân giống 2 cá thể trưởng thành đã no
+	var a2: Animal = _world._spawn_animal(a1.global_position + Vector2(20, 0), "fowl")
+	a2.state = Animal.State.TAMED
+	a1.hunger = 95.0
+	a2.hunger = 95.0
+	a1.interact(p)
+	a2.interact(p)
+	await get_tree().create_timer(0.35).timeout
+
+	var found_baby := false
+	for node in get_tree().get_nodes_in_group("animal"):
+		if node is Animal and (node as Animal).is_baby:
+			found_baby = true
+			break
+	_check(found_baby, "Hai con vật no ghép đôi sinh ra thú non")
+
+
+func _test_flora_ores_iron_and_wildlife() -> void:
+	print("\n[5] Quặng sắt, Lò nung, Cây táo, Tổ ong, Cung tên & 5 loài thú")
+	# 1. Mỏ quặng sắt cần Cuốc chim
+	var ore_sc := load("res://scenes/IronOre.tscn") as PackedScene
+	var ore := ore_sc.instantiate()
+	_world.entity_container.add_child(ore)
+	ore.global_position = Vector2(-180, -180)
+	GameState.inventory.clear()
+	ore.interact(_world.local_player)
+	_check(int(ore.hits_left) == int(ore.max_hits), "Không có Cuốc chim thì không đập được Quặng sắt")
+	GameState.add_item("pickaxe", 1)
+	ore.interact(_world.local_player)
+	_check(int(ore.hits_left) < int(ore.max_hits), "Có Cuốc chim khai thác được Quặng sắt")
+
+	# 2. Lò nung nung Phôi sắt & chế Kiếm sắt
+	var furnace := _place_direct("furnace", Vector2i(-4, 2))
+	GameState.add_item("iron_ore", 3)
+	GameState.add_item("wood", 5)
+	furnace.interact(_world.local_player)
+	furnace.interact(_world.local_player)
+	furnace.interact(_world.local_player)
+	_check(GameState.count("iron_bar") == 3, "Lò nung đá nung ra 3 Phôi sắt")
+	_check(GameState.craft("iron_sword"), "Chế tạo được Kiếm sắt từ Phôi sắt")
+
+	# 3. Cây táo hái quả không đổ cây + mọc lại ngày mới
+	var ap_sc := load("res://scenes/AppleTree.tscn") as PackedScene
+	var ap_tree := ap_sc.instantiate()
+	_world.entity_container.add_child(ap_tree)
+	ap_tree.global_position = Vector2(-240, -120)
+	await get_tree().process_frame
+	ap_tree.interact(_world.local_player)
+	_check(bool(ap_tree.has_fruit) == false and not bool(ap_tree.depleted), "Hái táo trên Cây táo mà cây không bị chặt đổ")
+	TimeManager.new_day_started.emit(TimeManager.day + 1)
+	_check(bool(ap_tree.has_fruit) == true, "Sang ngày mới Cây táo tự ra quả lại")
+
+	# 4. Tổ ong làm mật & thu hoạch
+	var hive := _place_direct("beehive", Vector2i(-4, 3))
+	hive.set("honey", 2)
+	hive.interact(_world.local_player)
+	_check(GameState.count("honey") == 2, "Thu hoạch được Mật ong từ Tổ ong gỗ")
+
+	# 5. Đủ các loài mới: Cừu (lông), Heo rừng (nấm), Thỏ + Áo lông cừu + Cung tên
+	for sp in ["sheep", "boar", "rabbit"]:
+		var an: Animal = _world._spawn_animal(Vector2(140, 140), sp)
+		_check(an != null and an.species == sp, "Sinh được loài thú mới: %s" % sp)
+		an.queue_free()
+
+	GameState.add_item("wool", 5)
+	GameState.add_item("wood", 6)
+	GameState.add_item("stone", 2)
+	_check(GameState.craft("wool_coat"), "May được Áo choàng lông cừu")
+	_check(GameState.craft("bow"), "Chế tạo được Cung săn")
+	_check(GameState.craft("arrow") and GameState.count("arrow") == 6, "Vót 1 lần được 6 Mũi tên")
+
+	# 6. Thế giới tiền sử: Dương xỉ cổ đại + Triceratops hộ vệ + Parasaur + Raptor + Giáo răng khủng long
+	var fern_sc := load("res://scenes/FernBush.tscn") as PackedScene
+	var fern := fern_sc.instantiate()
+	_world.entity_container.add_child(fern)
+	fern.global_position = Vector2(-200, 60)
+	var gf_sc := load("res://scenes/GiantFern.tscn") as PackedScene
+	var gfern := gf_sc.instantiate()
+	_world.entity_container.add_child(gfern)
+	gfern.global_position = Vector2(-260, 60)
+	_check(fern != null and gfern != null, "Khởi tạo được Bụi dương xỉ & Cây dương xỉ cổ đại")
+
+	for dsp in ["triceratops", "parasaur"]:
+		var dino: Animal = _world._spawn_animal(Vector2(180, 180), dsp)
+		_check(dino != null and dino.product_id == "dino_egg", "Sinh được khủng long ăn cỏ: %s" % dsp)
+		dino.queue_free()
+
+	# Triceratops đã thuần tự húc bảo vệ chuồng khi Raptor / Bóng đêm lại gần
+	var guard_tri: Animal = _world._spawn_animal(Vector2(300, 300), "triceratops")
+	guard_tri.state = Animal.State.TAMED
+	var raptor := Raptor.new()
+	_world._enemies.add_child(raptor)
+	raptor.global_position = Vector2(340, 300)
+	var r_hp_before := raptor.hp
+	await get_tree().create_timer(0.25).timeout
+	_check(raptor.hp < r_hp_before, "Khủng long Ba Sừng tự động húc kẻ địch bảo vệ chuồng", "%.1f -> %.1f" % [r_hp_before, raptor.hp])
+
+	# Hạ Raptor rơi Răng khủng long -> chế Giáo răng khủng long
+	raptor.hurt(999.0, guard_tri.global_position)
+	await get_tree().process_frame
+	GameState.add_item("dino_tooth", 1)
+	GameState.add_item("wood", 3)
+	_check(GameState.craft("dino_spear"), "Chế tạo được Giáo răng khủng long cổ đại")
+	guard_tri.queue_free()

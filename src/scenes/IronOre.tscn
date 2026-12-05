@@ -1,0 +1,27 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/resource_node.gd" id="1_res"]
+[ext_resource type="Texture2D" path="res://assets/iron_ore.png" id="2_tex"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_ore"]
+radius = 16.0
+
+[node name="IronOre" type="StaticBody2D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("1_res")
+item_id = "iron_ore"
+max_hits = 6
+drop_amount = 2
+display_name = "Mỏ quặng sắt"
+hit_sound = "res://assets/sfx_hit.wav"
+leafy = false
+requires_pickaxe = true
+
+[node name="Sprite2D" type="Sprite2D" parent="."]
+texture = ExtResource("2_tex")
+offset = Vector2(0, -14)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+position = Vector2(0, -6)
+shape = SubResource("CircleShape2D_ore")

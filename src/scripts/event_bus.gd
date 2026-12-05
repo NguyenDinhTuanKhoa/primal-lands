@@ -4,8 +4,16 @@ extends Node
 # Định nghĩa các tín hiệu yêu cầu chuyển chế độ chơi
 signal request_back_to_menu
 signal request_start_singleplayer
+signal request_continue_game
 signal request_start_multiplayer_menu
 signal request_start_multiplayer(is_host: bool, host_ip: String, port: int)
+signal request_restart_game
+
+# --- UI SIGNALS ---
+signal request_toggle_craft
+signal request_toggle_pause
+signal request_open_chest(chest_node: Node)
+signal interact_hint_changed(text: String)
 
 
 # --- AUDIO SIGNALS ---

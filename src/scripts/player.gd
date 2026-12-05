@@ -1,77 +1,674 @@
 extends CharacterBody2D
 
-@export var speed: float = 120.0
+## Nhân vật người chơi: di chuyển, tương tác khai thác, ăn uống, sưởi ấm.
+
+@export var speed: float = 118.0
+@export var sprint_multiplier: float = 1.45
 @export var sfx_footstep: AudioStream
 
 @onready var sprite: Sprite2D = $Sprite2D
 @onready var anim_player: AnimationPlayer = $AnimationPlayer
 @onready var camera: Camera2D = $Camera2D
 
-# Biến lưu hướng nhìn gần nhất (mặc định ban đầu nhìn xuống)
+const INTERACT_RADIUS := 56.0
+const HIT_COOLDOWN := 0.42
+const FIRE_WARM_RADIUS := 165.0
+const MOVE_ACCEL := 980.0
+const MOVE_FRICTION := 1200.0
+
 var last_direction: Vector2 = Vector2.DOWN
+var current_target: Node2D = null
+
+var _interact_area: Area2D
+var _hit_timer := 0.0
+var _lunge_tween: Tween
+var _torch_light: PointLight2D
+var _dust: CPUParticles2D
+var _shake_strength := 0.0
+var _shake_timer := 0.0
+var _last_health := 100.0
+var _mouse_attack_held := false
+var _mouse_place_held := false
+var _mouse_break_held := false
+var _build_timer := 0.0
+var _break_timer := 0.0
+var _last_build_tile := Vector2i(2147483647, 2147483647)
+
+var _tool_pivot: Node2D
+var _tool: Sprite2D
+var _swinging := false
+var _swing_tween: Tween
+var _last_hint := ""
+
 
 func _enter_tree() -> void:
-	# Gán quyền điều khiển dựa trên Tên Node (chính là peer_id dạng String)
 	set_multiplayer_authority(name.to_int())
 
+
 func _ready() -> void:
-	# Kiểm tra nếu đây KHÔNG PHẢI là Player của máy hiện tại
+	add_to_group("player")
+
 	if not is_multiplayer_authority():
-		# Tắt Camera của Player khác đi
 		if camera:
 			camera.enabled = false
-	else:
-		# Bật Camera lên nếu đây chính là Player của máy này
-		if camera:
-			camera.enabled = true
-
-func _physics_process(_delta: float) -> void:
-	# Nếu không phải chủ sở hữu của Player này thì bỏ qua việc xử lý
-	if not is_multiplayer_authority():
+		set_physics_process(false)
 		return
-	
-	handle_movement()
-	update_animation()
 
-func handle_movement() -> void:
-	# Lấy hướng di chuyển từ bàn phím / tay cầm (WASD / Mũi tên)
+	if camera:
+		camera.enabled = true
+
+	_build_interact_area()
+	_build_torch_light()
+	_build_tool()
+	_build_vfx()
+
+	_last_health = GameState.health
+	GameState.player_died.connect(_on_died)
+	GameState.stats_changed.connect(_on_stats_changed)
+	GameState.inventory_changed.connect(_refresh_tool_visibility)
+	GameState.hotbar_changed.connect(_on_hotbar_changed)
+	_refresh_tool_visibility()
+
+
+func _build_interact_area() -> void:
+	_interact_area = Area2D.new()
+	_interact_area.name = "InteractArea"
+	_interact_area.collision_layer = 0
+	_interact_area.collision_mask = 31   # 1 cây/đá · 2 bụi quả + đất trồng + máng · 4 kẻ địch · 8 rào · 16 vật nuôi
+	var shape := CollisionShape2D.new()
+	var circle := CircleShape2D.new()
+	circle.radius = INTERACT_RADIUS
+	shape.shape = circle
+	_interact_area.add_child(shape)
+	add_child(_interact_area)
+
+
+func _build_torch_light() -> void:
+	_torch_light = PointLight2D.new()
+	_torch_light.texture = load("res://assets/light_soft.png")
+	_torch_light.color = Color(1.0, 0.82, 0.55)
+	_torch_light.energy = 0.0
+	_torch_light.texture_scale = 1.1
+	_torch_light.position = Vector2(0, -10)
+	add_child(_torch_light)
+
+
+func _build_tool() -> void:
+	# Cán rìu: pivot đặt ở bàn tay, xoay quanh pivot để tạo động tác chém
+	_tool_pivot = Node2D.new()
+	_tool_pivot.name = "ToolPivot"
+	add_child(_tool_pivot)
+
+	_tool = Sprite2D.new()
+	_tool.name = "ToolSprite"
+	var tex := load("res://assets/item_axe.png") as Texture2D
+	_tool.texture = tex
+	if tex:
+		_tool.offset = Vector2(0, -tex.get_height() * 0.5)   # cán nằm ở gốc pivot
+	_tool.scale = Vector2(0.6, 0.6)
+	_tool_pivot.add_child(_tool)
+
+
+func _build_vfx() -> void:
+	VFX.add_drop_shadow(self, Vector2(22, 10), Vector2(0, 1))
+
+	_dust = CPUParticles2D.new()
+	_dust.name = "RunDust"
+	_dust.texture = VFX.get_pixel_texture()
+	_dust.position = Vector2(0, -1)
+	_dust.z_index = -1
+	_dust.emitting = false
+	_dust.amount = 10
+	_dust.lifetime = 0.32
+	_dust.direction = Vector2(0, -1)
+	_dust.spread = 70.0
+	_dust.gravity = Vector2(0, -12)
+	_dust.initial_velocity_min = 10.0
+	_dust.initial_velocity_max = 26.0
+	_dust.scale_amount_min = 0.65
+	_dust.scale_amount_max = 1.15
+	_dust.color = Color(0.85, 0.80, 0.70, 0.45)
+	add_child(_dust)
+
+
+func _on_stats_changed() -> void:
+	_refresh_torch_light()
+	if GameState.health < _last_health - 0.5:
+		shake_camera(3.5, 0.16)
+	_last_health = GameState.health
+
+
+func shake_camera(strength: float = 2.5, duration: float = 0.12) -> void:
+	_shake_strength = maxf(_shake_strength, strength)
+	_shake_timer = maxf(_shake_timer, duration)
+
+
+func _on_hotbar_changed(_idx: int) -> void:
+	_refresh_tool_visibility()
+
+
+func _refresh_tool_visibility() -> void:
+	if not _tool_pivot:
+		return
+
+	var sel := GameState.selected_item()
+	var path := ""
+	if sel == "torch" and GameState.count("torch") > 0:
+		path = "res://assets/item_torch.png"
+	elif sel == "fishing_rod" and GameState.count("fishing_rod") > 0:
+		_tool.texture = ItemDB.item_icon("fishing_rod")
+		if _tool.texture:
+			_tool.offset = Vector2(0, -_tool.texture.get_height() * 0.5)
+		_tool_pivot.visible = not GameState.is_dead
+		return
+	elif sel == "bow" and GameState.count("bow") > 0:
+		path = "res://assets/item_bow.png"
+	elif sel == "iron_sword" and GameState.count("iron_sword") > 0:
+		path = "res://assets/item_iron_sword.png"
+	elif sel == "pickaxe" and GameState.count("pickaxe") > 0:
+		path = "res://assets/item_pickaxe.png"
+	elif sel == "axe":
+		if GameState.count("iron_axe") > 0:
+			path = "res://assets/item_iron_axe.png"
+		elif GameState.count("axe") > 0:
+			path = "res://assets/item_axe.png"
+	elif sel == "spear":
+		if GameState.count("dino_spear") > 0:
+			path = "res://assets/item_dino_spear.png"
+		elif GameState.count("spear") > 0:
+			path = "res://assets/item_spear.png"
+	elif GameState.count("iron_sword") > 0:
+		path = "res://assets/item_iron_sword.png"
+	elif GameState.count("dino_spear") > 0:
+		path = "res://assets/item_dino_spear.png"
+	elif GameState.count("spear") > 0:
+		path = "res://assets/item_spear.png"
+	elif GameState.count("iron_axe") > 0:
+		path = "res://assets/item_iron_axe.png"
+	elif GameState.has_axe():
+		path = "res://assets/item_axe.png"
+
+	if path != "" and ResourceLoader.exists(path):
+		var tex := load(path) as Texture2D
+		_tool.texture = tex
+		if tex:
+			_tool.offset = Vector2(0, -tex.get_height() * 0.5)
+		_tool_pivot.visible = not GameState.is_dead
+	else:
+		_tool_pivot.visible = false
+
+
+## Đặt rìu vào đúng tay theo hướng nhìn
+func _update_tool_pose() -> void:
+	if not _tool_pivot or not _tool_pivot.visible:
+		return
+
+	var flip := 1.0
+	var base_pos := Vector2(8, -14)
+	var base_rot := 0.45
+
+	if last_direction.x != 0:
+		flip = -1.0 if last_direction.x < 0 else 1.0
+		base_pos = Vector2(8 * flip, -13)
+		base_rot = -0.55 * flip          # rìu chéo ra ngoài, tựa vai
+	elif last_direction.y < 0:
+		base_pos = Vector2(7, -18)
+		base_rot = -0.75
+	else:
+		base_pos = Vector2(7, -11)
+		base_rot = 0.55
+
+	if not _swinging:
+		_tool_pivot.position = base_pos
+		_tool_pivot.rotation = base_rot
+		_tool.scale.x = absf(_tool.scale.x) * flip
+
+
+func _play_swing() -> void:
+	if not _tool_pivot or not _tool_pivot.visible:
+		return
+
+	if _swing_tween and _swing_tween.is_valid():
+		_swing_tween.kill()
+
+	var flip := -1.0 if last_direction.x < 0 else 1.0
+	var start_rot := _tool_pivot.rotation
+	var end_rot := start_rot + 1.15 * flip
+
+	_swinging = true
+	var slash_color := Color(0.88, 0.95, 1.0, 0.82) if GameState.count("spear") > 0 else Color(1.0, 0.92, 0.75, 0.75)
+	VFX.spawn_slash_arc(get_parent(), global_position + Vector2(0, -10), last_direction, slash_color, 26.0)
+	_swing_tween = create_tween()
+	_swing_tween.tween_property(_tool_pivot, "rotation", end_rot, 0.09) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_swing_tween.tween_property(_tool_pivot, "rotation", start_rot, 0.16) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+	_swing_tween.tween_callback(func() -> void: _swinging = false)
+
+
+func _physics_process(delta: float) -> void:
+	if GameState.is_dead or GameState.has_won:
+		velocity = Vector2.ZERO
+		if _dust:
+			_dust.emitting = false
+		return
+
+	_hit_timer -= delta
+	_build_timer -= delta
+	_break_timer -= delta
+	handle_movement(delta)
+	update_animation()
+	_update_camera_shake(delta)
+	_update_target()
+	_update_tool_pose()
+	_update_warmth()
+	_handle_actions()
+	_refresh_torch_light()
+
+
+func _update_camera_shake(delta: float) -> void:
+	if not camera:
+		return
+	if _shake_timer > 0.0:
+		_shake_timer = maxf(0.0, _shake_timer - delta)
+		camera.offset = Vector2(
+			randf_range(-_shake_strength, _shake_strength),
+			randf_range(-_shake_strength, _shake_strength)
+		)
+		if _shake_timer <= 0.0:
+			_shake_strength = 0.0
+			camera.offset = Vector2.ZERO
+
+
+func handle_movement(delta: float) -> void:
 	var input_direction: Vector2 = Input.get_vector("move_left", "move_right", "move_up", "move_down")
-	
-	# Cập nhật vận tốc
-	velocity = input_direction * speed
-	
-	# Thực hiện di chuyển và xử lý va chạm
+
+	var want_sprint := Input.is_action_pressed("sprint") and input_direction != Vector2.ZERO
+	GameState.sprinting = want_sprint
+
+	var current_speed := speed * (sprint_multiplier if want_sprint else 1.0)
+	var target_vel := input_direction * current_speed
+	var rate := MOVE_ACCEL if input_direction != Vector2.ZERO else MOVE_FRICTION
+	velocity = velocity.move_toward(target_vel, rate * delta)
 	move_and_slide()
 
+	if _dust:
+		_dust.emitting = want_sprint and velocity.length() > 40.0
+
+
 func update_animation() -> void:
-	# Trường hợp 1: nhân vật đang di chuyển
-	if velocity != Vector2.ZERO:
-		# Ưu tiên hướng ngang nếu player đi đường chéo, hoặc lưu hướng đang đi
-		if abs(velocity.x) > 0:
-			last_direction = Vector2(sign(velocity.x), 0)
+	if velocity.length() > 8.0:
+		anim_player.speed_scale = 1.35 if GameState.sprinting else 1.0
+		if absf(velocity.x) > 0.1:
+			last_direction = Vector2(signf(velocity.x), 0)
 		else:
-			last_direction = Vector2(0, sign(velocity.y))
-			
-		# Xử lý lật hình ảnh khi sang trái / phải
+			last_direction = Vector2(0, signf(velocity.y))
+
 		if last_direction.x != 0:
-			sprite.flip_h = (last_direction.x < 0) # Lật hình nếu đi sang trái
+			sprite.flip_h = last_direction.x < 0
 			anim_player.play("move_side")
 		elif last_direction.y < 0:
 			anim_player.play("move_up")
-		elif last_direction.y > 0:
+		else:
 			anim_player.play("move_down")
-			
-	# Trường hợp 2: Nhân vật đứng yên (idle)
 	else:
+		anim_player.speed_scale = 1.0
 		if last_direction.x != 0:
-			sprite.flip_h = (last_direction.x < 0)
+			sprite.flip_h = last_direction.x < 0
 			anim_player.play("idle_side")
 		elif last_direction.y < 0:
 			anim_player.play("idle_up")
-		elif last_direction.y > 0:
+		else:
 			anim_player.play("idle_down")
 
+
+func _update_target() -> void:
+	var best: Node2D = null
+	var best_pri := 99
+	var best_dist := INF
+
+	# Ưu tiên theo hạng, cùng hạng thì lấy gần nhất:
+	# 0 kẻ địch · 1 tài nguyên + đất trồng · 2 lửa trại · 3 hàng rào
+	for body in _interact_area.get_overlapping_bodies():
+		if not body.has_method("interact"):
+			continue
+		var pri := _target_priority(body)
+		if pri >= 99:
+			continue
+		var d := global_position.distance_squared_to(body.global_position)
+		if pri < best_pri or (pri == best_pri and d < best_dist):
+			best_pri = pri
+			best_dist = d
+			best = body
+
+	# lửa trại không có va chạm nên phải quét theo nhóm
+	if best_pri > 2:
+		for fire in get_tree().get_nodes_in_group("fire"):
+			if not is_instance_valid(fire):
+				continue
+			var df := global_position.distance_to(fire.global_position)
+			if df > INTERACT_RADIUS + 26.0:
+				continue
+			var d2 := df * df
+			if 2 < best_pri or (2 == best_pri and d2 < best_dist):
+				best_pri = 2
+				best_dist = d2
+				best = fire
+
+	if best == current_target:
+		_refresh_hint()
+		return
+
+	if is_instance_valid(current_target) and current_target.has_method("set_highlight"):
+		current_target.set_highlight(false)
+	current_target = best
+	if is_instance_valid(current_target) and current_target.has_method("set_highlight"):
+		current_target.set_highlight(true)
+	_refresh_hint()
+
+
+## Hạng ưu tiên khi bấm E; 99 nghĩa là bỏ qua.
+func _target_priority(body: Node) -> int:
+	if body is Enemy:
+		return 0 if not body.is_dead() else 99
+	if body is Animal:
+		return 1 if not body.is_dead() else 99
+	if body is ResourceNode:
+		return 1 if not body.depleted else 99
+	if body is FarmPlot:
+		return 1
+	if body.is_in_group("fish_pond") or body.is_in_group("beehive") or body.is_in_group("furnace"):
+		return 1
+	if body.is_in_group("door") or body.is_in_group("fence_gate") or body.is_in_group("chest") or body.is_in_group("bed"):
+		return 2
+	if body is Trough:
+		return 2
+	if body is Wall or body.is_in_group("house_wall"):
+		return 3
+	if body.is_in_group("wood_floor"):
+		return 4
+	return 99
+
+
+func _refresh_hint() -> void:
+	var text := ""
+	if is_instance_valid(current_target) and current_target.has_method("get_prompt"):
+		text = current_target.get_prompt()
+	elif GameState.count("fishing_rod") > 0 and _is_near_water():
+		text = "E / Chuột trái — Thả câu bắt cá"
+	if text != _last_hint:
+		_last_hint = text
+		EventBus.interact_hint_changed.emit(text)
+
+
+func _is_near_water() -> bool:
+	var wg := get_tree().get_first_node_in_group("world_generation")
+	if wg == null or not wg.has_method("is_water_tile") or wg.tilemap_layer == null:
+		return false
+	var pt: Vector2i = wg.tilemap_layer.local_to_map(global_position)
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			if wg.is_water_tile(pt + Vector2i(dx, dy)):
+				return true
+	return false
+
+
+func _try_fish() -> bool:
+	if GameState.count("fishing_rod") <= 0 or not _is_near_water():
+		return false
+	_hit_timer = 1.15
+	_play_lunge()
+	_play_swing()
+	var wg := get_tree().get_first_node_in_group("world_generation")
+	var splash_pos := global_position + last_direction * 34.0
+	VFX.spawn_burst(get_parent(), splash_pos, Color(0.55, 0.85, 1.0, 0.9), 8, 95.0, 0.85, 160.0)
+	GameState.add_item("fish", 1)
+	VFX.spawn_floating_text(get_parent(), global_position, "+1 Cá tươi", Color("78c8f5"))
+	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_splash(), global_position, randf_range(0.92, 1.08), -3.0)
+	return true
+
+
+func _update_warmth() -> void:
+	var warm := false
+	for fire in get_tree().get_nodes_in_group("fire"):
+		if not is_instance_valid(fire):
+			continue
+		var radius: float = fire.get_warmth_radius() if fire.has_method("get_warmth_radius") else FIRE_WARM_RADIUS
+		if radius > 0.0 and global_position.distance_to(fire.global_position) < radius:
+			warm = true
+			break
+	GameState.near_fire = warm
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_multiplayer_authority() or not GameState.active or GameState.is_dead or GameState.has_won:
+		return
+
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
+			GameState.cycle_slot(-1)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
+			GameState.cycle_slot(1)
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			# Minecraft: bấm phải vào cửa/cổng/rương/giường/máng/ao -> tương tác ngay, còn ô trống -> đặt khối
+			if event.pressed:
+				var w := get_tree().get_first_node_in_group("world")
+				if w and w.has_method("try_interact_at_mouse") and w.try_interact_at_mouse(self):
+					_mouse_place_held = false
+					return
+			_mouse_place_held = event.pressed and GameState.in_build_mode()
+			if _mouse_place_held:
+				_try_drag_place(true)
+		elif event.button_index == MOUSE_BUTTON_LEFT:
+			# Minecraft: chuột trái = PHÁ khối khi đang cầm khối, ngược lại là đánh/chặt
+			if GameState.in_build_mode():
+				_mouse_break_held = event.pressed
+				_mouse_attack_held = false
+				if event.pressed:
+					_try_break(true)
+			else:
+				_mouse_break_held = false
+				_mouse_attack_held = event.pressed
+	elif event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_B:
+			GameState.cycle_build_item()
+		elif event.keycode >= KEY_1 and event.keycode <= KEY_9:
+			GameState.select_slot(event.keycode - KEY_1)
+		elif event.keycode == KEY_0:
+			GameState.select_slot(9)
+
+
+func _try_break(force: bool = false) -> void:
+	if not force and _break_timer > 0.0:
+		return
+	var w := get_tree().get_first_node_in_group("world")
+	if w and w.has_method("try_break_at_mouse") and w.try_break_at_mouse():
+		_break_timer = 0.22
+		_play_swing()
+
+
+func _try_drag_place(force: bool = false) -> void:
+	if not GameState.in_build_mode():
+		return
+	var w := get_tree().get_first_node_in_group("world")
+	if not w or not w.has_method("try_place_build_at_mouse"):
+		return
+	var tile: Vector2i = w.world_generation.tilemap_layer.local_to_map(get_global_mouse_position())
+	if not force and tile == _last_build_tile and _build_timer > 0.0:
+		return
+	if w.try_place_build_at_mouse():
+		_last_build_tile = tile
+		_build_timer = 0.14
+
+
+func _handle_actions() -> void:
+	var building := GameState.in_build_mode()
+	if building and _mouse_place_held:
+		_try_drag_place(false)
+	if building and _mouse_break_held:
+		_try_break(false)
+	if building and (_mouse_place_held or _mouse_break_held):
+		pass
+	elif Input.is_action_pressed("interact") and _hit_timer <= 0.0:
+		_try_hit()
+	elif _mouse_attack_held and _hit_timer <= 0.0:
+		_try_mouse_attack()
+
+	if Input.is_action_just_pressed("eat"):
+		GameState.eat_food()
+
+	if Input.is_action_just_pressed("craft"):
+		EventBus.request_toggle_craft.emit()
+
+	if Input.is_action_just_pressed("pause"):
+		if GameState.in_build_mode():
+			GameState.exit_build_mode()
+		else:
+			EventBus.request_toggle_pause.emit()
+
+
+func _try_hit() -> void:
+	if not is_instance_valid(current_target):
+		_try_fish()
+		return
+	if not current_target.has_method("interact"):
+		return
+
+	_hit_timer = HIT_COOLDOWN
+	current_target.interact(self)
+	_play_lunge()
+	_play_swing()
+	shake_camera(1.8, 0.08)
+	_refresh_hint()
+
+
+func _try_mouse_attack() -> void:
+	var aim := (get_global_mouse_position() - global_position)
+	if aim.length() > 2.0:
+		var n := aim.normalized()
+		if absf(n.x) >= absf(n.y):
+			last_direction = Vector2(signf(n.x), 0)
+		else:
+			last_direction = Vector2(0, signf(n.y))
+		sprite.flip_h = last_direction.x < 0
+
+	if GameState.selected_item() == "bow" and GameState.count("bow") > 0 and aim.length() > 4.0:
+		_hit_timer = 0.34
+		_shoot_arrow(aim.normalized())
+		return
+
+	if is_instance_valid(current_target) and current_target.has_method("interact"):
+		_try_hit()
+		return
+	if _try_fish():
+		return
+
+	_hit_timer = HIT_COOLDOWN
+	var has_any_spear := GameState.count("dino_spear") > 0 or GameState.count("spear") > 0
+	if GameState.selected_item() == "spear" and has_any_spear and aim.length() > 4.0:
+		_shoot_spear(aim.normalized())
+	else:
+		_play_lunge()
+		_play_swing()
+		EventBus.play_sfx_2d.emit(load("res://assets/sfx_chop.wav"), global_position, randf_range(1.15, 1.3), -12.0)
+
+
+func _shoot_arrow(dir: Vector2) -> void:
+	if not GameState.remove_item("arrow", 1):
+		GameState.message_requested.emit("Đã hết Mũi tên — mở C vót thêm tên (1 Gỗ + 1 Đá = 6 tên)!", Color("ffb84d"))
+		return
+	_play_lunge()
+	EventBus.play_sfx_2d.emit(load("res://assets/sfx_hit.wav"), global_position, 1.65, -7.0)
+	_spawn_projectile("res://assets/item_arrow.png", dir, 360.0, 0.28, 5.5, dir.angle() + PI * 0.25)
+
+
+func _shoot_spear(dir: Vector2) -> void:
+	_play_lunge()
+	_play_swing()
+	EventBus.play_sfx_2d.emit(load("res://assets/sfx_hit.wav"), global_position, 1.35, -6.0)
+	var use_dino := GameState.count("dino_spear") > 0
+	var sp_tex := "res://assets/item_dino_spear.png" if use_dino else "res://assets/item_spear.png"
+	var sp_dmg := 5.5 if use_dino else 3.5
+	_spawn_projectile(sp_tex, dir, 250.0, 0.32, sp_dmg, dir.angle() + PI * 0.25 if use_dino else dir.angle() + PI * 0.5)
+
+
+func _spawn_projectile(tex_path: String, dir: Vector2, dist: float, dur: float, dmg: float, rot: float) -> void:
+	var proj := Area2D.new()
+	proj.name = "PlayerProjectile"
+	proj.collision_layer = 0
+	proj.collision_mask = 4 | 16 | 1   # kẻ địch (4) · thú hoang (16) · vật cản (1)
+	proj.z_index = 8
+	proj.global_position = global_position + Vector2(0, -10) + dir * 14.0
+
+	var spr := Sprite2D.new()
+	spr.texture = load(tex_path)
+	spr.scale = Vector2(0.8, 0.8)
+	spr.rotation = rot
+	proj.add_child(spr)
+
+	var col := CollisionShape2D.new()
+	var cs := CircleShape2D.new()
+	cs.radius = 7.0
+	col.shape = cs
+	proj.add_child(col)
+
+	get_parent().add_child(proj)
+
+	var tw := proj.create_tween()
+	tw.tween_property(proj, "global_position", proj.global_position + dir * dist, dur)
+	tw.tween_callback(proj.queue_free)
+
+	proj.body_entered.connect(func(body: Node) -> void:
+		if not is_instance_valid(proj):
+			return
+		if body is Enemy and not body.is_dead():
+			body.hurt(dmg, global_position)
+			VFX.spawn_burst(get_parent(), proj.global_position, Color(0.85, 0.92, 1.0, 0.9), 6, 85.0, 0.75, 80.0)
+			proj.queue_free()
+		elif body is Animal and not body.is_dead() and not body.is_tamed():
+			body.hurt(dmg * 3.2, global_position)
+			VFX.spawn_burst(get_parent(), proj.global_position, Color(0.95, 0.55, 0.55, 0.9), 6, 80.0, 0.75, 100.0)
+			proj.queue_free()
+		elif body is StaticBody2D:
+			VFX.spawn_burst(get_parent(), proj.global_position, Color(0.85, 0.80, 0.70, 0.8), 4, 60.0, 0.65, 120.0)
+			proj.queue_free()
+	)
+
+
+func _play_lunge() -> void:
+	if _lunge_tween and _lunge_tween.is_valid():
+		_lunge_tween.kill()
+	var dir := Vector2(last_direction.x, last_direction.y * 0.6).normalized()
+	_lunge_tween = create_tween()
+	_lunge_tween.tween_property(sprite, "position", dir * 6.0, 0.06)
+	_lunge_tween.tween_property(sprite, "position", Vector2.ZERO, 0.12) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
+
+func _refresh_torch_light() -> void:
+	if not _torch_light:
+		return
+	var has_torch := GameState.count("torch") > 0
+	var target_energy := 0.0
+	if has_torch:
+		target_energy = 0.85 if TimeManager.is_night else 0.35
+	_torch_light.energy = lerpf(_torch_light.energy, target_energy, 0.12)
+
+
+func _on_died() -> void:
+	velocity = Vector2.ZERO
+	anim_player.stop()
+	if _tool_pivot:
+		_tool_pivot.visible = false
+	EventBus.interact_hint_changed.emit("")
+	if sprite:
+		var tw := create_tween()
+		tw.tween_property(sprite, "modulate", Color(0.6, 0.35, 0.35), 0.4)
+		tw.parallel().tween_property(sprite, "rotation_degrees", 90.0, 0.5)
+	set_physics_process(false)
+
+
 func play_footstep_sfx() -> void:
-	if velocity != Vector2.ZERO:
+	if velocity != Vector2.ZERO and sfx_footstep:
 		var random_pitch := randf_range(0.9, 1.1)
-		EventBus.play_sfx_2d.emit(sfx_footstep, global_position, random_pitch)
+		EventBus.play_sfx_2d.emit(sfx_footstep, global_position, random_pitch, -10.0)

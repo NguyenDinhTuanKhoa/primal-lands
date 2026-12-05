@@ -1,0 +1,191 @@
+class_name ResourceNode
+extends StaticBody2D
+
+## Tài nguyên khai thác được (cây, đá, bụi quả).
+## Bị đánh nhiều lần thì vỡ, rơi vật phẩm, và ghi nhớ ô tile đã cạn.
+
+@export var item_id := "wood"
+@export var max_hits := 4
+@export var drop_amount := 2
+@export var display_name := "Cây"
+@export var hit_sound := "res://assets/sfx_chop.wav"
+@export var stump_texture: Texture2D      # dùng cho cây: đổi sang gốc cây khi bị chặt
+@export var leafy := true                  # cây/bụi thì rung mạnh hơn
+@export var bonus_item := ""               # vật phẩm rơi thêm (bụi quả -> hạt giống)
+@export var bonus_chance := 0.0            # 0..1
+@export var bonus_amount := 1
+@export var requires_pickaxe := false      # quặng sắt cần Cuốc chim mới khai thác được
+@export var harvest_fruit_id := ""         # cây ăn quả: hái quả trước, mọc lại mỗi ngày mới
+@export var harvest_fruit_amount := 2
+@export var picked_texture: Texture2D
+
+const WIND_SHADER := preload("res://shaders/wind_sway.gdshader")
+
+var hits_left := 0
+var depleted := false
+var has_fruit := false
+var _full_texture: Texture2D
+var tile_pos := Vector2i.ZERO
+
+var _sprite: Sprite2D
+var _shape: CollisionShape2D
+var _tween: Tween
+
+
+func _ready() -> void:
+	hits_left = max_hits
+	_sprite = get_node_or_null("Sprite2D")
+	_shape = get_node_or_null("CollisionShape2D")
+	if _sprite:
+		_full_texture = _sprite.texture
+	if harvest_fruit_id != "":
+		has_fruit = true
+		TimeManager.new_day_started.connect(_on_new_day_regrow)
+	# tạo chút ngẫu nhiên để rừng không bị "dập khuôn"
+	if _sprite:
+		_sprite.flip_h = randf() < 0.5
+		_sprite.position.x += randf_range(-3.0, 3.0)
+		if leafy:
+			var mat := ShaderMaterial.new()
+			mat.shader = WIND_SHADER
+			mat.set_shader_parameter("phase", randf_range(0.0, TAU))
+			mat.set_shader_parameter("strength", 2.4 if item_id == "wood" else 1.5)
+			_sprite.material = mat
+	VFX.add_drop_shadow(self, Vector2(38, 15) if item_id == "wood" else Vector2(28, 12), Vector2(0, 3))
+
+
+func hit(damage: int, from_position: Vector2) -> void:
+	if depleted:
+		return
+
+	hits_left -= damage
+	_play_hit_feedback(from_position)
+
+	if hits_left <= 0:
+		_deplete()
+
+
+func _play_hit_feedback(from_position: Vector2) -> void:
+	if hit_sound != "" and ResourceLoader.exists(hit_sound):
+		EventBus.play_sfx_2d.emit(load(hit_sound), global_position, randf_range(0.9, 1.15), -2.0)
+
+	if not _sprite:
+		return
+
+	var dir := (global_position - from_position).normalized()
+	var strength := 4.0 if leafy else 2.0
+
+	var chip_color := Color("8d633b")
+	if item_id == "stone" or item_id == "iron_ore":
+		chip_color = Color("c77b48") if item_id == "iron_ore" else Color("9a9aa4")
+	elif item_id == "berry" or item_id == "mushroom" or item_id == "seed":
+		chip_color = Color("4a9b4e")
+	VFX.spawn_burst(get_parent(), global_position + Vector2(0, -16), chip_color, 6, 75.0, 0.75, 190.0)
+
+	if _tween and _tween.is_valid():
+		_tween.kill()
+	_sprite.position = Vector2.ZERO
+	_tween = create_tween()
+	_tween.tween_property(_sprite, "position", dir * strength, 0.05)
+	_tween.tween_property(_sprite, "position", Vector2.ZERO, 0.14) \
+		.set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+
+
+func _deplete() -> void:
+	depleted = true
+	remove_from_group("interactable")
+
+	# báo cho hệ thống sinh thế giới biết ô này đã cạn (để không sinh lại)
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("notify_depleted"):
+		world.notify_depleted(tile_pos)
+	else:
+		get_tree().call_group("world_generation", "mark_depleted", tile_pos)
+
+	# rơi vật phẩm
+	get_tree().call_group("world", "spawn_pickup", item_id, drop_amount, global_position + Vector2(0, -6))
+
+	# rơi thêm (hạt giống từ bụi quả) — để người chơi có đường vào nghề trồng trọt
+	if bonus_item != "" and randf() < bonus_chance:
+		get_tree().call_group("world", "spawn_pickup", bonus_item, bonus_amount,
+			global_position + Vector2(14, -10))
+
+	if stump_texture and _sprite:
+		_sprite.texture = stump_texture
+		_sprite.material = null
+		_sprite.flip_h = false
+		_sprite.position = Vector2.ZERO
+		_sprite.offset = Vector2(0, -14)
+		if _shape:
+			_shape.set_deferred("disabled", true)
+		return
+
+	# đá / bụi: mờ dần rồi biến mất
+	if _shape:
+		_shape.set_deferred("disabled", true)
+	var tw := create_tween()
+	tw.tween_property(self, "modulate:a", 0.0, 0.35)
+	tw.tween_callback(queue_free)
+
+
+func set_highlight(on: bool) -> void:
+	if depleted:
+		return
+	modulate = Color(1.35, 1.35, 1.1) if on else Color.WHITE
+
+
+func _on_new_day_regrow(_day: int) -> void:
+	if depleted or harvest_fruit_id == "" or has_fruit:
+		return
+	has_fruit = true
+	if _sprite and _full_texture:
+		_sprite.texture = _full_texture
+
+
+## Câu gợi ý hiện trên HUD khi đứng gần tài nguyên.
+func get_prompt() -> String:
+	if depleted:
+		return ""
+	if requires_pickaxe and GameState.count("pickaxe") <= 0:
+		return "%s   ·   cần Cuốc chim đá (C)" % display_name
+	if harvest_fruit_id != "" and has_fruit:
+		return "E — Hái %s từ %s" % [ItemDB.item_name(harvest_fruit_id), display_name]
+	var verb := "Khai thác"
+	match item_id:
+		"wood":
+			verb = "Chặt"
+		"stone", "iron_ore":
+			verb = "Đập"
+		"berry", "mushroom", "seed":
+			verb = "Hái"
+	var swings := int(ceil(float(hits_left) / float(_damage())))
+	return "E — %s %s   ·   %d nhát nữa" % [verb, display_name, swings]
+
+
+## Giao diện chung cho mọi thứ bấm E được.
+func interact(player: Node2D) -> void:
+	if depleted:
+		return
+	if requires_pickaxe and GameState.count("pickaxe") <= 0:
+		EventBus.play_sfx_2d.emit(load("res://assets/sfx_hit.wav"), global_position, 0.75, -4.0)
+		GameState.message_requested.emit("Đá quá cứng — cần chế Cuốc chim đá (C)!", Color("ffb84d"))
+		return
+	if harvest_fruit_id != "" and has_fruit:
+		has_fruit = false
+		if _sprite and picked_texture:
+			_sprite.texture = picked_texture
+		_play_hit_feedback(player.global_position)
+		get_tree().call_group("world", "spawn_pickup", harvest_fruit_id, harvest_fruit_amount, global_position + Vector2(0, -10))
+		EventBus.play_sfx_2d.emit(load("res://assets/sfx_pickup.wav"), global_position, 1.1, -5.0)
+		return
+	hit(_damage(), player.global_position)
+
+
+func _damage() -> int:
+	if item_id == "stone" or item_id == "iron_ore":
+		return 3 if GameState.count("pickaxe") > 0 else 1
+	if item_id == "wood":
+		if GameState.count("iron_axe") > 0:
+			return 4
+		return 2 if GameState.has_axe() else 1
+	return 2 if GameState.has_axe() else 1

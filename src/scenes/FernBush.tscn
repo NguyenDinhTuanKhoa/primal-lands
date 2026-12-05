@@ -1,0 +1,29 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/resource_node.gd" id="1_res"]
+[ext_resource type="Texture2D" path="res://assets/fern_bush.png" id="2_tex"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_fern"]
+radius = 13.0
+
+[node name="FernBush" type="StaticBody2D"]
+collision_layer = 2
+collision_mask = 0
+script = ExtResource("1_res")
+item_id = "fern_shoot"
+max_hits = 1
+drop_amount = 2
+display_name = "Bụi dương xỉ"
+hit_sound = "res://assets/sfx_pickup.wav"
+leafy = true
+bonus_item = "seed"
+bonus_chance = 0.45
+bonus_amount = 1
+
+[node name="Sprite2D" type="Sprite2D" parent="."]
+texture = ExtResource("2_tex")
+offset = Vector2(0, -16)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+position = Vector2(0, -4)
+shape = SubResource("CircleShape2D_fern")

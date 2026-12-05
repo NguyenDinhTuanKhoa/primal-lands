@@ -1,0 +1,161 @@
+extends Node2D
+
+## Lửa trại: nguồn sáng + vùng sưởi ấm. Có nhiên liệu, cháy hết thì tắt.
+
+const FUEL_TIME := 300.0        # 5 phút
+const FUEL_PER_WOOD := 90.0     # mỗi củi thêm 90 giây
+const WARMTH_RADIUS := 190.0    # bán kính sưởi ấm (ánh sáng khớp theo hằng số này)
+
+var fuel := FUEL_TIME
+var _light: PointLight2D
+var _sprite: Sprite2D
+var _audio: AudioStreamPlayer2D
+var _embers: CPUParticles2D
+var _flicker_t := 0.0
+var _dead := false
+var _warned_low := false
+
+
+func _ready() -> void:
+	add_to_group("fire")
+	add_to_group("interactable")
+	z_index = 2
+
+	VFX.add_drop_shadow(self, Vector2(34, 14), Vector2(0, 2))
+
+	_sprite = Sprite2D.new()
+	_sprite.name = "FireSprite"
+	_sprite.texture = load("res://assets/campfire.png")
+	_sprite.offset = Vector2(0, -18)
+	add_child(_sprite)
+
+	_embers = CPUParticles2D.new()
+	_embers.name = "Embers"
+	_embers.texture = VFX.get_pixel_texture()
+	_embers.position = Vector2(0, -14)
+	_embers.z_index = 4
+	_embers.amount = 10
+	_embers.lifetime = 0.9
+	_embers.direction = Vector2(0, -1)
+	_embers.spread = 35.0
+	_embers.gravity = Vector2(0, -28)
+	_embers.initial_velocity_min = 12.0
+	_embers.initial_velocity_max = 28.0
+	_embers.scale_amount_min = 0.55
+	_embers.scale_amount_max = 1.05
+	_embers.color = Color(1.0, 0.72, 0.25, 0.85)
+	add_child(_embers)
+
+	_light = PointLight2D.new()
+	_light.name = "FireLight"
+	_light.texture = load("res://assets/light_soft.png")
+	_light.color = Color(1.0, 0.72, 0.38)
+	_light.energy = 1.25
+	# khớp chính xác: texture 256px -> đường kính = 2 * WARMTH_RADIUS
+	_light.texture_scale = (WARMTH_RADIUS * 2.0) / 256.0
+	_light.position = Vector2(0, -22)
+	add_child(_light)
+
+	_audio = AudioStreamPlayer2D.new()
+	var stream := load("res://assets/sfx_fire_loop.wav") as AudioStreamWAV
+	if stream:
+		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		stream.loop_end = stream.data.size() / 2   # mono 16-bit
+	_audio.stream = stream
+	_audio.volume_db = -14.0
+	_audio.max_distance = 500.0
+	_audio.autoplay = true
+	add_child(_audio)
+
+
+func _process(delta: float) -> void:
+	if _dead:
+		return
+
+	fuel -= delta
+	if fuel <= 0.0:
+		_extinguish()
+		return
+
+	_flicker_t += delta
+	var f := 1.0 + sin(_flicker_t * 11.0) * 0.07 + sin(_flicker_t * 23.7) * 0.04
+	_light.energy = 1.25 * f
+	if _sprite:
+		_sprite.scale = Vector2(1.0 + sin(_flicker_t * 9.5) * 0.025, 1.0 + cos(_flicker_t * 12.0) * 0.035)
+
+	# cảnh báo khi sắp hết nhiên liệu
+	if fuel <= 60.0 and not _warned_low:
+		_warned_low = true
+		GameState.message_requested.emit("Lửa trại sắp tắt — bấm E để thêm củi.", Color("ffb84d"))
+
+	# lửa yếu dần khi sắp hết nhiên liệu (nhưng vẫn đủ sáng trong bán kính sưởi)
+	if fuel < 30.0:
+		var weak := clampf(fuel / 30.0, 0.25, 1.0)
+		_light.energy *= weak
+
+
+func _extinguish() -> void:
+	_dead = true
+	remove_from_group("fire")
+	remove_from_group("interactable")
+	if _embers:
+		_embers.emitting = false
+	if _light:
+		var tw := create_tween()
+		tw.tween_property(_light, "energy", 0.0, 1.2)
+	if _audio:
+		var tw2 := create_tween()
+		tw2.tween_property(_audio, "volume_db", -60.0, 1.2)
+		tw2.tween_callback(_audio.stop)
+	if _sprite:
+		_sprite.modulate = Color(0.45, 0.42, 0.40)
+	if is_inside_tree():
+		GameState.message_requested.emit("Một lửa trại đã tắt.", Color("ffb84d"))
+
+
+func add_fuel(seconds: float) -> void:
+	if _dead:
+		return
+	fuel = minf(FUEL_TIME, fuel + seconds)
+	if fuel > 60.0:
+		_warned_low = false
+
+
+func is_alive() -> bool:
+	return not _dead
+
+
+func get_warmth_radius() -> float:
+	return WARMTH_RADIUS if not _dead else 0.0
+
+
+# --- Giao diện tương tác chung (giống ResourceNode) --------------------------
+
+func get_prompt() -> String:
+	if _dead:
+		return "Lửa trại đã tắt hẳn"
+	if GameState.count("wood") <= 0:
+		return "E — Thêm củi   ·   cần 1 gỗ (đang có 0)"
+	return "E — Thêm củi (+%ds)   ·   còn %ds   ·   gỗ: %d" % [
+		int(FUEL_PER_WOOD), int(fuel), GameState.count("wood")]
+
+
+func interact(_player: Node2D) -> void:
+	if _dead:
+		GameState.message_requested.emit("Lửa trại này đã tắt hẳn, không nhóm lại được.", Color("ff6b6b"))
+		return
+	if GameState.count("wood") <= 0:
+		GameState.message_requested.emit("Cần 1 gỗ để thêm củi.", Color("ffb84d"))
+		return
+
+	GameState.remove_item("wood", 1)
+	add_fuel(FUEL_PER_WOOD)
+	EventBus.play_sfx_2d.emit(load("res://assets/sfx_chop.wav"), global_position, 1.3, -4.0)
+	GameState.message_requested.emit("+%ds nhiên liệu" % int(FUEL_PER_WOOD), Color("8ee88e"))
+
+
+func set_highlight(on: bool) -> void:
+	if _dead:
+		return
+	if _sprite:
+		_sprite.modulate = Color(1.3, 1.3, 1.15) if on else Color.WHITE

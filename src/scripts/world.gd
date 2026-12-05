@@ -1,48 +1,655 @@
 # world.gd
 extends Node2D
 
+## Điều phối màn chơi: sinh người chơi, thời gian, HUD, vật phẩm rơi,
+## công trình (lửa trại / tín hiệu lửa) và đồng bộ trạng thái tài nguyên.
+
+const HUD_SCRIPT := preload("res://scripts/hud.gd")
+const CAMPFIRE_SCRIPT := preload("res://scripts/campfire.gd")
+const BEACON_SCRIPT := preload("res://scripts/beacon.gd")
+const WALL_SCRIPT := preload("res://scripts/wall.gd")
+const FARM_SCRIPT := preload("res://scripts/farm_plot.gd")
+const TROUGH_SCRIPT := preload("res://scripts/trough.gd")
+const FLOOR_SCRIPT := preload("res://scripts/wood_floor.gd")
+const HOUSE_WALL_SCRIPT := preload("res://scripts/house_wall.gd")
+const DOOR_SCRIPT := preload("res://scripts/door.gd")
+const GATE_SCRIPT := preload("res://scripts/fence_gate.gd")
+const CHEST_SCRIPT := preload("res://scripts/chest.gd")
+const FURNACE_SCRIPT := preload("res://scripts/furnace.gd")
+const BEEHIVE_SCRIPT := preload("res://scripts/beehive.gd")
+const BED_SCRIPT := preload("res://scripts/bed.gd")
+const TORCH_POST_SCRIPT := preload("res://scripts/torch_post.gd")
+const POND_SCRIPT := preload("res://scripts/fish_pond.gd")
+const RAPTOR_SCRIPT := preload("res://scripts/raptor.gd")
+
+## Năm loài thú hoang dã sinh sống theo vùng (kết hợp Ong mật ở Tổ ong -> 6 loài):
+const ANIMAL_SPECIES := {
+	"fowl": {
+		"name": "Gà rừng",
+		"product": "egg",
+		"produce_time": 46.0,
+	},
+	"goat": {
+		"name": "Dê núi",
+		"product": "milk",
+		"produce_time": 62.0,
+	},
+	"sheep": {
+		"name": "Cừu trắng",
+		"product": "wool",
+		"produce_time": 54.0,
+	},
+	"boar": {
+		"name": "Heo rừng",
+		"product": "mushroom",
+		"produce_time": 58.0,
+	},
+	"rabbit": {
+		"name": "Thỏ trắng",
+		"product": "carrot_seed",
+		"produce_time": 48.0,
+	},
+	"triceratops": {
+		"name": "Khủng long ba sừng",
+		"product": "dino_egg",
+		"produce_time": 72.0,
+	},
+	"parasaur": {
+		"name": "Khủng long mào dài",
+		"product": "dino_egg",
+		"produce_time": 66.0,
+	},
+}
+
 @export var player_scene: PackedScene
 
 @onready var entity_container: Node2D = $EntityContainer
 @onready var player_spawner: MultiplayerSpawner = $PlayerSpawner
 @onready var world_generation: Node2D = $WorldGeneration
 
-# Biến lưu Seed chung của Host
 var current_world_seed: int = 0
+var local_player: Node2D = null
 
-func _ready() -> void:	
+var _structures: Array = []   # công trình đã đặt (lửa trại, rào, đất trồng)
+var _enemies: Node2D
+var _canvas_modulate: CanvasModulate
+var _hud: CanvasLayer
+var _wind: AudioStreamPlayer
+var _rain_audio: AudioStreamPlayer
+var _rain: CPUParticles2D
+var _fireflies: CPUParticles2D
+var _save_timer := 0.0
+var _time_sync_timer := 0.0
+var _weather_timer := 90.0
+var _shelter_timer := 0.0
+var _music_started := false
+var _enemy_timer := 0.0
+var _animal_timer := 0.0
+var _raptor_timer := 26.0
+var _occupied := {}          # Vector2i (ô tile) -> công trình đang chiếm chỗ
+var _floor_occupied := {}    # Vector2i (ô tile) -> sàn gỗ (cho phép đặt tường/cửa lên trên)
+var _build_ghost: Node2D
+var _ghost_rect: ColorRect
+var _ghost_icon: Sprite2D
+
+const AUTOSAVE_INTERVAL := 30.0
+const ENEMY_MAX := 4
+const ENEMY_SPAWN_INTERVAL := 5.5
+const ANIMAL_MAX := 11
+const ANIMAL_SPAWN_INTERVAL := 6.0
+const RAPTOR_MAX := 2
+const RAPTOR_SPAWN_INTERVAL := 32.0
+const BUILD_RANGE := 5.5           # tầm xây/phá khối tính theo ô
+
+
+func _ready() -> void:
+	add_to_group("world")
+
+	# cho người chơi vài giây làm quen trước khi thú rừng bắt đầu xuất hiện
+	_animal_timer = 8.0
+
+	_setup_environment()
+	_setup_structures()
+	_setup_ambience()
+
+	GameState.crafted.connect(_on_crafted)
+	TimeManager.new_day_started.connect(_on_new_day)
+	TimeManager.phase_changed.connect(_on_phase_changed)
+	GameState.player_died.connect(_on_run_ended)
+	GameState.game_won.connect(_on_run_ended)
+
+	_spawn_initial_players()
+
+	# nạp file lưu nếu người chơi chọn "Chơi tiếp"
+	if GameState.load_on_start:
+		GameState.load_on_start = false
+		_load_from_disk()
+
+
+func _exit_tree() -> void:
+	EventBus.stop_music.emit()
+	TimeManager.reset()
+	GameState.reset_to_menu()
+
+
+func _setup_environment() -> void:
+	_canvas_modulate = CanvasModulate.new()
+	_canvas_modulate.name = "DayNightTint"
+	add_child(_canvas_modulate)
+	TimeManager.attach_canvas_modulate(_canvas_modulate)
+	TimeManager.reset()
+
+	_hud = HUD_SCRIPT.new()
+	_hud.name = "HUD"
+	add_child(_hud)
+
+	_build_ghost = Node2D.new()
+	_build_ghost.name = "BuildGhost"
+	_build_ghost.z_index = 20
+	_build_ghost.visible = false
+	_ghost_rect = ColorRect.new()
+	_ghost_rect.size = Vector2(60, 60)
+	_ghost_rect.position = Vector2(-30, -30)
+	_ghost_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_build_ghost.add_child(_ghost_rect)
+	_ghost_icon = Sprite2D.new()
+	_ghost_icon.modulate = Color(1, 1, 1, 0.78)
+	_build_ghost.add_child(_ghost_icon)
+	add_child(_build_ghost)
+
+	_fireflies = CPUParticles2D.new()
+	_fireflies.name = "NightFireflies"
+	_fireflies.texture = VFX.get_pixel_texture()
+	_fireflies.z_index = 15
+	_fireflies.emitting = false
+	_fireflies.amount = 22
+	_fireflies.lifetime = 3.2
+	_fireflies.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	_fireflies.emission_rect_extents = Vector2(380, 240)
+	_fireflies.gravity = Vector2(0, -4)
+	_fireflies.initial_velocity_min = 6.0
+	_fireflies.initial_velocity_max = 16.0
+	_fireflies.spread = 180.0
+	_fireflies.scale_amount_min = 0.55
+	_fireflies.scale_amount_max = 1.0
+	_fireflies.color = Color(0.85, 1.0, 0.45, 0.72)
+	add_child(_fireflies)
+
+	_rain = CPUParticles2D.new()
+	_rain.name = "RainParticles"
+	_rain.texture = VFX.get_pixel_texture()
+	_rain.z_index = 18
+	_rain.emitting = false
+	_rain.amount = 75
+	_rain.lifetime = 0.85
+	_rain.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	_rain.emission_rect_extents = Vector2(460, 280)
+	_rain.direction = Vector2(-0.22, 1.0).normalized()
+	_rain.spread = 4.0
+	_rain.gravity = Vector2.ZERO
+	_rain.initial_velocity_min = 340.0
+	_rain.initial_velocity_max = 420.0
+	_rain.scale_amount_min = 0.45
+	_rain.scale_amount_max = 0.75
+	_rain.color = Color(0.68, 0.84, 1.0, 0.48)
+	add_child(_rain)
+
+	_rain_audio = AudioStreamPlayer.new()
+	_rain_audio.bus = "Music"
+	_rain_audio.stream = ProceduralAudio.sfx_rain_loop()
+	_rain_audio.volume_db = -50.0
+	add_child(_rain_audio)
+
+
+func _setup_structures() -> void:
+	# Công trình được gắn thẳng vào EntityContainer (đang y-sort) để khi đứng
+	# sau hàng rào hay lửa trại, nhân vật vẫn được vẽ đè/xuống đúng lớp.
+	_enemies = Node2D.new()
+	_enemies.name = "Enemies"
+	_enemies.y_sort_enabled = true
+	add_child(_enemies)
+
+
+func _setup_ambience() -> void:
+	# Tiếng gió nền: nhỏ ban ngày, rõ dần khi trời tối
+	_wind = AudioStreamPlayer.new()
+	_wind.bus = "Music"
+	var stream := load("res://assets/sfx_wind_loop.wav") as AudioStreamWAV
+	if stream:
+		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		stream.loop_end = stream.data.size() / 2
+	_wind.stream = stream
+	_wind.volume_db = -40.0
+	add_child(_wind)
+	if stream:
+		_wind.play()
+
+
+func _process(delta: float) -> void:
+	_update_build_ghost()
+	if _fireflies and is_instance_valid(local_player):
+		_fireflies.global_position = local_player.global_position
+		_fireflies.emitting = TimeManager.is_night and GameState.active and not GameState.is_raining
+
+	if _rain and is_instance_valid(local_player):
+		_rain.global_position = local_player.global_position + Vector2(60, -120)
+		_rain.emitting = GameState.is_raining and GameState.active
+
+	if GameState.active and not _music_started:
+		_music_started = true
+		EventBus.play_music.emit(ProceduralAudio.music_night() if TimeManager.is_night else ProceduralAudio.music_day(), 1.2)
+
+	if GameState.active and not GameState.is_dead and not GameState.has_won:
+		_shelter_timer -= delta
+		if _shelter_timer <= 0.0:
+			_shelter_timer = 0.35
+			_update_shelter()
+		_weather_timer -= delta
+		if _weather_timer <= 0.0:
+			GameState.is_raining = not GameState.is_raining
+			if GameState.is_raining:
+				_weather_timer = randf_range(34.0, 50.0)
+				if not _rain_audio.playing:
+					_rain_audio.play()
+				GameState.message_requested.emit("Trời đổ cơn mưa rào — cây trồng lớn nhanh hơn!", Color("78c8f5"))
+			else:
+				_weather_timer = randf_range(85.0, 130.0)
+				GameState.message_requested.emit("Cơn mưa đã tạnh.", Color("ffd166"))
+
+	if _rain_audio:
+		var target_rain_db := -50.0
+		if GameState.is_raining and GameState.active:
+			target_rain_db = -24.0 if GameState.in_shelter else -15.0
+		_rain_audio.volume_db = lerpf(_rain_audio.volume_db, target_rain_db, clampf(delta * 2.5, 0.0, 1.0))
+		if not GameState.is_raining and _rain_audio.playing and _rain_audio.volume_db < -46.0:
+			_rain_audio.stop()
+
+	if _wind and _wind.stream:
+		var strength := TimeManager.get_night_strength()
+		_wind.volume_db = lerpf(-38.0, -15.0, strength)
+
+	# đồng bộ thời gian ngày/đêm từ Host sang Client khi chơi LAN
+	if multiplayer.has_multiplayer_peer() and multiplayer.is_server() and TimeManager.active:
+		_time_sync_timer += delta
+		if _time_sync_timer >= 2.0:
+			_time_sync_timer = 0.0
+			rpc("_sync_time", TimeManager.day, TimeManager.time_in_day, TimeManager.is_night)
+
+	# tự động lưu định kỳ
+	if GameState.active and not GameState.is_dead and not GameState.has_won:
+		_save_timer += delta
+		if _save_timer >= AUTOSAVE_INTERVAL:
+			_save_timer = 0.0
+			save_game()
+
+	# ban đêm: bóng đêm xuất hiện dần
+	if TimeManager.is_night and GameState.active and not GameState.has_won:
+		_enemy_timer -= delta
+		if _enemy_timer <= 0.0:
+			_enemy_timer = ENEMY_SPAWN_INTERVAL
+			_try_spawn_enemy()
+
+	# ban ngày: thú rừng & khủng long ăn cỏ đi kiếm ăn, lác đác có Raptor rình ở xa
+	if not TimeManager.is_night and GameState.active and not GameState.has_won:
+		_animal_timer -= delta
+		if _animal_timer <= 0.0:
+			_animal_timer = ANIMAL_SPAWN_INTERVAL
+			_try_spawn_animal()
+		_raptor_timer -= delta
+		if _raptor_timer <= 0.0:
+			_raptor_timer = RAPTOR_SPAWN_INTERVAL
+			_try_spawn_raptor()
+
+
+func _try_spawn_animal() -> void:
+	if not is_instance_valid(local_player):
+		return
+	if get_tree().get_nodes_in_group("animal").size() >= ANIMAL_MAX:
+		return
+
+	var tilemap: TileMapLayer = world_generation.tilemap_layer
+	for _attempt in range(6):
+		var angle := randf() * TAU
+		var dist := randf_range(300.0, 500.0)
+		var pos := local_player.global_position + Vector2(cos(angle), sin(angle)) * dist
+		if tilemap and not is_tile_free(tilemap.local_to_map(pos)):
+			continue
+		_spawn_animal(pos, ANIMAL_SPECIES.keys().pick_random())
+		return
+
+
+func _spawn_animal(pos: Vector2, species: String) -> Animal:
+	var cfg: Dictionary = ANIMAL_SPECIES.get(species, ANIMAL_SPECIES["fowl"])
+	var a := Animal.new()
+	a.species = species
+	a.display_name = String(cfg["name"])
+	a.product_id = String(cfg["product"])
+	a.produce_time = float(cfg["produce_time"])
+	a.name = "%s_%d" % [species.capitalize(), randi() % 100000]
+	entity_container.add_child(a)
+	a.global_position = pos
+	# _ready() chạy lúc add_child khi node còn ở (0,0) nên phải đặt lại "nhà"
+	a.home = pos
+	return a
+
+
+func _try_spawn_raptor() -> void:
+	if not is_instance_valid(local_player):
+		return
+	if get_tree().get_nodes_in_group("raptor").size() >= RAPTOR_MAX:
+		return
+	var tilemap: TileMapLayer = world_generation.tilemap_layer
+	for _attempt in range(5):
+		var angle := randf() * TAU
+		var dist := randf_range(440.0, 640.0)
+		var pos := local_player.global_position + Vector2(cos(angle), sin(angle)) * dist
+		if pos.length() < 480.0:
+			continue
+		if tilemap and not is_tile_free(tilemap.local_to_map(pos)):
+			continue
+		var r := RAPTOR_SCRIPT.new()
+		_enemies.add_child(r)
+		r.global_position = pos
+		return
+
+
+func _try_spawn_enemy() -> void:
+	if not is_instance_valid(local_player):
+		return
+
+	var alive := get_tree().get_nodes_in_group("enemy").size() - get_tree().get_nodes_in_group("raptor").size()
+	var cap := ENEMY_MAX + (TimeManager.day - 1)
+	if alive >= cap:
+		return
+
+	# sinh ngoài màn hình để không hiện ra trước mặt người chơi
+	var angle := randf() * TAU
+	var dist := randf_range(380.0, 540.0)
+	var pos := local_player.global_position + Vector2(cos(angle), sin(angle)) * dist
+
+	var e := Enemy.new()
+	_enemies.add_child(e)
+	e.global_position = pos
+
+
+func _on_phase_changed(is_night: bool) -> void:
+	if is_night:
+		_enemy_timer = 3.0
+		EventBus.play_music.emit(ProceduralAudio.music_night(), 1.8)
+		GameState.message_requested.emit("Mặt trời lặn. Bóng đêm xuất hiện.", Color("ff6b6b"))
+	else:
+		EventBus.play_music.emit(ProceduralAudio.music_day(), 1.8)
+		for e in get_tree().get_nodes_in_group("enemy"):
+			if is_instance_valid(e):
+				e.despawn_at_dawn()
+		GameState.message_requested.emit("Bình minh ngày %d. Bóng đêm tan biến." % TimeManager.day, Color("ffd166"))
+
+
+# --- Lưu / nạp ---------------------------------------------------------------
+
+func save_game() -> bool:
+	if not GameState.active or GameState.is_dead or GameState.has_won:
+		return false
+	if not is_instance_valid(local_player):
+		return false
+
+	var depleted: Array = []
+	for t in world_generation.depleted_tiles.keys():
+		depleted.append([t.x, t.y])
+
+	var structures: Array = []
+	for node in _structures:
+		if not is_instance_valid(node):
+			continue
+		if node.has_method("add_fuel"):
+			structures.append({
+				"type": "campfire",
+				"x": node.global_position.x,
+				"y": node.global_position.y,
+				"fuel": node.fuel,
+			})
+		elif node is Wall:
+			structures.append({
+				"type": "wall",
+				"x": node.global_position.x,
+				"y": node.global_position.y,
+				"hp": node.hp,
+				"tile": [node.tile_pos.x, node.tile_pos.y],
+			})
+		elif node is FarmPlot:
+			structures.append(node.get_save_data())
+		elif node is Trough:
+			structures.append(node.get_save_data())
+		elif node.is_in_group("wood_floor"):
+			structures.append(node.get_save_data())
+		elif node.is_in_group("house_wall"):
+			structures.append(node.get_save_data())
+		elif node.is_in_group("door"):
+			structures.append(node.get_save_data())
+		elif node.is_in_group("fence_gate"):
+			structures.append(node.get_save_data())
+		elif node.is_in_group("chest"):
+			structures.append(node.get_save_data())
+		elif node.is_in_group("furnace"):
+			structures.append(node.get_save_data())
+		elif node.is_in_group("beehive"):
+			structures.append(node.get_save_data())
+		elif node.is_in_group("bed"):
+			structures.append(node.get_save_data())
+		elif node.is_in_group("torch_post"):
+			structures.append(node.get_save_data())
+		elif node.is_in_group("fish_pond"):
+			structures.append(node.get_save_data())
+
+	# vật nuôi: chỉ lưu con đã thuần hoá (thú hoang thì để thế giới tự sinh lại)
+	var animals: Array = []
+	for a in get_tree().get_nodes_in_group("animal"):
+		if not is_instance_valid(a) or not a.is_tamed():
+			continue
+		var entry: Dictionary = a.get_save_data()
+		animals.append(entry)
+
+	var data := {
+		"seed": current_world_seed,
+		"day": TimeManager.day,
+		"time_in_day": TimeManager.time_in_day,
+		"nights_survived": GameState.nights_survived,
+		"has_built_fire": GameState.has_built_fire,
+		"has_farm": GameState.has_farm,
+		"has_animal": GameState.has_animal,
+		"animals_tamed": GameState.animals_tamed,
+		"health": GameState.health,
+		"hunger": GameState.hunger,
+		"warmth": GameState.warmth,
+		"inventory": GameState.inventory,
+		"player": [local_player.global_position.x, local_player.global_position.y],
+		"depleted": depleted,
+		"structures": structures,
+		"animals": animals,
+	}
+
+	var ok := SaveGame.write(data)
+	if ok:
+		print("[save] đã lưu: ngày %d, %d ô đã khai thác, %d công trình"
+			% [TimeManager.day, depleted.size(), structures.size()])
+	return ok
+
+
+func _load_from_disk() -> void:
+	var data := SaveGame.read()
+	if data.is_empty():
+		print("[save] không có file lưu hợp lệ")
+		return
+
+	current_world_seed = int(data.get("seed", randi()))
+
+	# đặt seed TRƯỚC khi chunk đầu tiên được sinh
+	world_generation.depleted_tiles.clear()
+	for pair in data.get("depleted", []):
+		if pair is Array and pair.size() >= 2:
+			world_generation.mark_depleted(Vector2i(int(pair[0]), int(pair[1])))
+
+	if is_instance_valid(local_player):
+		world_generation.setup_world_data(current_world_seed, local_player)
+		var p: Array = data.get("player", [0, 0])
+		if p.size() >= 2:
+			local_player.global_position = Vector2(float(p[0]), float(p[1]))
+
+	GameState.inventory = SaveGame.inventory_from_json(data.get("inventory", {}))
+	GameState.health = float(data.get("health", GameState.MAX_HEALTH))
+	GameState.hunger = float(data.get("hunger", 80.0))
+	GameState.warmth = float(data.get("warmth", GameState.MAX_WARMTH))
+	GameState.nights_survived = int(data.get("nights_survived", 0))
+	GameState.has_built_fire = bool(data.get("has_built_fire", false))
+	GameState.has_farm = bool(data.get("has_farm", false))
+	GameState.has_animal = bool(data.get("has_animal", false))
+	GameState.animals_tamed = int(data.get("animals_tamed", 0))
+
+	TimeManager.day = int(data.get("day", 1))
+	TimeManager.time_in_day = float(data.get("time_in_day", 0.0))
+	TimeManager.is_night = TimeManager.time_in_day >= TimeManager.DAY_LENGTH
+
+	# dựng lại công trình đã đặt
+	for s in data.get("structures", []):
+		if typeof(s) != TYPE_DICTIONARY:
+			continue
+		var pos := Vector2(float(s.get("x", 0)), float(s.get("y", 0)))
+		match String(s.get("type", "")):
+			"campfire":
+				_spawn_campfire(pos, float(s.get("fuel", 120.0)))
+			"wall":
+				var w := _restore_structure(WALL_SCRIPT, s, pos)
+				if w and s.has("hp"):
+					w.set("hp", float(s.get("hp", 90.0)))
+			"farm":
+				var f := _restore_structure(FARM_SCRIPT, s, pos)
+				if f:
+					f.restore(s)
+			"trough":
+				var t := _restore_structure(TROUGH_SCRIPT, s, pos)
+				if t:
+					t.set("feed", int(s.get("feed", 0)))
+			"wood_floor":
+				_restore_structure(FLOOR_SCRIPT, s, pos)
+			"house_wall":
+				var hw := _restore_structure(HOUSE_WALL_SCRIPT, s, pos)
+				if hw:
+					hw.restore(s)
+			"door":
+				var d := _restore_structure(DOOR_SCRIPT, s, pos)
+				if d:
+					d.restore(s)
+			"fence_gate":
+				var fg := _restore_structure(GATE_SCRIPT, s, pos)
+				if fg:
+					fg.restore(s)
+			"chest":
+				var ch := _restore_structure(CHEST_SCRIPT, s, pos)
+				if ch:
+					ch.restore(s)
+			"furnace":
+				_restore_structure(FURNACE_SCRIPT, s, pos)
+			"beehive":
+				var bh := _restore_structure(BEEHIVE_SCRIPT, s, pos)
+				if bh:
+					bh.restore(s)
+			"bed":
+				_restore_structure(BED_SCRIPT, s, pos)
+			"torch_post":
+				_restore_structure(TORCH_POST_SCRIPT, s, pos)
+			"fish_pond":
+				var fp := _restore_structure(POND_SCRIPT, s, pos)
+				if fp:
+					fp.restore(s)
+
+	# dựng lại vật nuôi đã thuần hoá
+	for a in data.get("animals", []):
+		if typeof(a) != TYPE_DICTIONARY:
+			continue
+		var animal := _spawn_animal(
+			Vector2(float(a.get("x", 0)), float(a.get("y", 0))),
+			String(a.get("species", "fowl")))
+		animal.restore(a)
+		# đánh dấu đã thuần hoá để không bị coi là thú hoang
+		animal.state = Animal.State.TAMED
+
+	GameState.active = true
+	TimeManager.active = true
+	_refresh_all_connections()
+	GameState.stats_changed.emit()
+	GameState.inventory_changed.emit()
+
+	if _hud and _hud.has_method("skip_intro"):
+		_hud.call("skip_intro")
+
+	GameState.message_requested.emit("Tiếp tục từ ngày %d." % TimeManager.day, Color("ffd166"))
+	print("[save] đã nạp: ngày %d, seed %d" % [TimeManager.day, current_world_seed])
+
+
+func _spawn_campfire(pos: Vector2, fuel: float) -> void:
+	var node = CAMPFIRE_SCRIPT.new()
+	node.name = "Campfire"
+	entity_container.add_child(node)
+	_structures.append(node)
+	node.global_position = pos
+	node.fuel = clampf(fuel, 1.0, 300.0)
+
+
+## Dựng lại hàng rào / đất trồng từ file lưu và đăng ký ô đã chiếm.
+func _restore_structure(script_res: Script, data: Dictionary, pos: Vector2) -> Node:
+	var node = script_res.new()
+	node.name = "%s_%d_%d" % [String(data.get("type", "structure")), int(pos.x), int(pos.y)]
+	entity_container.add_child(node)
+	_structures.append(node)
+	node.global_position = pos
+
+	var tile: Vector2i = world_generation.tilemap_layer.local_to_map(pos)
+	if data.has("tile") and data["tile"] is Array and data["tile"].size() >= 2:
+		tile = Vector2i(int(data["tile"][0]), int(data["tile"][1]))
+
+	node.set("tile_pos", tile)
+	_occupied[tile] = node
+	return node
+
+
+func _on_run_ended() -> void:
+	# chết hoặc thắng -> lượt chơi kết thúc, xoá file lưu
+	SaveGame.erase()
+
+
+func _spawn_initial_players() -> void:
 	if multiplayer.has_multiplayer_peer():
-		# Đăng ký sự kiện kết nối/ngắt kết nối từ Multiplayer API của Godot
 		multiplayer.peer_connected.connect(_spawn_player)
 		multiplayer.peer_disconnected.connect(_despawn_player)
-		
-		# Nếu là Host (Server), tự tạo Player cho chính mình
+
 		if multiplayer.is_server():
-			current_world_seed = randi() # Host tự tạo 1 Seed duy nhất
-			_spawn_player(1) # Peer ID của Host luôn là 1
+			current_world_seed = randi()
+			_spawn_player(1)
 	else:
-		# Chế độ Chơi Đơn (Singleplayer Offline)
 		current_world_seed = randi()
 		_spawn_player(1)
 
+	GameState.start_new_run()
+	GameState.active = false          # chờ người chơi bấm "Bắt đầu" ở màn mở đầu
+	TimeManager.active = false
+
+
 func _spawn_player(peer_id: int) -> void:
-	# Chỉ Host/Server mới có quyền tạo Node đồng bộ xuống Client
 	if not multiplayer.is_server() and multiplayer.has_multiplayer_peer():
 		return
-		
+
 	var player_instance = player_scene.instantiate()
-	
-	# ĐẶT TÊN NODE TRÙNG VỚI PEER ID -> Rất quan trọng để gán authority
-	player_instance.name = str(peer_id) 
-	
+	player_instance.name = str(peer_id)
 	entity_container.add_child(player_instance)
-	
-	# Nếu là Host (Peer ID 1) -> Khởi tạo Map cho Host luôn
+
 	if peer_id == multiplayer.get_unique_id():
+		local_player = player_instance
 		world_generation.setup_world_data(current_world_seed, player_instance)
 	else:
-		# Nếu là Client mới join vào -> Host gửi RPC Seed xuống cho Client đó
 		rpc_id(peer_id, "sync_world_to_client", current_world_seed)
+		# gửi kèm danh sách ô đã khai thác cạn (server giữ dữ liệu này)
+		rpc_id(peer_id, "_sync_depleted_tiles", world_generation.depleted_tiles.keys())
+
 
 func _despawn_player(peer_id: int) -> void:
 	if not multiplayer.is_server():
@@ -51,17 +658,456 @@ func _despawn_player(peer_id: int) -> void:
 	if p_node:
 		p_node.queue_free()
 
-# RPC gửi từ Host xuống Client cụ thể
+
+# --- Vật phẩm rơi ------------------------------------------------------------
+
+func spawn_pickup(item_id: String, amount: int, world_pos: Vector2) -> void:
+	var p := Pickup.new()
+	p.setup(item_id, amount)
+	p.global_position = world_pos
+	add_child(p)
+
+
+# --- Công trình --------------------------------------------------------------
+
+func _on_crafted(id: String) -> void:
+	match id:
+		"campfire":
+			_place_at_player(CAMPFIRE_SCRIPT, "campfire")
+		"beacon":
+			_place_at_player(BEACON_SCRIPT, "beacon")
+		"wall":
+			_place_in_front(WALL_SCRIPT, "wall")
+		"farm":
+			_place_in_front(FARM_SCRIPT, "farm")
+		"trough":
+			_place_in_front(TROUGH_SCRIPT, "trough")
+		"wood_floor":
+			_place_in_front(FLOOR_SCRIPT, "wood_floor")
+		"house_wall":
+			_place_in_front(HOUSE_WALL_SCRIPT, "house_wall")
+		"door":
+			_place_in_front(DOOR_SCRIPT, "door")
+		"fence_gate":
+			_place_in_front(GATE_SCRIPT, "fence_gate")
+		"chest":
+			_place_in_front(CHEST_SCRIPT, "chest")
+		"furnace":
+			_place_in_front(FURNACE_SCRIPT, "furnace")
+		"beehive":
+			_place_in_front(BEEHIVE_SCRIPT, "beehive")
+		"bed":
+			_place_in_front(BED_SCRIPT, "bed")
+		"torch_post":
+			_place_in_front(TORCH_POST_SCRIPT, "torch_post")
+		"fish_pond":
+			_place_in_front(POND_SCRIPT, "fish_pond")
+		_:
+			pass
+
+
+## Lưới ô đang bị công trình chiếm — dùng để không đặt chồng lên nhau.
+func is_tile_free(tile: Vector2i, item_id: String = "") -> bool:
+	if item_id == "wood_floor":
+		if _floor_occupied.has(tile) or world_generation.is_water_tile(tile) or world_generation.tile_nodes.has(tile):
+			return false
+		return true
+	if _occupied.has(tile):
+		return false
+	if world_generation.is_water_tile(tile):
+		return false
+	# ô đang có cây / đá / bụi thì không dựng được
+	if world_generation.tile_nodes.has(tile):
+		return false
+	# không dựng vật cản ngay dưới chân chính mình
+	if is_instance_valid(local_player):
+		var player_tile: Vector2i = world_generation.tilemap_layer.local_to_map(local_player.global_position)
+		if tile == player_tile:
+			return false
+	return true
+
+
+func release_tile(tile: Vector2i) -> void:
+	_occupied.erase(tile)
+	refresh_neighbors(tile)
+
+
+func release_floor_tile(tile: Vector2i) -> void:
+	_floor_occupied.erase(tile)
+
+
+func has_fence_at(tile: Vector2i) -> bool:
+	var n = _occupied.get(tile)
+	return is_instance_valid(n) and (n.is_in_group("wall") or n.is_in_group("fence_gate"))
+
+
+func has_house_at(tile: Vector2i) -> bool:
+	var n = _occupied.get(tile)
+	return is_instance_valid(n) and (n.is_in_group("house_wall") or n.is_in_group("door"))
+
+
+func refresh_neighbors(tile: Vector2i) -> void:
+	for off in [Vector2i.ZERO, Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]:
+		var n = _occupied.get(tile + off)
+		if is_instance_valid(n) and n.has_method("update_connections"):
+			n.update_connections(self)
+
+
+func _refresh_all_connections() -> void:
+	for t in _occupied.keys():
+		var n = _occupied.get(t)
+		if is_instance_valid(n) and n.has_method("update_connections"):
+			n.update_connections(self)
+
+
+func _update_shelter() -> void:
+	if not is_instance_valid(local_player) or world_generation.tilemap_layer == null:
+		GameState.in_shelter = false
+		return
+	var pt: Vector2i = world_generation.tilemap_layer.local_to_map(local_player.global_position)
+	if not _floor_occupied.has(pt):
+		GameState.in_shelter = false
+		return
+	var dirs := [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
+	var covered := 0
+	for d in dirs:
+		for step in range(1, 7):
+			var c: Vector2i = pt + d * step
+			if has_house_at(c) or has_fence_at(c):
+				covered += 1
+				break
+	GameState.in_shelter = covered >= 3
+
+
+func try_interact_at_mouse(player: Node2D) -> bool:
+	if not is_instance_valid(player):
+		return false
+	var tilemap: TileMapLayer = world_generation.tilemap_layer
+	var target: Vector2i = tilemap.local_to_map(get_global_mouse_position())
+	var player_tile: Vector2i = tilemap.local_to_map(player.global_position)
+	if Vector2(target - player_tile).length() > BUILD_RANGE:
+		return false
+	var node = _occupied.get(target)
+	if not is_instance_valid(node) or not node.has_method("interact"):
+		return false
+	for grp in ["door", "fence_gate", "chest", "furnace", "beehive", "bed", "trough", "fish_pond", "farm"]:
+		if node.is_in_group(grp):
+			node.interact(player)
+			return true
+	return false
+
+
+func _script_for_item(item_id: String) -> Script:
+	match item_id:
+		"wood_floor": return FLOOR_SCRIPT
+		"house_wall": return HOUSE_WALL_SCRIPT
+		"wall": return WALL_SCRIPT
+		"fence_gate": return GATE_SCRIPT
+		"door": return DOOR_SCRIPT
+		"chest": return CHEST_SCRIPT
+		"furnace": return FURNACE_SCRIPT
+		"beehive": return BEEHIVE_SCRIPT
+		"bed": return BED_SCRIPT
+		"torch_post": return TORCH_POST_SCRIPT
+		"farm": return FARM_SCRIPT
+		"trough": return TROUGH_SCRIPT
+		"fish_pond": return POND_SCRIPT
+		"campfire": return CAMPFIRE_SCRIPT
+		"beacon": return BEACON_SCRIPT
+	return null
+
+
+func _update_build_ghost() -> void:
+	if not _build_ghost:
+		return
+	var item_id := GameState.build_item if GameState.build_item != "" else GameState.selected_item()
+	if not GameState.in_build_mode() or not GameState.active or not is_instance_valid(local_player) or GameState.is_dead:
+		_build_ghost.visible = false
+		return
+
+	var tilemap: TileMapLayer = world_generation.tilemap_layer
+	var target: Vector2i = tilemap.local_to_map(get_global_mouse_position())
+	var player_tile: Vector2i = tilemap.local_to_map(local_player.global_position)
+	var in_range := Vector2(target - player_tile).length() <= BUILD_RANGE
+	var has_block := GameState.count(item_id) > 0
+	var valid := in_range and has_block and is_tile_free(target, item_id)
+	var breakable := in_range and _structure_at(target) != null
+
+	_build_ghost.visible = true
+	_build_ghost.global_position = tilemap.map_to_local(target)
+	if valid:
+		_ghost_rect.color = Color(0.30, 0.92, 0.45, 0.36)   # xanh: đặt được (chuột phải)
+	elif breakable:
+		_ghost_rect.color = Color(1.0, 0.72, 0.20, 0.40)    # cam: có khối, phá được (chuột trái)
+	else:
+		_ghost_rect.color = Color(0.95, 0.25, 0.25, 0.38)   # đỏ: không làm gì được
+	_ghost_icon.texture = ItemDB.item_icon(item_id)
+	_ghost_icon.visible = valid
+
+
+## Công trình đang nằm ở ô (ưu tiên khối đứng trên sàn trước, rồi tới sàn).
+func _structure_at(tile: Vector2i) -> Node2D:
+	var n = _occupied.get(tile)
+	if is_instance_valid(n):
+		return n
+	n = _floor_occupied.get(tile)
+	if is_instance_valid(n):
+		return n
+	return null
+
+
+func _item_id_for_structure(node: Node) -> String:
+	var s: Script = node.get_script()
+	match s:
+		FLOOR_SCRIPT: return "wood_floor"
+		HOUSE_WALL_SCRIPT: return "house_wall"
+		WALL_SCRIPT: return "wall"
+		GATE_SCRIPT: return "fence_gate"
+		DOOR_SCRIPT: return "door"
+		CHEST_SCRIPT: return "chest"
+		FURNACE_SCRIPT: return "furnace"
+		BEEHIVE_SCRIPT: return "beehive"
+		BED_SCRIPT: return "bed"
+		TORCH_POST_SCRIPT: return "torch_post"
+		FARM_SCRIPT: return "farm"
+		TROUGH_SCRIPT: return "trough"
+		POND_SCRIPT: return "fish_pond"
+		CAMPFIRE_SCRIPT: return "campfire"
+	return ""   # tín hiệu lửa và thứ lạ không cho phá
+
+
+## Phá khối dưới con trỏ — trả nguyên khối đó về túi (kiểu Minecraft).
+func try_break_at_mouse() -> bool:
+	if not is_instance_valid(local_player):
+		return false
+	var tilemap: TileMapLayer = world_generation.tilemap_layer
+	var target: Vector2i = tilemap.local_to_map(get_global_mouse_position())
+	var player_tile: Vector2i = tilemap.local_to_map(local_player.global_position)
+	if Vector2(target - player_tile).length() > BUILD_RANGE:
+		return false
+
+	var node := _structure_at(target)
+	if node == null:
+		return false
+	var item_id := _item_id_for_structure(node)
+	if item_id == "":
+		return false
+
+	# không để mất công sức: thu hoạch cây chín / trả lại cá trong ao trước khi phá
+	if item_id == "farm" and node.has_method("harvest"):
+		node.harvest()
+	elif item_id == "fish_pond":
+		var fish := int(node.get("fish_count"))
+		if fish > 0:
+			GameState.add_item("fish", fish)
+	elif item_id == "chest" and node.has_method("dump_all_to_player"):
+		node.dump_all_to_player()
+	elif item_id == "beehive":
+		var hn := int(node.get("honey"))
+		if hn > 0:
+			GameState.add_item("honey", hn)
+
+	var was_occupied: bool = (_occupied.get(target) == node)
+	if was_occupied:
+		_occupied.erase(target)
+	else:
+		_floor_occupied.erase(target)
+	_structures.erase(node)
+	if was_occupied:
+		refresh_neighbors(target)
+
+	VFX.spawn_burst(entity_container, node.global_position + Vector2(0, -12), ItemDB.item_color(item_id), 10, 95.0, 0.9, 200.0)
+	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_break_wood(), node.global_position, randf_range(0.92, 1.08), -3.0)
+	node.queue_free()
+
+	GameState.add_item(item_id, 1)
+	VFX.spawn_floating_text(entity_container, node.global_position, "+1 %s" % ItemDB.item_name(item_id), Color("ffe8a3"))
+	return true
+
+
+func try_place_build_at_mouse() -> bool:
+	var item_id := GameState.build_item if GameState.build_item != "" else GameState.selected_item()
+	if not GameState.is_buildable(item_id) or not is_instance_valid(local_player):
+		return false
+	if GameState.count(item_id) <= 0:
+		return false
+
+	var tilemap: TileMapLayer = world_generation.tilemap_layer
+	var target: Vector2i = tilemap.local_to_map(get_global_mouse_position())
+	var player_tile: Vector2i = tilemap.local_to_map(local_player.global_position)
+	if Vector2(target - player_tile).length() > BUILD_RANGE or not is_tile_free(target, item_id):
+		return false
+
+	var script_res := _script_for_item(item_id)
+	if script_res == null:
+		return false
+
+	var node = script_res.new()
+	node.name = "%s_%d_%d" % [item_id.capitalize(), target.x, target.y]
+	entity_container.add_child(node)
+	_structures.append(node)
+	node.global_position = tilemap.map_to_local(target)
+	if item_id != "campfire" and item_id != "beacon":
+		node.set("tile_pos", target)
+	if item_id == "wood_floor":
+		_floor_occupied[target] = node
+	else:
+		_occupied[target] = node
+		refresh_neighbors(target)
+
+	GameState.remove_item(item_id, 1)
+	if item_id == "campfire":
+		GameState.has_built_fire = true
+	elif item_id == "farm":
+		GameState.has_farm = true
+	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_place_wood(), node.global_position, randf_range(0.95, 1.08), -3.0)
+	return true
+
+
+## Đặt công trình vào ô ngay trước mặt, tự né sang ô bên nếu bị chặn.
+func _place_in_front(script_res: Script, item_id: String) -> void:
+	if not is_instance_valid(local_player):
+		GameState.refund(item_id)
+		return
+
+	var dir: Vector2 = local_player.last_direction
+	var tilemap: TileMapLayer = world_generation.tilemap_layer
+	var player_tile: Vector2i = tilemap.local_to_map(local_player.global_position)
+
+	# quy hướng nhìn về một bước lưới (mỗi lần đúng 1 ô, không phụ thuộc pixel lẻ)
+	var step := Vector2i(int(signf(dir.x)), int(signf(dir.y)))
+	if step == Vector2i.ZERO:
+		step = Vector2i.DOWN
+	var side := Vector2i(-step.y, step.x)
+
+	var candidates: Array[Vector2i] = [
+		player_tile + step,                    # ngay trước mặt
+		player_tile + step + side,             # né sang trái
+		player_tile + step - side,             # né sang phải
+		player_tile + step * 2,                # xa hơn một ô
+	]
+
+	var target := Vector2i(2147483647, 2147483647)
+	for c in candidates:
+		if is_tile_free(c):
+			target = c
+			break
+
+	if target.x == 2147483647:
+		GameState.refund(item_id)
+		return
+
+	var node = script_res.new()
+	node.name = "%s_%d_%d" % [item_id.capitalize(), target.x, target.y]
+	entity_container.add_child(node)
+	_structures.append(node)
+	node.global_position = tilemap.map_to_local(target)
+	node.set("tile_pos", target)
+	if item_id == "wood_floor":
+		_floor_occupied[target] = node
+	else:
+		_occupied[target] = node
+		refresh_neighbors(target)
+
+	GameState.remove_item(item_id, 1)
+	EventBus.play_sfx.emit(load("res://assets/sfx_craft.wav"), 0.9, -8.0)
+
+	match item_id:
+		"farm":
+			GameState.has_farm = true
+			GameState.message_requested.emit("Đất trồng xong. Bấm E để gieo hạt.", Color("8ee88e"))
+		"trough":
+			GameState.message_requested.emit("Máng ăn xong. Đổ quả mọng vào để vật nuôi tự ăn.", Color("8ee88e"))
+		"wood_floor":
+			GameState.message_requested.emit("Đã lát sàn gỗ. Ghép thêm tường và cửa để dựng nhà!", Color("8ee88e"))
+		"door":
+			GameState.message_requested.emit("Cửa gỗ đã dựng. Bấm E để đóng/mở.", Color("8ee88e"))
+		"fish_pond":
+			GameState.message_requested.emit("Ao nuôi cá xong. Dùng Cần câu lấy Cá tươi rồi thả vào ao.", Color("78c8f5"))
+		_:
+			GameState.message_requested.emit("Hàng rào đã dựng. Bóng đêm phải phá mới qua được.", Color("8ee88e"))
+
+
+func _place_at_player(script_res: Script, item_id: String) -> void:
+	if not is_instance_valid(local_player):
+		GameState.refund(item_id)
+		return
+	var pos := local_player.global_position + Vector2(0, 18)
+	var node = script_res.new()
+	node.name = item_id.capitalize()
+	entity_container.add_child(node)
+	_structures.append(node)
+	node.global_position = pos
+
+	if item_id == "campfire":
+		GameState.has_built_fire = true
+		GameState.remove_item("campfire", 1)
+		GameState.message_requested.emit("Lửa trại đã được dựng. Đứng gần để sưởi ấm.", Color("8ee88e"))
+	elif item_id == "beacon":
+		GameState.remove_item("beacon", 1)
+
+
+# --- Vòng đời màn chơi -------------------------------------------------------
+
+func _on_new_day(day: int) -> void:
+	GameState.on_night_passed()
+
+
+# --- Đồng bộ multiplayer -----------------------------------------------------
+
+func notify_depleted(tile: Vector2i) -> void:
+	# Offline: chỉ cần đánh dấu local
+	if not multiplayer.has_multiplayer_peer():
+		world_generation.mark_depleted(tile)
+		return
+
+	# Host: áp dụng rồi phát cho mọi client
+	if multiplayer.is_server():
+		world_generation.mark_depleted(tile)
+		rpc("_apply_depletion", tile)
+		return
+
+	# Client: báo lên host, host sẽ quyết định và phát lại
+	rpc_id(1, "_request_depletion", tile)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_depletion(tile: Vector2i) -> void:
+	if not multiplayer.is_server():
+		return
+	world_generation.mark_depleted(tile)
+	rpc("_apply_depletion", tile)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _sync_time(p_day: int, p_time: float, p_is_night: bool) -> void:
+	TimeManager.day = p_day
+	TimeManager.time_in_day = p_time
+	if TimeManager.is_night != p_is_night:
+		TimeManager.is_night = p_is_night
+		TimeManager.phase_changed.emit(p_is_night)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _apply_depletion(tile: Vector2i) -> void:
+	world_generation.mark_depleted(tile)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _sync_depleted_tiles(tiles: Array) -> void:
+	for t in tiles:
+		world_generation.mark_depleted(t)
+
+
 @rpc("authority", "call_remote", "reliable")
 func sync_world_to_client(p_seed: int) -> void:
 	var my_id = multiplayer.get_unique_id()
-	# Tìm Node Player của chính máy Client này dựa theo ID
 	var my_player = entity_container.get_node_or_null(str(my_id))
-	
+
 	if my_player:
-		# Gọi khởi tạo Map trên máy Client với Seed nhận từ Host
+		local_player = my_player
 		world_generation.setup_world_data(p_seed, my_player)
 	else:
-		# Trường hợp Node Player chưa kịp spawn xong trên Client, chờ 0.1s rồi thử lại
 		await get_tree().create_timer(0.1).timeout
-		sync_world_to_client(p_seed)
+		if is_inside_tree():
+			sync_world_to_client(p_seed)

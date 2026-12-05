@@ -1,10 +1,10 @@
-[gd_scene format=3 uid="uid://bexrebgjnagrm"]
+[gd_scene load_steps=2 format=3 uid="uid://bexrebgjnagrm"]
 
-[ext_resource type="Script" uid="uid://by7lg2nxtwyhp" path="res://scripts/main_menu.gd" id="1_yqorp"]
+[ext_resource type="Script" path="res://scripts/main_menu.gd" id="1_yqorp"]
 
-[node name="MainMenu" type="CanvasLayer" unique_id=253144029]
+[node name="MainMenu" type="CanvasLayer"]
 
-[node name="Control" type="Control" parent="." unique_id=2018106162]
+[node name="Control" type="Control" parent="."]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -13,37 +13,88 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_yqorp")
 
-[node name="VBoxContainer" type="VBoxContainer" parent="Control" unique_id=138708306]
+[node name="Background" type="ColorRect" parent="Control"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.0705882, 0.0823529, 0.105882, 1)
+
+[node name="VBoxContainer" type="VBoxContainer" parent="Control"]
 layout_mode = 1
 anchors_preset = 8
 anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = -26.5
-offset_top = -33.0
-offset_right = 26.5
-offset_bottom = 33.0
+offset_left = -180.0
+offset_top = -160.0
+offset_right = 180.0
+offset_bottom = 160.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/separation = 16
+theme_override_constants/separation = 14
+alignment = 1
 
-[node name="StartButton" type="Button" parent="Control/VBoxContainer" unique_id=1423208568]
-custom_minimum_size = Vector2(256, 64)
+[node name="Title" type="Label" parent="Control/VBoxContainer"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 32
+theme_override_colors/font_color = Color(1, 0.819608, 0.4, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 8
+theme_override_font_sizes/font_size = 52
+text = "PRIMAL LANDS"
+horizontal_alignment = 1
+
+[node name="Subtitle" type="Label" parent="Control/VBoxContainer"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.72549, 0.698039, 0.65098, 1)
+theme_override_font_sizes/font_size = 15
+text = "Sống sót ba đêm trên hòn đảo không có trên bản đồ"
+horizontal_alignment = 1
+
+[node name="Spacer" type="Control" parent="Control/VBoxContainer"]
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+
+[node name="ContinueButton" type="Button" parent="Control/VBoxContainer"]
+custom_minimum_size = Vector2(360, 58)
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.819608, 0.4, 1)
+theme_override_font_sizes/font_size = 26
+text = "CHƠI TIẾP"
+
+[node name="StartButton" type="Button" parent="Control/VBoxContainer"]
+custom_minimum_size = Vector2(360, 58)
+layout_mode = 2
+theme_override_font_sizes/font_size = 26
 text = "CHƠI ĐƠN"
 
-[node name="MultiplayerButton" type="Button" parent="Control/VBoxContainer" unique_id=910923651]
-custom_minimum_size = Vector2(256, 64)
+[node name="MultiplayerButton" type="Button" parent="Control/VBoxContainer"]
+custom_minimum_size = Vector2(360, 58)
 layout_mode = 2
-theme_override_font_sizes/font_size = 32
+theme_override_font_sizes/font_size = 26
 text = "NHIỀU NGƯỜI CHƠI"
 
-[node name="QuitButton" type="Button" parent="Control/VBoxContainer" unique_id=271894074]
-custom_minimum_size = Vector2(256, 64)
+[node name="QuitButton" type="Button" parent="Control/VBoxContainer"]
+custom_minimum_size = Vector2(360, 58)
 layout_mode = 2
-theme_override_font_sizes/font_size = 32
+theme_override_font_sizes/font_size = 26
 text = "THOÁT"
+
+[node name="Footer" type="Label" parent="Control"]
+layout_mode = 1
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 18.0
+offset_top = -34.0
+offset_right = 500.0
+offset_bottom = -12.0
+grow_vertical = 0
+theme_override_colors/font_color = Color(0.478431, 0.462745, 0.431373, 1)
+theme_override_font_sizes/font_size = 12
+text = "WASD di chuyển  ·  E khai thác  ·  C chế tạo  ·  Q ăn  ·  Shift chạy"
 
 [connection signal="pressed" from="Control/VBoxContainer/MultiplayerButton" to="Control" method="_on_multiplayer_button_pressed"]
