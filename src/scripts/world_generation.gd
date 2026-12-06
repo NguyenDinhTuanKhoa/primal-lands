@@ -225,7 +225,9 @@ func update_chunks(center: Vector2i) -> void:
 			op_count += 1
 			if op_count >= MAX_GEN_PER_FRAME:
 				op_count = 0
-				await get_tree().process_frame
+				if not await _pause_frame():
+					is_updating = false
+					return
 
 	# Sinh các Chunk mới trong tầm r_dist
 	for x in range(center.x - r_dist, center.x + r_dist + 1):
@@ -243,9 +245,21 @@ func update_chunks(center: Vector2i) -> void:
 				# Nếu số lượng thao tác sinh tile vượt quá MAX_GEN_PER_FRAME, tạm dừng để tránh lag
 				if op_count >= MAX_GEN_PER_FRAME:
 					op_count = 0
-					await get_tree().process_frame
+					if not await _pause_frame():
+						is_updating = false
+						return
 
 	is_updating = false
+
+## Nhường 1 frame nhưng KHÔNG chết nếu node đã bị gỡ khỏi cây scene
+## (đổi scene / quay về menu giữa lúc chunk đang stream).
+func _pause_frame() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	await tree.process_frame
+	return is_inside_tree()
+
 
 # Hàm này xử lý việc sinh hoặc xóa các tile trong một Chunk cụ thể dựa trên source_id
 func process_chunk_tiles(chunk_pos: Vector2i, source_id: int) -> void:

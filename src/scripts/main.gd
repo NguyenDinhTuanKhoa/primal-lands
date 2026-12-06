@@ -24,12 +24,21 @@ func _ready() -> void:
 
 
 func _clear_current_scene() -> void:
-	if is_instance_valid(current_scene):
-		# Giải phóng ngay lập tức: nếu dùng queue_free, _exit_tree của World cũ
-		# sẽ chạy SAU khi World mới khởi tạo và xoá mất trạng thái vừa tạo.
-		scene_container.remove_child(current_scene)
-		current_scene.free()
-		current_scene = null
+	if not is_instance_valid(current_scene):
+		return
+
+	var old := current_scene
+	current_scene = null
+
+	# 1) queue_free: huỷ ở cuối frame, KHÔNG huỷ ngay giữa lúc tín hiệu
+	#    "pressed" của nút đang phát. free() tại đây làm Godot báo
+	#    "Object was freed while a signal is being emitted" -> crash signal 11.
+	old.queue_free()
+
+	# 2) remove_child: chạy _exit_tree NGAY (đồng bộ) để World cũ dọn trạng thái
+	#    trước khi World mới khởi tạo, nếu không _exit_tree của World cũ sẽ
+	#    reset mất GameState/TimeManager của ván mới.
+	scene_container.remove_child(old)
 
 
 func _load_main_menu() -> void:

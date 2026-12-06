@@ -17,6 +17,7 @@ func _init() -> void:
 	_bake_prehistoric()
 	_bake_endgame()
 	_bake_aquatic_and_zone_fauna()
+	_bake_memorial_statues()
 	print("=== DONE BAKING HD ASSETS ===")
 	quit(0)
 
@@ -995,3 +996,216 @@ func _bake_aquatic_and_zone_fauna() -> void:
 	_pset(bt, 19, 15, Color("ff4d6d"))                  # mắt đỏ rực trong hang tối
 	_pset(bt, 23, 15, Color("ff4d6d"))
 	_save_asset(_outline(bt), "cave_bat.png")
+
+
+# --- Tượng đài kỷ niệm: người pixel-art dựng bằng code theo từng ảnh ---------
+
+func _px_arm_up(img: Image, ox: int, oy: int, s: int, sleeve: Color, skin: Color, v_sign: bool) -> void:
+	var x0 := ox + 7 if s > 0 else ox - 10
+	_rect(img, x0, oy + 21, 3, 9, sleeve)
+	_rect(img, x0, oy + 17, 3, 4, skin)
+	if v_sign:
+		_rect(img, x0, oy + 13, 1, 4, skin)
+		_rect(img, x0 + 2, oy + 13, 1, 4, skin)
+	else:
+		_rect(img, x0 + 1, oy + 13, 1, 4, skin)
+
+
+func _px_person(img: Image, ox: int, oy: int, p: Dictionary) -> void:
+	var skin: Color = p.get("skin", Color("e8b98a"))
+	var hair: Color = p.get("hair", Color("1b1b24"))
+	var gown: bool = p.get("gown", false)
+	var pants: Color = p.get("pants", Color("1c1c26"))
+	var shoe: Color = p.get("shoe", Color("2a2a30"))
+	var top: Color = p.get("top", Color("2b3a67"))
+	var pose: String = p.get("pose", "down")
+	var sleeve: Color = Color("1f3fa8") if gown else top
+
+	# Chân + giày
+	_rect(img, ox - 5, oy + 36, 4, 8, pants)
+	_rect(img, ox + 1, oy + 36, 4, 8, pants)
+	_rect(img, ox - 6, oy + 43, 5, 3, shoe)
+	_rect(img, ox + 1, oy + 43, 5, 3, shoe)
+
+	# Thân
+	if gown:
+		_rect(img, ox - 8, oy + 15, 16, 25, Color("1f3fa8"))
+		_rect(img, ox - 4, oy + 15, 3, 25, Color("f2d94e"))
+		_rect(img, ox + 1, oy + 15, 3, 25, Color("f4efc0"))
+		_rect(img, ox - 7, oy + 15, 14, 2, Color("e9edf8"))   # cổ áo sơ mi trắng
+		_ellipse(img, ox + 5, oy + 22, 2.4, 2.4, Color("dfe9ff"))
+		_pset(img, ox + 5, oy + 22, Color("1d4ed8"))
+	else:
+		_rect(img, ox - 7, oy + 15, 14, 21, top)
+		if p.has("collar"):
+			_rect(img, ox - 3, oy + 15, 6, 3, p["collar"])
+		if p.has("stripe"):
+			_rect(img, ox - 1, oy + 17, 2, 18, p["stripe"])
+
+	# Tay buông hai bên
+	_rect(img, ox - 10, oy + 16, 3, 13, sleeve)
+	_rect(img, ox + 7, oy + 16, 3, 13, sleeve)
+	_rect(img, ox - 10, oy + 29, 3, 3, skin)
+	_rect(img, ox + 7, oy + 29, 3, 3, skin)
+
+	match pose:
+		"thumb_r": _px_arm_up(img, ox, oy, 1, sleeve, skin, false)
+		"thumb_l": _px_arm_up(img, ox, oy, -1, sleeve, skin, false)
+		"v_r": _px_arm_up(img, ox, oy, 1, sleeve, skin, true)
+		"v_l": _px_arm_up(img, ox, oy, -1, sleeve, skin, true)
+		"hip":
+			_rect(img, ox - 12, oy + 24, 3, 3, sleeve)
+			_rect(img, ox - 8, oy + 27, 3, 3, skin)
+
+	# Đầu + tóc
+	_ellipse(img, ox, oy + 7, 6.2, 7.2, skin)
+	_rect(img, ox - 6, oy, 12, 4, hair)
+	_rect(img, ox - 6, oy + 3, 2, 4, hair)
+	_rect(img, ox + 4, oy + 3, 2, 4, hair)
+	if p.get("spiky", false):
+		for i in range(5):
+			_rect(img, ox - 6 + i * 3, oy - 2, 2, 3, hair)
+
+	# Mắt, kính, khẩu trang, miệng
+	if p.get("sunglasses", false):
+		_rect(img, ox - 5, oy + 6, 10, 4, Color("23232b"))
+	else:
+		_pset(img, ox - 3, oy + 8, Color("181425"))
+		_pset(img, ox + 2, oy + 8, Color("181425"))
+		if p.get("glasses", false):
+			var fr: Color = p.get("frame", Color("2c2c34"))
+			_rect(img, ox - 5, oy + 6, 4, 1, fr)
+			_rect(img, ox + 1, oy + 6, 4, 1, fr)
+			_rect(img, ox - 5, oy + 9, 4, 1, fr)
+			_rect(img, ox + 1, oy + 9, 4, 1, fr)
+			_rect(img, ox - 5, oy + 6, 1, 4, fr)
+			_rect(img, ox + 4, oy + 6, 1, 4, fr)
+			_rect(img, ox - 1, oy + 7, 2, 1, fr)
+	if p.get("mask", false):
+		_rect(img, ox - 5, oy + 9, 10, 5, Color("f4f4f8"))
+		_rect(img, ox - 5, oy + 11, 10, 1, Color("d5d9e2"))
+	else:
+		var smile: bool = p.get("smile", true)
+		_rect(img, ox - 2, oy + 12, 4 if smile else 3, 1, Color("a34a3c"))
+
+	if p.get("chain", false):
+		_rect(img, ox - 3, oy + 15, 6, 1, Color("d9dde6"))
+
+	# Mũ cử nhân + tua vàng
+	if p.get("cap", false):
+		_rect(img, ox - 9, oy - 4, 18, 3, Color("15151c"))
+		_rect(img, ox - 6, oy - 1, 12, 3, Color("1f3fa8"))
+		_rect(img, ox - 9, oy - 1, 1, 10, Color("f2d94e"))
+
+	# Vật cầm tay
+	match String(p.get("item", "")):
+		"bq_pink":
+			_rect(img, ox - 8, oy + 27, 16, 11, Color("f2a3c7"))
+			_ellipse(img, ox - 3, oy + 25, 3.2, 3.0, Color("ffd23f"))
+			_ellipse(img, ox + 3, oy + 25, 3.2, 3.0, Color("f4b400"))
+			_ellipse(img, ox, oy + 22, 3.0, 3.0, Color("f7f7f7"))      # gấu panda
+			_pset(img, ox - 1, oy + 22, Color("181425"))
+			_pset(img, ox + 1, oy + 22, Color("181425"))
+			_rect(img, ox - 1, oy + 36, 2, 3, Color("d8274b"))
+		"bq_red":
+			_rect(img, ox - 6, oy + 28, 12, 10, Color("f6f6f8"))
+			_ellipse(img, ox - 2, oy + 27, 2.6, 2.4, Color("d8274b"))
+			_ellipse(img, ox + 2, oy + 26, 2.6, 2.4, Color("e63946"))
+			_ellipse(img, ox, oy + 24, 2.4, 2.2, Color("c1121f"))
+		"bq_teal":
+			_rect(img, ox - 7, oy + 27, 14, 11, Color("7fd8d3"))
+			_ellipse(img, ox - 3, oy + 26, 3.0, 2.8, Color("ffd23f"))
+			_ellipse(img, ox + 3, oy + 25, 3.0, 2.8, Color("f4a300"))
+			_rect(img, ox - 1, oy + 36, 2, 3, Color("d8274b"))
+		"helmet":
+			_ellipse(img, ox + 11, oy + 34, 5.0, 4.0, Color("d62828"))
+			_rect(img, ox + 7, oy + 34, 9, 1, Color("d9dde6"))
+			_line(img, ox + 8, oy + 30, ox + 8, oy + 33, Color("2b2d42"), 1)
+
+
+func _px_pedestal(img: Image, x0: int, y0: int, w: int, h: int, lotus: bool, plaque: bool) -> void:
+	_rect(img, x0, y0, w, h, Color("6f7889"))
+	_rect(img, x0, y0, w, 4, Color("9aa4b8"))                 # mặt trên
+	_rect(img, x0, y0 + 4, w, 1, Color("c4cddd"))
+	_rect(img, x0, y0 + h - 3, w, 3, Color("565e6e"))         # chân đế tối
+	if plaque:
+		var cx := x0 + w / 2
+		_rect(img, cx - 8, y0 + h / 2 - 1, 16, 7, Color("c99726"))
+		_rect(img, cx - 7, y0 + h / 2, 14, 5, Color("f2c94c"))
+		_rect(img, cx - 4, y0 + h / 2 + 2, 8, 1, Color("8a6414"))
+	if lotus:
+		var n := int((w - 40) / 22)
+		for i in range(n + 1):
+			var lx := x0 + 10 + i * 22
+			if absi(lx - (x0 + w / 2)) < 14:
+				continue
+			_ellipse(img, lx, y0 + h / 2 + 2, 4.0, 2.5, Color("ec6fa4"))
+			_ellipse(img, lx, y0 + h / 2, 2.0, 2.5, Color("f8a8cc"))
+
+
+func _bake_memorial_statues() -> void:
+	var gown_hair := Color("1b1b24")
+
+	# 1. Hai người đeo khẩu trang (ảnh trực thăng)
+	var d := _new_img(62, 78)
+	_px_pedestal(d, 2, 54, 58, 22, false, true)
+	_px_person(d, 20, 8, {"top": Color("c2c6ce"), "mask": true, "pose": "down", "shoe": Color("8a5a3c")})
+	_px_person(d, 42, 8, {"top": Color("2f5fd0"), "mask": true, "pose": "down", "shoe": Color("8a5a3c")})
+	_rect(d, 30, 24, 10, 3, Color("2f5fd0"))    # tay khoác vai
+	_save_asset(_outline(d), "statue_masked_duo.png")
+
+	# 2. Ba người bạn (kính + hoodie xám, polo vàng, áo NEW YORK)
+	var t := _new_img(86, 78)
+	_px_pedestal(t, 2, 54, 82, 22, false, true)
+	_px_person(t, 18, 8, {"top": Color("9a9ca6"), "glasses": true, "frame": Color("d8d2c0"), "pose": "v_l", "pants": Color("2b2b33"), "shoe": Color("e8e8ee")})
+	_px_person(t, 43, 11, {"top": Color("f2d034"), "spiky": true, "smile": false, "collar": Color("f8e47a"), "pants": Color("2b2b33")})
+	_px_person(t, 68, 8, {"top": Color("232f55"), "chain": true, "pose": "thumb_r", "hair": Color("15151c"), "pants": Color("1f1f28")})
+	_rect(t, 52, 24, 8, 3, Color("232f55"))     # tay khoác vai người giữa
+	_save_asset(_outline(t), "statue_trio.png")
+
+	# 3. Người ngồi ghế (hoodie nâu, áo trắng, quần jeans)
+	var s := _new_img(60, 70)
+	_px_pedestal(s, 2, 50, 56, 18, false, true)
+	var ox := 34
+	var oy := 4
+	_rect(s, ox - 17, oy + 36, 2, 10, Color("9aa0ad"))      # chân ghế xếp
+	_rect(s, ox + 3, oy + 36, 2, 10, Color("9aa0ad"))
+	_rect(s, ox - 16, oy + 34, 22, 2, Color("b4bac6"))
+	_rect(s, ox - 7, oy + 15, 14, 18, Color("4a3a33"))          # hoodie nâu
+	_rect(s, ox - 3, oy + 15, 6, 4, Color("f1f1f4"))            # cổ áo trắng
+	_rect(s, ox - 16, oy + 29, 22, 6, Color("3d6ea8"))          # đùi jeans
+	_rect(s, ox - 16, oy + 33, 5, 11, Color("3d6ea8"))          # cẳng chân
+	_rect(s, ox - 1, oy + 33, 5, 11, Color("3d6ea8"))
+	_rect(s, ox - 18, oy + 43, 7, 3, Color("f1efe6"))           # dép
+	_rect(s, ox - 2, oy + 43, 7, 3, Color("2a2a30"))
+	_rect(s, ox - 12, oy + 22, 6, 5, Color("4a3a33"))           # tay chắp
+	_rect(s, ox - 14, oy + 24, 5, 4, Color("e8b98a"))
+	_ellipse(s, ox - 3, oy + 7, 6.2, 7.2, Color("e8b98a"))
+	_rect(s, ox - 9, oy, 12, 4, Color("1b1b24"))
+	_rect(s, ox - 9, oy + 3, 2, 4, Color("1b1b24"))
+	_pset(s, ox - 6, oy + 8, Color("181425"))
+	_rect(s, ox - 7, oy + 12, 3, 1, Color("a34a3c"))
+	_save_asset(_outline(s), "statue_seated.png")
+
+	# 4. Đài 8 người tốt nghiệp (ảnh nhóm mới)
+	var g := _new_img(192, 84)
+	_px_pedestal(g, 2, 58, 188, 24, true, true)
+	var crew: Array = [
+		{"gown": true, "cap": true, "pose": "thumb_l", "shoe": Color("5a4a3a")},
+		{"gown": true, "cap": true, "glasses": true, "item": "bq_red", "shoe": Color("15151c")},
+		{"gown": true, "cap": true, "pose": "thumb_r", "shoe": Color("f1f1f4")},
+		{"gown": true, "cap": true, "item": "bq_teal", "shoe": Color("15151c")},
+		{"gown": true, "cap": true, "sunglasses": true, "item": "bq_pink", "shoe": Color("15151c")},
+		{"gown": true, "cap": true, "spiky": true, "shoe": Color("5a4a3a")},
+		{"gown": true, "cap": true, "glasses": true, "pose": "v_r", "shoe": Color("5a4a3a")},
+		{"gown": true, "cap": true, "pose": "thumb_r", "shoe": Color("15151c")},
+	]
+	for i in range(crew.size()):
+		_px_person(g, 14 + i * 23, 12 + (3 if i == 5 else 0), crew[i])
+	_save_asset(_outline(g), "statue_tvu_group8.png")
+
+	# 5. Tượng bán thân chân dung (áo sơ mi xám, tay chữ V)
+	var b := _new_img(44, 64)
+	_px_person(b, 22, 4, {"top": Color("b9bbc6"), "collar": Color("d6d8e0"), "pose": "v_r", "smile": true})
+	_px_pedestal(b, 2, 34, 40, 28, false, true)
+	_save_asset(_outline(b), "statue_portrait.png")

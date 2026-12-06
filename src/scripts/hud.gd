@@ -728,9 +728,12 @@ func _refresh_zone_banner() -> void:
 	var world := get_tree().get_first_node_in_group("world")
 	if world == null:
 		return
-	var p: Node2D = world.get("local_player")
-	if not is_instance_valid(p):
+	# đọc qua Variant trước: nếu người chơi đã bị giải phóng (host thoát) thì
+	# gán thẳng vào Node2D sẽ lỗi "assign invalid previously freed instance"
+	var raw_p: Variant = world.get("local_player")
+	if not is_instance_valid(raw_p):
 		return
+	var p: Node2D = raw_p
 	var zid := ZoneDB.zone_at_world_pos(p.global_position)
 	var txt := "📍 %s  ·  [G] Bản đồ 5 Vùng" % ZoneDB.zone_name(zid)
 	if _zone_label.text != txt:
@@ -789,8 +792,9 @@ func _refresh_world_map_list() -> void:
 		ch.queue_free()
 
 	var world := get_tree().get_first_node_in_group("world")
-	var p: Node2D = world.get("local_player") if world else null
-	var cur_zid := ZoneDB.zone_at_world_pos(p.global_position) if is_instance_valid(p) else "pigeon_village"
+	var raw_p: Variant = world.get("local_player") if world else null
+	var p: Node2D = raw_p if is_instance_valid(raw_p) else null
+	var cur_zid := ZoneDB.zone_at_world_pos(p.global_position) if p != null else "pigeon_village"
 
 	for zid in ZoneDB.ZONE_ORDER:
 		var cfg: Dictionary = ZoneDB.ZONES[zid]

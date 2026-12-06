@@ -35,9 +35,10 @@ func _draw() -> void:
 	var world := get_tree().get_first_node_in_group("world")
 	if world == null:
 		return
-	var player: Node2D = world.get("local_player")
-	if not is_instance_valid(player):
+	var raw_p: Variant = world.get("local_player")
+	if not is_instance_valid(raw_p):
 		return
+	var player: Node2D = raw_p
 
 	var p_pos := player.global_position
 	var scale_f := half / VIEW_RADIUS

@@ -97,9 +97,11 @@ func _process(delta: float) -> void:
 	# Tối ưu máy yếu: chỉ bơi khi người chơi ở trong tầm nhìn (< 720px)
 	var world := get_tree().get_first_node_in_group("world")
 	if world:
-		var lp: Node2D = world.get("local_player")
-		if is_instance_valid(lp) and global_position.distance_squared_to(lp.global_position) > 518400.0:
-			return
+		var raw_lp: Variant = world.get("local_player")
+		if is_instance_valid(raw_lp):
+			var lp: Node2D = raw_lp
+			if global_position.distance_squared_to(lp.global_position) > 518400.0:
+				return
 
 	_swim_t += delta * 4.0
 	_turn_t -= delta

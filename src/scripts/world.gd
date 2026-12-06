@@ -828,6 +828,7 @@ func _spawn_initial_players() -> void:
 	if multiplayer.has_multiplayer_peer():
 		multiplayer.peer_connected.connect(_spawn_player)
 		multiplayer.peer_disconnected.connect(_despawn_player)
+		multiplayer.server_disconnected.connect(_on_server_disconnected)
 
 		if multiplayer.is_server():
 			current_world_seed = randi_range(1, 9999999)
@@ -835,6 +836,7 @@ func _spawn_initial_players() -> void:
 		else:
 			# Chống trượt RPC: khi World của Client load xong mới báo Host gửi seed & công trình
 			rpc_id(1, "_rpc_client_world_ready")
+			_client_sync_watchdog()
 	else:
 		current_world_seed = randi_range(1, 9999999)
 		_spawn_player(1)
@@ -842,6 +844,33 @@ func _spawn_initial_players() -> void:
 	GameState.start_new_run()
 	GameState.active = false          # chờ người chơi bấm "Bắt đầu" ở màn mở đầu
 	TimeManager.active = false
+
+
+## Host đóng phòng: MultiplayerSpawner giải phóng luôn node người chơi của client,
+## nên phải bỏ tham chiếu ngay — nếu không HUD/minimap sẽ chạy tiếp với con trỏ chết.
+func _on_server_disconnected() -> void:
+	local_player = null
+	# WorldGeneration cũng giữ tham chiếu tới node vừa bị giải phóng -> phải xoá,
+	# nếu không update_chunks() sẽ truy cập .global_position trên con trỏ chết.
+	world_generation.player_node = null
+	GameState.message_requested.emit("Máy chủ đã đóng phòng.", Color("ff6b6b"))
+	EventBus.request_back_to_menu.emit()
+
+
+## Client kết nối được nhưng không nhận snapshot (bị chặn UDP, host thoát...)
+## thì đừng treo ở màn hình đen — báo lỗi và quay về menu.
+func _client_sync_watchdog() -> void:
+	for i in 12:
+		await get_tree().create_timer(1.0).timeout
+		if not is_inside_tree():
+			return
+		if is_instance_valid(local_player):
+			return
+	GameState.message_requested.emit(
+		"Không nhận được dữ liệu thế giới từ máy chủ. Kiểm tra tường lửa / kết nối mạng.",
+		Color("ff6b6b")
+	)
+	EventBus.request_back_to_menu.emit()
 
 
 func _spawn_player(peer_id: int) -> void:
