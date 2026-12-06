@@ -340,3 +340,141 @@ func _test_mounts_boss_and_ruins() -> void:
 	_world._rpc_set_player_appearance(1, "c83b3b", "2ea852", "2a2d34")
 	_check(Color(mat.get_shader_parameter("hair_color")).is_equal_approx(Color("c83b3b")), "LAN RPC đồng bộ màu nhân vật của người chơi khác thành công")
 	GameState.set_appearance(Color("0047aa"), Color("1c75fd"), Color("4d2689"))
+
+	# 6. Đồng bộ môi trường LAN (Ngày/Đêm, màu trời, Mưa, Độ khó)
+	_world._sync_environment(2, 165.0, true, true, 2)
+	_check(TimeManager.day == 2 and TimeManager.is_night == true and GameState.is_raining == true and GameState.difficulty == 2, "LAN RPC đồng bộ Ngày/Đêm, Mưa & Độ khó từ Host sang Client")
+	_check(_world._canvas_modulate.color.is_equal_approx(TimeManager.get_ambient_color()), "Màu ánh sáng trời (CanvasModulate) khớp tức thì với giờ của Host")
+	_world._sync_environment(1, 0.0, false, false, 1)
+
+	# 7. Tên nhân vật, Chat nhanh LAN, Cứu đồng đội (Revive) & 5 Tab Bảng Chế Tạo
+	GameState.set_player_name("KhoaPro")
+	_check(p.display_name == "KhoaPro" and p._name_label.text == "KhoaPro", "Đặt tên nhân vật hiển thị ngay trên đầu nhân vật")
+	_world._rpc_set_player_appearance(1, "0047aa", "1c75fd", "4d2689", "BanThan")
+	_check(p.display_name == "BanThan", "LAN RPC đồng bộ tên nhân vật của đồng đội")
+	GameState.set_player_name("Người chơi")
+
+	_world.send_chat_message("Tập hợp ở trại nhé!")
+	_check(_world._hud._chat_log.get_child_count() >= 1, "Chat nhanh LAN hiển thị tin nhắn lên khung chat HUD")
+
+	GameState._enter_downed()
+	_check(GameState.is_downed and p.is_downed, "Trạng thái bị gục (Downed) hoạt động khi chờ đồng đội cứu")
+	_world.request_revive_player(p)
+	_check(not GameState.is_downed and not p.is_downed and GameState.health >= 45.0, "Đồng đội cứu dậy (Revive) hồi 45 máu thành công")
+
+	_world._hud.set_craft_tab("all")
+	var cnt_all: int = _world._hud._craft_list.get_child_count()
+	_world._hud.set_craft_tab("cook")
+	var cnt_cook: int = _world._hud._craft_list.get_child_count()
+	_world._hud.set_craft_tab("build")
+	var cnt_build: int = _world._hud._craft_list.get_child_count()
+	_check(cnt_all > cnt_build and cnt_build > 0 and cnt_cook > 0, "5 Tab Bảng Chế Tạo lọc đúng từng nhóm công thức", "all=%d build=%d cook=%d" % [cnt_all, cnt_build, cnt_cook])
+	_world._hud.set_craft_tab("all")
+
+	# 8. Giáp Sắt (-40% sát thương), Bẫy Chông phòng thủ & Lưu/Nạp Độ khó + Bosses Slain
+	GameState.add_item("iron_bar", 5)
+	GameState.add_item("wool", 2)
+	GameState.add_item("wood", 3)
+	_check(GameState.craft("iron_armor"), "Chế tạo được Giáp Sắt")
+	GameState.health = 100.0
+	GameState.hurt(20.0, "test_armor")
+	_check(absf(GameState.health - 88.0) < 0.2, "Giáp Sắt giảm đúng 40% sát thương (20 -> 12)", "hp=%.1f" % GameState.health)
+
+	_check(GameState.craft("spike_trap", false), "Chế tạo được Bẫy Chông")
+	var trap_tile := Vector2i(-8, -8)
+	var trap := _place_direct("spike_trap", trap_tile)
+	var foe := Enemy.new()
+	_world._enemies.add_child(foe)
+	foe.global_position = trap.global_position
+	var foe_hp0 := foe.hp
+	await get_tree().create_timer(0.18).timeout
+	_check(foe.hp < foe_hp0 and int(trap.get("uses_left")) < 8, "Bẫy Chông tự động đâm Bóng đêm đi qua & trừ độ bền", "%.1f -> %.1f" % [foe_hp0, foe.hp])
+	foe.queue_free()
+
+	GameState.difficulty = 2
+	GameState.bosses_slain = 2
+	_check(_world.save_game(), "Lưu game chứa Độ khó, Bosses Slain & Bẫy Chông")
+	var saved := SaveGame.read()
+	_check(int(saved.get("difficulty", -1)) == 2 and int(saved.get("bosses_slain", -1)) == 2, "File lưu ghi đúng difficulty & bosses_slain")
+	SaveGame.erase()
+	GameState.difficulty = 1
+
+	# 9. Địa danh Xác tàu Rạng Đông, Thẻ Nhật ký cốt truyện & 2 Kết thúc (Ending)
+	var ship := get_tree().get_first_node_in_group("shipwreck")
+	_check(ship != null, "Xác tàu đắm Rạng Đông tự sinh ở vùng khởi đầu")
+	if ship and ship.has_method("interact"):
+		var w0 := GameState.count("wood")
+		ship.interact(p)
+		_check(GameState.shipwreck_looted and GameState.count("wood") == w0 + 3, "Lục Xác tàu Rạng Đông nhận đồ tiếp tế đầu game")
+		_check(_world._hud._story_panel.visible and GameState.lore_unlocked.size() >= 1, "Thẻ Nhật ký cốt truyện hiển thị mượt trên HUD")
+	_check(GameState.ruins_opened >= 1, "Mở Rương Kho Báu Cổ Đại ghi nhận ruins_opened")
+	GameState.bosses_slain = 1
+	_world._hud._show_win()
+	_check(_world._hud._win_title_label.text.find("HUYỀN THOẠI") != -1, "Hạ T-Rex mở khoá Kết thúc Huyền Thoại")
+	get_tree().paused = false
+	_world._hud._win_panel.visible = false
+
+	# 10. Hệ thống 5 Map nhỏ (Làng Bồ Câu · Map Rừng · Map Mỏ · Kỷ Khủng Long · Đảo Tàn Tích) & Cổng dịch chuyển
+	_check(ZoneDB.zone_at_tile(Vector2i.ZERO) == "pigeon_village", "Ô (0,0) thuộc Làng Bồ Câu (Map Chính)")
+	_check(ZoneDB.zone_at_tile(Vector2i(-300, -300)) == "forest_map", "Nhận diện đúng Map Rừng")
+	_check(ZoneDB.zone_at_tile(Vector2i(0, -300)) == "mine_map", "Nhận diện đúng Map Mỏ")
+	_check(ZoneDB.zone_at_tile(Vector2i(300, -300)) == "dino_map", "Nhận diện đúng Map Kỷ Khủng Long")
+	_check(ZoneDB.zone_at_tile(Vector2i(600, -300)) == "ruins_map", "Nhận diện đúng Map Đảo Tàn Tích")
+
+	var pg_animal: Animal = _world._spawn_animal(p.global_position + Vector2(18, 12), "pigeon")
+	_check(pg_animal != null and pg_animal.product_id == "seed" and ProceduralAudio.sfx_animal("pigeon").data.size() > 500, "Sinh được Bồ câu trắng đặc trưng Làng Bồ Câu")
+	pg_animal.queue_free()
+
+	# Cưỡi khủng long dịch chuyển từ Làng Bồ Câu sang Map Mỏ rồi sang Kỷ Khủng Long & quay về Làng Bồ Câu
+	var ride_para: Animal = _world._spawn_animal(p.global_position + Vector2(20, 0), "parasaur")
+	ride_para.state = Animal.State.TAMED
+	ride_para.is_baby = false
+	p.toggle_mount()
+	_world.teleport_player_to_zone(p, "mine_map")
+	_check(ZoneDB.zone_at_world_pos(p.global_position) == "mine_map" and ZoneDB.zone_at_world_pos(ride_para.global_position) == "mine_map", "Dịch chuyển sang Map Mỏ mang theo cả khủng long đang cưỡi")
+	_world.teleport_player_to_zone(p, "dino_map")
+	_check(ZoneDB.zone_at_world_pos(p.global_position) == "dino_map", "Dịch chuyển sang Map Kỷ Khủng Long thành công")
+	_world.teleport_player_to_zone(p, "pigeon_village")
+	_check(ZoneDB.zone_at_world_pos(p.global_position) == "pigeon_village", "Quay về Làng Bồ Câu (Map Chính) thành công")
+	p.toggle_mount()
+	ride_para.remove_from_group("animal")
+	ride_para.queue_free()
+	await get_tree().process_frame
+
+	# 11. Động vật dưới nước (Koi, Plesiosaur, Sứa phát sáng...), Khủng long mới & Thú đặc trưng 5 Map
+	for nsp in ["duck", "deer", "fox", "mole", "tortoise", "stegosaurus", "ankylosaurus", "pterosaur"]:
+		var na: Animal = _world._spawn_animal(Vector2(220, 220), nsp)
+		_check(na != null and na.display_name != "", "Sinh thành công loài mới: %s (%s)" % [nsp, na.display_name])
+		na.queue_free()
+
+	# Cưỡi Ankylosaurus & Hươu Sao
+	var anky: Animal = _world._spawn_animal(p.global_position + Vector2(18, 0), "ankylosaurus")
+	anky.state = Animal.State.TAMED
+	anky.is_baby = false
+	_check(anky.is_mountable() and p.toggle_mount() and p.mounted_dino == anky, "Cưỡi được Khủng long Bọc Giáp Ankylosaurus")
+	p.toggle_mount()
+	anky.queue_free()
+
+	# Sinh vật dưới nước: Cá Koi & Khủng long cổ dài Plesiosaur
+	var plesio := AquaticCreature.new()
+	plesio.setup("plesiosaur", Vector2i(10, 3))
+	_world.entity_container.add_child(plesio)
+	plesio.global_position = Vector2(640, 192)
+	GameState.add_item("fish", 1)
+	var degg0 := GameState.count("dino_egg")
+	plesio.interact(p)
+	_check(GameState.count("dino_egg") == degg0 + 1, "Cho Khủng long nước Plesiosaur ăn Cá nhận Trứng khủng long")
+	plesio.queue_free()
+
+	var koi := AquaticCreature.new()
+	koi.setup("koi_fish", Vector2i(10, 4))
+	_world.entity_container.add_child(koi)
+	var fish0 := GameState.count("fish")
+	koi.interact(p)
+	_check(GameState.count("fish") == fish0 + 1, "Bắt Cá Chép Koi dưới hồ nhận +1 Cá tươi")
+
+	# Dơi Hang Đá Map Mỏ & đồng bộ LAN
+	_world._rpc_sync_mobs([["NetBatTest", "cave_bat", 100.0, -100.0, 14.0, false]], [])
+	var synced_bat: Node = _world._enemies.get_node_or_null("NetBatTest")
+	_check(synced_bat != null and synced_bat.is_in_group("cave_bat"), "Sinh & đồng bộ LAN quái Dơi Hang Đá (CaveBat) thành công")
+	_world._rpc_sync_mobs([], [])

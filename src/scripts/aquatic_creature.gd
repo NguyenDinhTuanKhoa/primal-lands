@@ -1,0 +1,195 @@
+class_name AquaticCreature
+extends StaticBody2D
+
+## Sinh vật sống dưới mặt nước (Cá Koi, Rùa Biển, Cua Đỏ, Sứa Phát Sáng, Khủng Long Nước Plesiosaur).
+## Chỉ bơi trong ô nước (không bao giờ trồi lên cạn), tự vẽ vòng gợn sóng nước và tương tác được từ bờ.
+
+const CONFIGS := {
+	"koi_fish": {
+		"name": "Cá Chép Koi",
+		"speed": 26.0,
+		"ripple": Vector2(12, 6),
+		"catch_item": "fish",
+	},
+	"sea_turtle": {
+		"name": "Rùa Biển Xanh",
+		"speed": 16.0,
+		"ripple": Vector2(16, 8),
+		"catch_item": "",
+	},
+	"crab": {
+		"name": "Cua Đá Đỏ",
+		"speed": 18.0,
+		"ripple": Vector2(11, 5),
+		"catch_item": "fish",
+	},
+	"glow_jelly": {
+		"name": "Sứa Phát Sáng",
+		"speed": 12.0,
+		"ripple": Vector2(11, 6),
+		"catch_item": "mushroom",
+	},
+	"plesiosaur": {
+		"name": "Khủng Long Nước Plesiosaur",
+		"speed": 20.0,
+		"ripple": Vector2(24, 10),
+		"catch_item": "",
+	},
+}
+
+var item_id := "aquatic"
+var species := "koi_fish"
+var display_name := "Cá Chép Koi"
+var tile_pos := Vector2i.ZERO
+var _home_pos := Vector2.ZERO
+var _dir := Vector2.LEFT
+var _turn_t := 1.5
+var _swim_t := 0.0
+var _speed := 22.0
+var _ripple_sz := Vector2(13, 6)
+var _fed_cooldown := 0.0
+var _sprite: Sprite2D
+
+
+func setup(p_species: String, p_tile: Vector2i) -> void:
+	species = p_species if CONFIGS.has(p_species) else "koi_fish"
+	tile_pos = p_tile
+	var cfg: Dictionary = CONFIGS[species]
+	display_name = String(cfg["name"])
+	_speed = float(cfg["speed"])
+	_ripple_sz = cfg["ripple"] as Vector2
+
+
+func _ready() -> void:
+	add_to_group("aquatic")
+	collision_layer = 2     # cho phép người chơi đứng trên bờ bấm E tương tác mà không cản đường
+	collision_mask = 0
+	z_index = -2            # nằm ngay trên mặt nước (-3) và dưới thực thể bờ (0)
+
+	var cfg: Dictionary = CONFIGS.get(species, CONFIGS["koi_fish"])
+	display_name = String(cfg["name"])
+	_speed = float(cfg["speed"])
+	_ripple_sz = cfg["ripple"] as Vector2
+
+	_sprite = Sprite2D.new()
+	_sprite.texture = load("res://assets/%s.png" % species)
+	if species == "plesiosaur":
+		_sprite.offset = Vector2(0, -10)
+	add_child(_sprite)
+
+	var shape := CollisionShape2D.new()
+	var circle := CircleShape2D.new()
+	circle.radius = 22.0 if species == "plesiosaur" else 15.0
+	shape.shape = circle
+	add_child(shape)
+
+	_home_pos = global_position
+	var ang := fmod(abs(sin(tile_pos.x * 17.3 + tile_pos.y * 53.1) * 437.5), TAU)
+	_dir = Vector2(cos(ang), sin(ang))
+	_swim_t = ang
+
+
+func _process(delta: float) -> void:
+	if _home_pos == Vector2.ZERO:
+		_home_pos = global_position
+	_fed_cooldown = maxf(0.0, _fed_cooldown - delta)
+
+	# Tối ưu máy yếu: chỉ bơi khi người chơi ở trong tầm nhìn (< 720px)
+	var world := get_tree().get_first_node_in_group("world")
+	if world:
+		var lp: Node2D = world.get("local_player")
+		if is_instance_valid(lp) and global_position.distance_squared_to(lp.global_position) > 518400.0:
+			return
+
+	_swim_t += delta * 4.0
+	_turn_t -= delta
+	if _turn_t <= 0.0:
+		_turn_t = randf_range(2.0, 4.2)
+		var ang := randf() * TAU
+		_dir = Vector2(cos(ang), sin(ang))
+
+	var next_pos := global_position + _dir * _speed * delta
+	var wg := get_tree().get_first_node_in_group("world_generation")
+	if wg and wg.has_method("is_water_tile") and wg.tilemap_layer:
+		var ntile: Vector2i = wg.tilemap_layer.local_to_map(next_pos)
+		if wg.is_water_tile(ntile) and next_pos.distance_to(_home_pos) <= 180.0:
+			global_position = next_pos
+		else:
+			_dir = -_dir
+			_turn_t = 1.6
+
+	if _sprite:
+		if absf(_dir.x) > 0.08:
+			_sprite.flip_h = _dir.x > 0
+		_sprite.position.y = sin(_swim_t) * 1.8
+		_sprite.rotation = sin(_swim_t * 1.3) * 0.06
+		if species == "glow_jelly":
+			var g := 1.05 + 0.18 * sin(_swim_t * 1.5)
+			_sprite.modulate = Color(0.85, g, 1.15, 0.92)
+
+	if not GameState.low_spec:
+		queue_redraw()
+
+
+func _draw() -> void:
+	if GameState.low_spec:
+		return
+	var pulse := 1.0 + 0.14 * sin(_swim_t * 1.6)
+	var col := Color(0.55, 0.95, 1.0, 0.42) if species == "glow_jelly" else Color(0.88, 0.97, 1.0, 0.34)
+	draw_arc(Vector2(0, 4), _ripple_sz.x * pulse, 0.0, TAU, 16, col, 1.3)
+
+
+func get_prompt() -> String:
+	match species:
+		"plesiosaur":
+			if _fed_cooldown > 0.0:
+				return "%s đang bơi bình yên" % display_name
+			return "E — Cho %s ăn Cá tươi / Quả mọng (nhận Trứng khủng long)" % display_name
+		"sea_turtle":
+			return "E — Chạm nhẹ %s (chúc phúc biển khơi)" % display_name
+		"glow_jelly":
+			return "E — Thu thập tinh thể %s (+1 Nấm rừng & ấm áp)" % display_name
+		_:
+			return "E / Cần câu — Bắt %s (+1 Cá tươi)" % display_name
+
+
+func set_highlight(on: bool) -> void:
+	if _sprite:
+		_sprite.scale = Vector2(1.12, 1.12) if on else Vector2.ONE
+
+
+func interact(_player: Node2D) -> void:
+	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_splash(), global_position, 1.15, -4.0)
+	VFX.spawn_burst(get_parent(), global_position, Color(0.60, 0.88, 1.0, 0.9), 7, 80.0, 0.8, 130.0)
+
+	if species == "plesiosaur":
+		if _fed_cooldown > 0.0:
+			return
+		if GameState.remove_item("fish", 1) or GameState.remove_item("berry", 1):
+			_fed_cooldown = 35.0
+			GameState.add_item("dino_egg", 1)
+			VFX.spawn_floating_text(get_parent(), global_position, "+1 Trứng khủng long!", Color("ffd166"))
+			GameState.message_requested.emit("Plesiosaur vui vẻ lặn xuống và tặng bạn 1 Trứng khủng long!", Color("8ee88e"))
+		else:
+			GameState.message_requested.emit("Cần 1 Cá tươi hoặc Quả mọng để cho Plesiosaur ăn.", Color("ffb84d"))
+		return
+
+	if species == "sea_turtle":
+		if _fed_cooldown <= 0.0:
+			_fed_cooldown = 30.0
+			GameState.health = minf(GameState.MAX_HEALTH, GameState.health + 10.0)
+			GameState.stats_changed.emit()
+			GameState.message_requested.emit("Rùa Biển Xanh vẫy chân chào bạn! (+10 máu)", Color("8ee88e"))
+		return
+
+	if species == "glow_jelly":
+		GameState.add_item("mushroom", 1)
+		GameState.warmth = minf(GameState.MAX_WARMTH, GameState.warmth + 12.0)
+		GameState.stats_changed.emit()
+		VFX.spawn_floating_text(get_parent(), global_position, "+1 Nấm phát sáng", Color("80ffdb"))
+		queue_free()
+		return
+
+	GameState.add_item("fish", 1)
+	VFX.spawn_floating_text(get_parent(), global_position, "+1 Cá tươi", Color("78c8f5"))
+	queue_free()

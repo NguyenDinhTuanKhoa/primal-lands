@@ -57,10 +57,12 @@ func _ready() -> void:
 	if harvest_fruit_id != "":
 		has_fruit = true
 		TimeManager.new_day_started.connect(_on_new_day_regrow)
-	# tạo chút ngẫu nhiên để rừng không bị "dập khuôn"
+	# Tạo độ lệch/lật cố định theo tọa độ ô để 2 máy chơi LAN thấy từng cây/đá giống hệt nhau
 	if _sprite:
-		_sprite.flip_h = randf() < 0.5
-		_sprite.position.x += randf_range(-3.0, 3.0)
+		var h := absf(sin(tile_pos.x * 19.31 + tile_pos.y * 73.17) * 43758.5453)
+		var frac := h - floorf(h)
+		_sprite.flip_h = frac < 0.5
+		_sprite.position.x += (frac - 0.5) * 6.0
 		if leafy and not GameState.low_spec:
 			_sprite.material = _shared_wind_mat(item_id == "wood", tile_pos.x * 3 + tile_pos.y)
 	if not GameState.low_spec:

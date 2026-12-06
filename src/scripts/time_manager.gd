@@ -88,6 +88,16 @@ func attach_canvas_modulate(node: CanvasModulate) -> void:
 	_canvas_modulate.color = get_ambient_color()
 
 
+func apply_network_time(p_day: int, p_time: float, p_is_night: bool) -> void:
+	day = p_day
+	time_in_day = p_time
+	if is_night != p_is_night:
+		is_night = p_is_night
+		phase_changed.emit(p_is_night)
+	if _canvas_modulate:
+		_canvas_modulate.color = get_ambient_color()
+
+
 func reset() -> void:
 	time_in_day = 0.0
 	day = 1

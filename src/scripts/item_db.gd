@@ -240,6 +240,16 @@ const ITEMS := {
 		"icon": "res://assets/item_iron_sword.png",
 		"color": Color("e8eefc"),
 	},
+	"iron_armor": {
+		"name": "Giáp sắt",
+		"icon": "res://assets/item_iron_armor.png",
+		"color": Color("aeb9c9"),
+	},
+	"spike_trap": {
+		"name": "Bẫy chông",
+		"icon": "res://assets/item_spike_trap.png",
+		"color": Color("a67442"),
+	},
 	"bow": {
 		"name": "Cung săn",
 		"icon": "res://assets/item_bow.png",
@@ -346,6 +356,16 @@ const RECIPES := {
 		"cost": {"iron_bar": 3, "wood": 1},
 		"desc": "Kiếm sắt chiến đấu mạnh nhất (7 sát thương lên Bóng đêm).",
 		"unique": true,
+	},
+	"iron_armor": {
+		"cost": {"iron_bar": 4, "wool": 2},
+		"desc": "Giáp thép chắc chắn: tự động giảm 40% sát thương từ quái & Boss T-Rex.",
+		"unique": true,
+	},
+	"spike_trap": {
+		"cost": {"wood": 3, "iron_bar": 1},
+		"desc": "Đặt trước hàng rào: tự đâm Bóng đêm & Boss đi qua (8 sát thương/nhịp, 8 lần).",
+		"placeable": true,
 	},
 	"dino_spear": {
 		"cost": {"dino_tooth": 1, "wood": 3},

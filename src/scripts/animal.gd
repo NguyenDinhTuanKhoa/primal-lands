@@ -61,10 +61,14 @@ func _ready() -> void:
 	collision_mask = 9       # va vào cây/đá (1) và hàng rào (8) -> không xuyên gốc cây, vẫn nhốt được trong chuồng
 	z_index = 0              # dùng Y-sort của EntityContainer để đứng trước/sau cây tự nhiên
 	home = global_position
-	if species == "triceratops":
-		hp = 75.0
-	elif species == "parasaur":
-		hp = 52.0
+	match species:
+		"ankylosaurus": hp = 85.0
+		"triceratops": hp = 75.0
+		"stegosaurus": hp = 70.0
+		"tortoise": hp = 55.0
+		"parasaur": hp = 52.0
+		"pterosaur": hp = 38.0
+		"deer": hp = 28.0
 	_build_visual()
 	_build_collision()
 	_wander_point = home
@@ -123,7 +127,7 @@ func _physics_process(delta: float) -> void:
 		hunger = maxf(0.0, hunger - HUNGER_DRAIN * delta)
 		_breed_cooldown = maxf(0.0, _breed_cooldown - delta)
 		_guard_timer = maxf(0.0, _guard_timer - delta)
-		if state == State.TAMED and not is_baby and species == "triceratops" and _guard_timer <= 0.0:
+		if state == State.TAMED and not is_baby and species in ["triceratops", "stegosaurus", "ankylosaurus"] and _guard_timer <= 0.0:
 			_try_triceratops_guard()
 		if _love_timer > 0.0:
 			_love_timer = maxf(0.0, _love_timer - delta)
@@ -203,8 +207,9 @@ func _try_triceratops_guard() -> void:
 			continue
 		if global_position.distance_to(foe.global_position) < 145.0:
 			_guard_timer = 1.6
-			foe.hurt(10.0, global_position)
-			EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal("triceratops"), global_position, 1.0, -4.0)
+			var gdmg := 14.0 if species == "stegosaurus" else (12.0 if species == "ankylosaurus" else 10.0)
+			foe.hurt(gdmg, global_position)
+			EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal(species), global_position, 1.0, -4.0)
 			if _sprite:
 				var tw := create_tween()
 				tw.tween_property(_sprite, "scale", Vector2(1.18, 0.88), 0.08)
@@ -217,7 +222,7 @@ func _update_movement(delta: float) -> void:
 	var player := _nearest_player()
 	var mate := _find_love_mate()
 
-	if state == State.WILD and species != "triceratops" and player != null \
+	if state == State.WILD and species not in ["triceratops", "ankylosaurus", "stegosaurus", "tortoise"] and player != null \
 			and global_position.distance_to(player.global_position) < FLEE_RANGE:
 		dir = (global_position - player.global_position).normalized()
 		_speed = FLEE_SPEED
@@ -346,7 +351,7 @@ func is_tamed() -> bool:
 
 
 func is_mountable() -> bool:
-	return is_tamed() and not is_baby and species in ["triceratops", "parasaur"]
+	return is_tamed() and not is_baby and species in ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "deer"]
 
 
 func is_dead() -> bool:
@@ -449,7 +454,7 @@ func _die() -> void:
 	if state == State.TAMED:
 		GameState.message_requested.emit("%s đã bị bóng đêm giết." % display_name, Color("ff6b6b"))
 	else:
-		var meat_qty := 3 if species in ["triceratops", "parasaur"] else (2 if species in ["boar", "goat", "sheep"] else 1)
+		var meat_qty := 3 if species in ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "pterosaur"] else (2 if species in ["boar", "goat", "sheep", "deer"] else 1)
 		var world := get_tree().get_first_node_in_group("world")
 		if world and world.has_method("spawn_pickup"):
 			world.spawn_pickup("raw_meat", meat_qty, global_position + Vector2(0, -6))

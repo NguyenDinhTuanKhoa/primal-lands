@@ -151,7 +151,13 @@ static func sfx_animal(species: String) -> AudioStreamWAV:
 	var n := int(SR * 0.24)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
-	if species == "goat" or species == "sheep":
+	if species == "pigeon":
+		for i in n:
+			var t := float(i) / SR
+			var f := 490.0 + sin(TAU * 18.0 * t) * 32.0 - t * 90.0
+			var env := clampf(t / 0.03, 0.0, 1.0) * exp(-t / 0.16)
+			buf[i] = clampf(sin(TAU * f * t) * env * 0.45, -0.75, 0.75)
+	elif species == "goat" or species == "sheep":
 		var base_f := 340.0 if species == "sheep" else 300.0
 		for i in n:
 			var t := float(i) / SR
@@ -170,29 +176,45 @@ static func sfx_animal(species: String) -> AudioStreamWAV:
 			var t := float(i) / SR
 			var v := sin(TAU * (880.0 + t * 320.0) * t) * exp(-t / 0.045)
 			buf[i] = clampf(v * 0.45, -0.8, 0.8)
-	elif species == "triceratops":
-		# Tiếng rống trầm vang tiền sử của khủng long sừng
+	elif species in ["triceratops", "stegosaurus", "ankylosaurus", "tortoise"]:
+		# Tiếng rống trầm vang tiền sử của khủng long bọc giáp / sừng
+		var base_low := 78.0 if species == "ankylosaurus" else (105.0 if species == "stegosaurus" else 92.0)
 		for i in n:
 			var t := float(i) / SR
-			var f := 92.0 - t * 28.0 + sin(TAU * 18.0 * t) * 8.0
+			var f := base_low - t * 26.0 + sin(TAU * 18.0 * t) * 8.0
 			var v := (sin(TAU * f * t) * 0.7 + sin(TAU * f * 2.0 * t) * 0.3) * exp(-t / 0.18)
 			buf[i] = clampf(v * 0.75, -0.9, 0.9)
-	elif species == "parasaur":
-		# Tiếng kèn ngân vang đặc trưng của Parasaurolophus
+	elif species in ["parasaur", "deer"]:
+		# Tiếng ngân vang thanh thoát của Parasaur / Hươu Sao
+		var f0 := 310.0 if species == "deer" else 240.0
 		for i in n:
 			var t := float(i) / SR
-			var f := lerpf(240.0, 390.0, clampf(t / 0.16, 0.0, 1.0))
+			var f := lerpf(f0, f0 + 140.0, clampf(t / 0.16, 0.0, 1.0))
 			var v := (sin(TAU * f * t) * 0.65 + sin(TAU * f * 1.5 * t) * 0.3) * exp(-t / 0.16)
 			buf[i] = clampf(v * 0.65, -0.85, 0.85)
-	elif species == "raptor":
-		# Tiếng rít gầm sắc của Raptor
+	elif species in ["raptor", "pterosaur", "fox"]:
+		# Tiếng kêu sắc cao của Raptor / Dực Long / Cáo Đỏ
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 909
+		var top_f := 780.0 if species == "pterosaur" else (540.0 if species == "fox" else 620.0)
 		for i in n:
 			var t := float(i) / SR
-			var f := 620.0 - t * 1100.0
-			var screech := sin(TAU * maxf(120.0, f) * t) * 0.55 + rng.randf_range(-0.4, 0.4)
-			buf[i] = clampf(screech * exp(-t / 0.11) * 0.75, -0.9, 0.9)
+			var f := top_f - t * 1050.0
+			var screech := sin(TAU * maxf(120.0, f) * t) * 0.55 + rng.randf_range(-0.3, 0.3)
+			buf[i] = clampf(screech * exp(-t / 0.11) * 0.70, -0.9, 0.9)
+	elif species == "duck":
+		# Vịt kêu cạp cạp trầm ấm
+		for i in n:
+			var t := float(i) / SR
+			var f := 255.0 + sin(TAU * 42.0 * t) * 28.0
+			var env := exp(-t / 0.07) + (exp(-maxf(0.0, t - 0.10) / 0.06) if t >= 0.10 else 0.0)
+			buf[i] = clampf((sin(TAU * f * t) * 0.55 + sin(TAU * f * 3.0 * t) * 0.25) * env * 0.65, -0.85, 0.85)
+	elif species == "mole":
+		# Chuột chũi chít nhẹ kèm tiếng cào đất
+		for i in n:
+			var t := float(i) / SR
+			var v := sin(TAU * (720.0 - t * 400.0) * t) * exp(-t / 0.06)
+			buf[i] = clampf(v * 0.5, -0.8, 0.8)
 	else:
 		# Gà cục tác 2 nhịp ngắn
 		for i in n:

@@ -15,6 +15,9 @@ signal hotbar_changed(index: int)
 signal build_item_changed(id: String)
 signal low_spec_changed(enabled: bool)
 signal appearance_changed
+signal player_downed_changed(downed: bool)
+signal chat_received(sender: String, text: String)
+signal story_banner_requested(title: String, body: String)
 
 const HAIR_PALETTE: Array[String] = ["0047aa", "22242c", "6b3e26", "e8c24a", "c83b3b", "d8e2ec", "7d48b8", "2d8a4e"]
 const SHIRT_PALETTE: Array[String] = ["1c75fd", "d63838", "2ea852", "f09b28", "8042c7", "e85a90", "e8e4da", "2b2f38"]
@@ -42,6 +45,9 @@ var warmth := MAX_WARMTH
 var inventory := {}          # id -> số lượng
 var nights_survived := 0
 var bosses_slain := 0
+var ruins_opened := 0
+var shipwreck_looted := false
+var lore_unlocked: Array[String] = []
 var difficulty := 1          # 0: Bình yên (0.65x) · 1: Sinh tồn (1.0x) · 2: Khắc nghiệt (1.4x)
 var has_built_fire := false
 var has_farm := false
@@ -50,6 +56,7 @@ var animals_tamed := 0
 
 var active := false          # chỉ tick khi đang trong màn chơi
 var is_dead := false
+var is_downed := false       # chế độ co-op LAN: gục chờ đồng đội cứu trong 25s
 var has_won := false
 var near_fire := false
 var in_shelter := false      # đang đứng trong nhà có sàn + tường che chắn
@@ -62,6 +69,7 @@ var low_spec := false        # chế độ tối ưu cho máy yếu (bật/tắt
 var hair_color := Color("0047aa")
 var shirt_color := Color("1c75fd")
 var pants_color := Color("4d2689")
+var player_name := "Người chơi"
 
 var _damage_cooldown := 0.0
 var _stats_emit_accum := 0.0
@@ -80,8 +88,16 @@ func set_appearance(hair: Color, shirt: Color, pants: Color) -> void:
 	appearance_changed.emit()
 
 
+func set_player_name(new_name: String) -> void:
+	var cleaned := new_name.strip_edges().left(16)
+	player_name = cleaned if cleaned != "" else "Người chơi"
+	save_appearance()
+	appearance_changed.emit()
+
+
 func save_appearance() -> void:
 	var cfg := ConfigFile.new()
+	cfg.set_value("appearance", "name", player_name)
 	cfg.set_value("appearance", "hair", hair_color.to_html(false))
 	cfg.set_value("appearance", "shirt", shirt_color.to_html(false))
 	cfg.set_value("appearance", "pants", pants_color.to_html(false))
@@ -92,6 +108,8 @@ func load_appearance() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(APPEARANCE_PATH) != OK:
 		return
+	var saved_name := String(cfg.get_value("appearance", "name", "Người chơi")).strip_edges().left(16)
+	player_name = saved_name if saved_name != "" else "Người chơi"
 	hair_color = Color(String(cfg.get_value("appearance", "hair", "0047aa")))
 	shirt_color = Color(String(cfg.get_value("appearance", "shirt", "1c75fd")))
 	pants_color = Color(String(cfg.get_value("appearance", "pants", "4d2689")))
@@ -168,11 +186,55 @@ func toggle_low_spec() -> void:
 	message_requested.emit("Chế độ Máy yếu: %s" % ("ĐÃ BẬT (Tăng FPS)" if low_spec else "ĐÃ TẮT (Đồ họa đầy đủ)"), Color("8ee88e"))
 
 
-func _apply_damage(amount: float, reason: String) -> void:
+func _can_enter_downed() -> bool:
+	if is_downed or not multiplayer.has_multiplayer_peer():
+		return false
+	if multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
+		return false
+	return get_tree().get_nodes_in_group("player").size() >= 2
+
+
+func _enter_downed() -> void:
+	is_downed = true
+	health = 1.0
+	EventBus.play_sfx.emit(_sfx("res://assets/sfx_hurt.wav"), 0.85, -2.0)
+	message_requested.emit("Bạn đã gục! Chờ đồng đội chạy tới bấm E cứu trong 25 giây...", Color("ff6b6b"))
+	player_downed_changed.emit(true)
+	stats_changed.emit()
+
+
+func revive_self(hp_amount: float = 45.0, rescuer: String = "") -> void:
+	if not is_downed or is_dead:
+		return
+	is_downed = false
+	health = minf(MAX_HEALTH, hp_amount)
+	player_downed_changed.emit(false)
+	var by_txt := (" được %s cứu dậy!" % rescuer) if rescuer != "" else " đã hồi phục!"
+	message_requested.emit("Bạn%s (+%d máu)" % [by_txt, int(hp_amount)], Color("8ee88e"))
+	stats_changed.emit()
+
+
+func force_die_from_bleedout() -> void:
 	if is_dead:
+		return
+	is_downed = false
+	health = 0.0
+	is_dead = true
+	active = false
+	EventBus.play_sfx.emit(_sfx("res://assets/sfx_hurt.wav"), 0.8, -2.0)
+	player_downed_changed.emit(false)
+	player_died.emit()
+	stats_changed.emit()
+
+
+func _apply_damage(amount: float, reason: String) -> void:
+	if is_dead or is_downed:
 		return
 	health = maxf(0.0, health - amount)
 	if health <= 0.0:
+		if _can_enter_downed():
+			_enter_downed()
+			return
 		is_dead = true
 		active = false
 		EventBus.play_sfx.emit(_sfx("res://assets/sfx_hurt.wav"), 0.8, -2.0)
@@ -184,10 +246,14 @@ func _apply_damage(amount: float, reason: String) -> void:
 
 
 func hurt(amount: float, reason: String = "") -> void:
-	if is_dead:
+	if is_dead or is_downed:
 		return
-	health = maxf(0.0, health - amount)
+	var final_dmg := amount * (0.60 if count("iron_armor") > 0 else 1.0)
+	health = maxf(0.0, health - final_dmg)
 	if health <= 0.0:
+		if _can_enter_downed():
+			_enter_downed()
+			return
 		is_dead = true
 		active = false
 		player_died.emit()
@@ -262,7 +328,7 @@ func exit_build_mode() -> void:
 
 
 func is_buildable(id: String) -> bool:
-	return id in ["wood_floor", "house_wall", "wall", "fence_gate", "door", "bed", "chest", "furnace", "beehive", "torch_post", "campfire", "farm", "trough", "fish_pond", "beacon"]
+	return id in ["wood_floor", "house_wall", "wall", "fence_gate", "door", "spike_trap", "bed", "chest", "furnace", "beehive", "torch_post", "campfire", "farm", "trough", "fish_pond", "beacon"]
 
 
 func set_build_item(id: String) -> void:
@@ -280,7 +346,7 @@ func set_build_item(id: String) -> void:
 
 func cycle_build_item() -> void:
 	var owned: Array[String] = []
-	for id in ["wood_floor", "house_wall", "wall", "fence_gate", "door", "bed", "chest", "furnace", "beehive", "torch_post", "campfire", "farm", "trough", "fish_pond", "beacon"]:
+	for id in ["wood_floor", "house_wall", "wall", "fence_gate", "door", "spike_trap", "bed", "chest", "furnace", "beehive", "torch_post", "campfire", "farm", "trough", "fish_pond", "beacon"]:
 		if count(id) > 0:
 			owned.append(id)
 	if owned.is_empty():
@@ -383,6 +449,12 @@ func refund(recipe_id: String) -> void:
 
 # --- Vòng đời ----------------------------------------------------------------
 
+func unlock_lore(title: String, body: String) -> void:
+	if title not in lore_unlocked:
+		lore_unlocked.append(title)
+	story_banner_requested.emit(title, body)
+
+
 func start_new_run() -> void:
 	health = MAX_HEALTH
 	hunger = 80.0
@@ -390,11 +462,15 @@ func start_new_run() -> void:
 	inventory = {}
 	nights_survived = 0
 	bosses_slain = 0
+	ruins_opened = 0
+	shipwreck_looted = false
+	lore_unlocked = []
 	has_built_fire = false
 	has_farm = false
 	has_animal = false
 	animals_tamed = 0
 	is_dead = false
+	is_downed = false
 	has_won = false
 	near_fire = false
 	in_shelter = false
@@ -411,6 +487,7 @@ func start_new_run() -> void:
 func reset_to_menu() -> void:
 	active = false
 	is_dead = false
+	is_downed = false
 	has_won = false
 	near_fire = false
 	in_shelter = false
@@ -424,6 +501,9 @@ func reset_to_menu() -> void:
 	animals_tamed = 0
 	nights_survived = 0
 	bosses_slain = 0
+	ruins_opened = 0
+	shipwreck_looted = false
+	lore_unlocked = []
 	health = MAX_HEALTH
 	hunger = 80.0
 	warmth = MAX_WARMTH
@@ -447,21 +527,25 @@ func get_objective() -> String:
 	if has_won:
 		return "Bạn đã được cứu."
 	if nights_survived >= 3:
-		return "Đốt Tín hiệu lửa (C) để gọi cứu."
+		if bosses_slain > 0:
+			return "Chúa Tể T-Rex đã gục! Đốt Tín hiệu lửa (C) để nhận Kết thúc Huyền Thoại!"
+		return "Đốt Tín hiệu lửa (C) để gọi cứu (hoặc hạ T-Rex để mở Kết thúc Huyền Thoại)."
 	if TimeManager.is_night:
 		if near_fire:
 			return "Đêm %d — đang sưởi ấm bên lửa. Chờ bình minh." % TimeManager.day
 		return "Đêm %d — tìm lửa trại ngay, bạn đang mất thân nhiệt!" % TimeManager.day
+	if not shipwreck_looted and not has_built_fire and TimeManager.day == 1:
+		return "Đi về hướng Đông lục Xác tàu Rạng Đông (chấm xanh trên Minimap), rồi dựng Lửa trại!"
 	if not has_built_fire and TimeManager.day == 1:
 		return "Chế Rìu đá (C) để chặt nhanh hơn, rồi dựng Lửa trại trước khi trời tối."
 	if count("seed") > 0 and not has_farm:
 		return "Đang có hạt giống — chế Đất trồng (C) rồi gieo xuống trước mặt."
 	if not has_farm and TimeManager.day >= 2:
-		return "Dựng Đất trồng và Hàng rào để có lương thực lẫn chỗ trú qua đêm."
+		return "Dựng Đất trồng, Lò nung sắt & Bẫy chông để củng cố căn cứ."
 	if not has_animal and TimeManager.day >= 2:
-		return "Thuần hoá một con vật (E khi đứng gần) rồi dựng Máng ăn cho nó."
+		return "Thuần hoá thú/khủng long (E) — chế Yên cưỡi (C) rồi bấm R để cưỡi đi săn Rương cổ!"
 	if nights_survived < 3:
-		return "Sống sót qua đêm thứ %d. Tích thêm gỗ và đá." % (nights_survived + 1)
+		return "Sống sót qua đêm thứ %d. Rèn Giáp sắt & săn Rương Kho Báu ngoài rìa bản đồ." % (nights_survived + 1)
 	return "Dựng Tín hiệu lửa."
 
 

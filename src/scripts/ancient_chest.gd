@@ -19,8 +19,38 @@ func _ready() -> void:
 		_sprite.texture = load("res://assets/ancient_chest.png")
 		_sprite.offset = Vector2(0, -14)
 		add_child(_sprite)
+	_build_ruin_decor()
 	if not GameState.low_spec:
 		VFX.add_drop_shadow(self, Vector2(44, 14), Vector2(0, 3))
+
+
+func _build_ruin_decor() -> void:
+	# Nền gạch đá tàn tích rêu phong + 2 cột đá cổ hai bên rương
+	var slab := ColorRect.new()
+	slab.color = Color(0.28, 0.31, 0.34, 0.58)
+	slab.size = Vector2(118, 54)
+	slab.position = Vector2(-59, -18)
+	slab.z_index = -1
+	slab.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(slab)
+
+	var inner := ColorRect.new()
+	inner.color = Color(0.22, 0.38, 0.28, 0.35)
+	inner.size = Vector2(106, 42)
+	inner.position = Vector2(-53, -12)
+	inner.z_index = -1
+	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(inner)
+
+	if ResourceLoader.exists("res://assets/ruin_pillar.png"):
+		var ptex := load("res://assets/ruin_pillar.png") as Texture2D
+		for off_x in [-46.0, 46.0]:
+			var pil := Sprite2D.new()
+			pil.texture = ptex
+			pil.position = Vector2(off_x, -6.0)
+			pil.offset = Vector2(0, -16)
+			pil.flip_h = off_x > 0.0
+			add_child(pil)
 
 
 func get_prompt() -> String:
@@ -61,7 +91,12 @@ func interact(_player: Node2D) -> void:
 
 	VFX.spawn_burst(get_parent(), global_position + Vector2(0, -14), Color("3bf2c5"), 12, 110.0, 1.0, 150.0)
 	EventBus.play_sfx_2d.emit(load("res://assets/sfx_craft.wav"), global_position, 1.25, -2.0)
+	GameState.ruins_opened += 1
 	GameState.message_requested.emit("Đã mở Rương Kho Báu Cổ Đại! (+Phôi sắt, Mũi tên, Mật ong)", Color("ffd166"))
+	GameState.unlock_lore(
+		"DI TÍCH CỔ ĐẠI #%d" % GameState.ruins_opened,
+		"\"Bia đá khắc hình người cổ đại cưỡi Khủng long Ba Sừng và chiến đấu với Chúa Tể T-Rex. Kẻ hạ gục Bạo Chúa sẽ nhận được Bùa Cổ Đại trường sinh!\""
+	)
 
 	var tw := create_tween()
 	tw.tween_property(self, "modulate:a", 0.0, 0.45)

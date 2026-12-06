@@ -81,9 +81,35 @@ func _draw() -> void:
 		if mp.x >= 3 and mp.x <= MAP_SIZE - 3 and mp.y >= 3 and mp.y <= MAP_SIZE - 3:
 			draw_circle(mp, 3.5, Color("ff9f38"))
 
-	# Rương Kho Báu Cổ Đại (xanh ngọc viền vàng)
+	# Cổng Dịch Chuyển (vòng tròn xanh ngọc sáng thuộc cùng Map hiện tại)
+	for pt in get_tree().get_nodes_in_group("portal"):
+		if not is_instance_valid(pt) or not (pt is Node2D):
+			continue
+		var d_pt := p_pos.distance_to((pt as Node2D).global_position)
+		if d_pt > 2200.0:
+			continue
+		var mp: Vector2 = center + ((pt as Node2D).global_position - p_pos) * scale_f
+		mp = mp.clamp(Vector2(6, 6), Vector2(MAP_SIZE - 6, MAP_SIZE - 6))
+		draw_circle(mp, 4.4, Color("80ffdb"))
+		draw_circle(mp, 2.2, Color("1d3557"))
+
+	# Địa danh (Xác tàu đắm / Đài phun nước)
+	for lm in get_tree().get_nodes_in_group("landmark"):
+		if not is_instance_valid(lm) or not (lm is Node2D) or lm.is_in_group("portal"):
+			continue
+		if p_pos.distance_to((lm as Node2D).global_position) > 2200.0:
+			continue
+		var mp: Vector2 = center + ((lm as Node2D).global_position - p_pos) * scale_f
+		if mp.x >= 4 and mp.x <= MAP_SIZE - 4 and mp.y >= 4 and mp.y <= MAP_SIZE - 4:
+			var inner_col := Color("ffd166") if lm.is_in_group("statue") else Color("4ea8ff")
+			draw_rect(Rect2(mp - Vector2(3.5, 3.5), Vector2(7.0, 7.0)), Color("f2ece1"), true)
+			draw_rect(Rect2(mp - Vector2(2.0, 2.0), Vector2(4.0, 4.0)), inner_col, true)
+
+	# Rương Kho Báu Cổ Đại thuộc Map hiện tại (xanh ngọc viền vàng)
 	for tr in get_tree().get_nodes_in_group("treasure"):
 		if not is_instance_valid(tr) or not (tr is Node2D):
+			continue
+		if p_pos.distance_to((tr as Node2D).global_position) > 2200.0:
 			continue
 		var mp: Vector2 = center + ((tr as Node2D).global_position - p_pos) * scale_f
 		mp = mp.clamp(Vector2(5, 5), Vector2(MAP_SIZE - 5, MAP_SIZE - 5))
@@ -109,6 +135,32 @@ func _draw() -> void:
 			draw_circle(mp, 3.4, Color("e63946"))
 		elif mp.x >= 3 and mp.x <= MAP_SIZE - 3 and mp.y >= 3 and mp.y <= MAP_SIZE - 3:
 			draw_circle(mp, 2.8, Color("ff4d4d"))
+
+	# Chấm chỉ đường về Trại / Giường ngủ (kẹp lên rìa minimap khi đi xa)
+	var home_node: Node2D = null
+	var beds := get_tree().get_nodes_in_group("bed")
+	if not beds.is_empty() and is_instance_valid(beds[0]) and beds[0] is Node2D:
+		home_node = beds[0] as Node2D
+	else:
+		var fires := get_tree().get_nodes_in_group("fire")
+		if not fires.is_empty() and is_instance_valid(fires[0]) and fires[0] is Node2D:
+			home_node = fires[0] as Node2D
+	if home_node != null:
+		var hmp: Vector2 = center + (home_node.global_position - p_pos) * scale_f
+		if hmp.x < 4 or hmp.x > MAP_SIZE - 4 or hmp.y < 4 or hmp.y > MAP_SIZE - 4:
+			hmp = hmp.clamp(Vector2(6, 6), Vector2(MAP_SIZE - 6, MAP_SIZE - 6))
+			draw_circle(hmp, 4.5, Color("ffd166"))
+			draw_circle(hmp, 2.5, Color("ff7b29"))
+
+	# Đồng đội LAN (xanh lá sáng viền trắng — tự kẹp lên rìa nếu đồng đội ở xa!)
+	for other in get_tree().get_nodes_in_group("player"):
+		if other == player or not is_instance_valid(other) or not (other is Node2D):
+			continue
+		var omp: Vector2 = center + ((other as Node2D).global_position - p_pos) * scale_f
+		omp = omp.clamp(Vector2(6, 6), Vector2(MAP_SIZE - 6, MAP_SIZE - 6))
+		var is_down := bool(other.get("is_downed"))
+		draw_circle(omp, 4.6, Color("ff4d4d") if is_down else Color.WHITE)
+		draw_circle(omp, 3.0, Color("ffd166") if is_down else Color("52e57b"))
 
 	# Người chơi ở tâm
 	draw_circle(center, 3.5, Color.WHITE)

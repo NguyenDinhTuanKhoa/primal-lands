@@ -16,6 +16,7 @@ func _init() -> void:
 	_bake_items()
 	_bake_prehistoric()
 	_bake_endgame()
+	_bake_aquatic_and_zone_fauna()
 	print("=== DONE BAKING HD ASSETS ===")
 	quit(0)
 
@@ -663,3 +664,334 @@ func _bake_endgame() -> void:
 	_ellipse(am, 16, 19, 4.0, 4.0, Color("ff3b5c"))
 	_pset(am, 15, 17, Color.WHITE)
 	_save_asset(_outline(am), "item_primal_amulet.png")
+
+	# 6. Giáp Sắt (Iron Armor)
+	var arm := _new_img(32, 32)
+	_rect(arm, 8, 7, 16, 18, Color("8a95a5"))          # thân giáp thép
+	_rect(arm, 5, 7, 5, 8, Color("a9b4c4"))           # cầu vai trái
+	_rect(arm, 22, 7, 5, 8, Color("a9b4c4"))          # cầu vai phải
+	_rect(arm, 10, 9, 12, 6, Color("c7d1de"))         # mảng ngực sáng
+	_rect(arm, 12, 5, 8, 3, Color("4b5463"))          # cổ áo
+	_rect(arm, 8, 20, 16, 3, Color("6b4423"))         # thắt lưng da
+	_rect(arm, 14, 20, 4, 3, Color("ffd166"))         # khoá vàng
+	_save_asset(_outline(arm), "item_iron_armor.png")
+
+	# 7. Bẫy chông (Item & World Sprite)
+	var st_i := _new_img(32, 32)
+	_rect(st_i, 5, 18, 22, 9, Color("7c4f28"))
+	_rect(st_i, 7, 19, 18, 5, Color("9e6838"))
+	for sx in [9, 15, 21]:
+		_line(st_i, sx, 20, sx, 8, Color("b8c2cf"), 2)
+		_pset(st_i, sx, 7, Color.WHITE)
+	_save_asset(_outline(st_i), "item_spike_trap.png")
+
+	var st_w := _new_img(56, 48)
+	_rect(st_w, 6, 22, 44, 18, Color("633d1d"))
+	_rect(st_w, 9, 24, 38, 13, Color("8f5c30"))
+	for row_y in [26, 33]:
+		for sx in [14, 24, 34, 42]:
+			_line(st_w, sx, row_y + 2, sx, row_y - 11, Color("9aa6b8"), 3)
+			_line(st_w, sx, row_y, sx, row_y - 12, Color("d8e1ed"), 1)
+			_pset(st_w, sx, row_y - 13, Color.WHITE)
+	_save_asset(_outline(st_w), "spike_trap.png")
+
+	# 8. Xác tàu đắm Rạng Đông (Shipwreck landmark 96x64)
+	var sw := _new_img(96, 64)
+	# Thân tàu gỗ gãy nghiêng cắm xuống cát
+	for y in range(28, 54):
+		var shrink := int(maxf(0.0, float(y - 36) * 0.85))
+		var x0 := 12 + shrink
+		var x1 := 82 - shrink
+		for x in range(x0, x1):
+			var plank := Color("6e4321") if (y % 5 == 0) else (Color("8c582e") if y < 40 else Color("543218"))
+			_pset(sw, x, y, plank)
+	# Vết gãy thân tàu bên phải
+	_rect(sw, 66, 28, 12, 10, Color(0, 0, 0, 0))
+	_line(sw, 64, 28, 72, 42, Color("422510"), 2)
+	# Cột buồm gãy + cánh buồm rách màu kem
+	_line(sw, 36, 32, 44, 7, Color("593518"), 4)
+	_line(sw, 24, 15, 58, 12, Color("6e4321"), 2)
+	for y in range(14, 31):
+		var w_s := 22 - int(absf(float(y - 21)) * 0.8)
+		for x in range(27, 27 + w_s):
+			if (x + y) % 9 != 0:
+				_pset(sw, x, y, Color("e8dec8") if y < 22 else Color("cfc3a9"))
+	# Lan can, cửa sổ tròn đồng & rương tiếp tế nhỏ trên boong
+	for px in [22, 34, 48, 60]:
+		_ellipse(sw, px, 38, 2.5, 2.5, Color("d4a843"))
+		_ellipse(sw, px, 38, 1.3, 1.3, Color("202a36"))
+	_rect(sw, 44, 24, 12, 8, Color("9e6b38"))
+	_rect(sw, 49, 26, 2, 3, Color("ffd166"))
+	_save_asset(_outline(sw), "shipwreck.png")
+
+	# 9. Cột đá tàn tích cổ đại rêu phong (Ruin Pillar 36x52)
+	var rp := _new_img(36, 52)
+	_rect(rp, 8, 38, 20, 9, Color("5d6470"))          # đế cột
+	_rect(rp, 10, 39, 16, 4, Color("7b8494"))
+	_rect(rp, 11, 14, 14, 25, Color("737b8a"))         # thân cột
+	_rect(rp, 13, 16, 4, 21, Color("97a1b3"))          # gờ sáng
+	_rect(rp, 20, 18, 3, 19, Color("505763"))          # rãnh tối
+	# Đầu cột vỡ nham nhở + mảng rêu xanh cổ đại
+	_rect(rp, 11, 10, 8, 5, Color("848d9e"))
+	_ellipse(rp, 14, 17, 4, 3, Color("498c53"))
+	_ellipse(rp, 22, 32, 3.5, 2.5, Color("3b7544"))
+	_rect(rp, 14, 24, 6, 2, Color("3bf2c5"))           # ký tự cổ phát sáng nhẹ
+	_save_asset(_outline(rp), "ruin_pillar.png")
+
+	# 10. Chim Bồ Câu Trắng biểu tượng Làng Bồ Câu (pigeon.png 32x30)
+	var pg := _new_img(32, 30)
+	# Đuôi xoè trắng xám nhẹ bên phải (mặt quay sang trái chuẩn animal.gd)
+	_line(pg, 20, 17, 27, 14, Color("dce3ec"), 4)
+	_line(pg, 21, 19, 27, 19, Color("c2ccd9"), 3)
+	# Thân tròn mập trắng muốt + cánh xám bạc thanh lịch
+	_ellipse(pg, 16, 17, 7.5, 5.5, Color("f5f8fc"))
+	_ellipse(pg, 17, 17, 5.0, 3.6, Color("d4dde8"))
+	# Cổ & đầu tròn
+	_ellipse(pg, 10, 12, 4.2, 4.0, Color("ffffff"))
+	_rect(pg, 9, 14, 4, 2, Color("84c7a5"))            # vòng cổ ánh xanh ngọc bồ câu
+	# Mỏ vàng cam nhỏ + mắt đen láy + chân hồng
+	_rect(pg, 4, 12, 3, 2, Color("f4a236"))
+	_pset(pg, 9, 11, Color("181425"))
+	_line(pg, 14, 22, 13, 26, Color("e06d79"), 1)
+	_line(pg, 18, 22, 17, 26, Color("e06d79"), 1)
+	_save_asset(_outline(pg), "pigeon.png")
+
+	# 11. Cổng Đá Dịch Chuyển Giữa Các Map (map_portal.png 64x72)
+	var mp := _new_img(64, 72)
+	# Bậc thềm đá
+	_rect(mp, 8, 58, 48, 8, Color("565e6e"))
+	_rect(mp, 11, 55, 42, 5, Color("727c8f"))
+	# Vòm cổng đá cổ
+	_ellipse(mp, 32, 34, 21, 24, Color("667082"))
+	_ellipse(mp, 32, 34, 17, 20, Color("8893a8"))
+	# Lõi xoáy dịch chuyển xanh ngọc - tím ánh sao
+	_ellipse(mp, 32, 36, 13, 17, Color("1d3557"))
+	_ellipse(mp, 32, 36, 10, 14, Color("2ec4b6"))
+	_ellipse(mp, 32, 36, 6.5, 9.5, Color("80ffdb"))
+	_ellipse(mp, 32, 36, 3.0, 5.0, Color("ffffff"))
+	# Ngọc đỉnh cổng vàng rực
+	_ellipse(mp, 32, 12, 4.5, 4.5, Color("ffd166"))
+	_ellipse(mp, 32, 12, 2.2, 2.2, Color("ff9f1c"))
+	_save_asset(_outline(mp), "map_portal.png")
+
+	# 12. Đài Phun Nước Bồ Câu ở Quảng Trường Làng Chính (village_fountain.png 64x64)
+	var vf := _new_img(64, 64)
+	_ellipse(vf, 32, 44, 24, 12, Color("6c7585"))      # thành hồ đá
+	_ellipse(vf, 32, 43, 21, 9.5, Color("8e98ab"))
+	_ellipse(vf, 32, 43, 18, 7.5, Color("3898d4"))     # mặt nước trong xanh
+	_ellipse(vf, 30, 42, 12, 4.5, Color("6ec6f5"))
+	# Trụ đá giữa đài + tượng chim bồ câu đá trắng trên đỉnh
+	_rect(vf, 28, 24, 8, 19, Color("9aa4b8"))
+	_ellipse(vf, 32, 25, 10, 4, Color("b4bfd4"))
+	_ellipse(vf, 32, 17, 6, 4.2, Color("f2f6fc"))      # thân tượng bồ câu
+	_ellipse(vf, 28, 13, 3.2, 3.0, Color("ffffff"))    # đầu tượng
+	# Tia nước phun lấp lánh hai bên
+	_line(vf, 26, 23, 20, 38, Color("a8e6ff"), 2)
+	_line(vf, 38, 23, 44, 38, Color("a8e6ff"), 2)
+	_save_asset(_outline(vf), "village_fountain.png")
+
+
+func _bake_aquatic_and_zone_fauna() -> void:
+	# --- A. 5 LOÀI SINH VẬT DƯỚI NƯỚC ---
+	# 1. Cá Chép Koi Vàng Đỏ (koi_fish.png 28x22)
+	var koi := _new_img(28, 22)
+	_line(koi, 19, 11, 25, 7, Color("ff7b29"), 3)
+	_line(koi, 19, 11, 25, 15, Color("ffffff"), 3)
+	_ellipse(koi, 13, 11, 7.5, 4.5, Color("fff8f0"))
+	_ellipse(koi, 11, 10, 3.2, 2.5, Color("e63946"))    # đốm đỏ Kohaku
+	_ellipse(koi, 16, 12, 2.8, 2.2, Color("ff9f1c"))    # đốm cam vàng
+	_line(koi, 12, 6, 15, 7, Color("ffd166"), 2)        # vây lưng
+	_pset(koi, 7, 10, Color("181425"))
+	_save_asset(_outline(koi), "koi_fish.png")
+
+	# 2. Rùa Biển Xanh (sea_turtle.png 36x28)
+	var st := _new_img(36, 28)
+	_line(st, 13, 8, 9, 3, Color("4da874"), 3)          # chân bơi trước trên
+	_line(st, 13, 20, 9, 25, Color("4da874"), 3)        # chân bơi trước dưới
+	_line(st, 24, 9, 28, 5, Color("3c8c5e"), 2)         # chân sau
+	_line(st, 24, 19, 28, 23, Color("3c8c5e"), 2)
+	_ellipse(st, 19, 14, 8.5, 6.5, Color("2d6a4f"))     # mai xanh ngọc
+	_ellipse(st, 19, 14, 6.2, 4.5, Color("52b788"))
+	_rect(st, 16, 12, 6, 4, Color("74c69d"))
+	_ellipse(st, 8, 14, 3.8, 3.0, Color("65c18c"))      # đầu rùa
+	_pset(st, 6, 13, Color("181425"))
+	_save_asset(_outline(st), "sea_turtle.png")
+
+	# 3. Cua Đá Đỏ (crab.png 30x24)
+	var cb := _new_img(30, 24)
+	for lx in [8, 11, 19, 22]:
+		_line(cb, lx, 15, lx - 3 if lx < 15 else lx + 3, 20, Color("c1121f"), 2)
+	_line(cb, 9, 11, 5, 6, Color("e63946"), 3)          # càng trái
+	_line(cb, 21, 11, 25, 6, Color("e63946"), 3)        # càng phải
+	_ellipse(cb, 5, 5, 2.5, 2.0, Color("ff6b6b"))
+	_ellipse(cb, 25, 5, 2.5, 2.0, Color("ff6b6b"))
+	_ellipse(cb, 15, 13, 7.0, 5.0, Color("d62828"))     # mai cua đỏ cam
+	_ellipse(cb, 15, 12, 5.0, 3.0, Color("f77f00"))
+	_pset(cb, 12, 8, Color("181425"))
+	_pset(cb, 18, 8, Color("181425"))
+	_save_asset(_outline(cb), "crab.png")
+
+	# 4. Sứa Phát Sáng Hang Mỏ (glow_jelly.png 28x30)
+	var gj := _new_img(28, 30)
+	for tx in [10, 14, 18]:
+		_line(gj, tx, 15, tx - 1, 25, Color("48cae4"), 2)
+	_ellipse(gj, 14, 11, 7.5, 6.5, Color("00b4d8"))
+	_ellipse(gj, 14, 10, 5.5, 4.5, Color("90e0ef"))
+	_ellipse(gj, 13, 9, 2.8, 2.2, Color("caf0f8"))
+	_save_asset(_outline(gj), "glow_jelly.png")
+
+	# 5. Khủng Long Cổ Dài Dưới Nước Plesiosaur (plesiosaur.png 56x40)
+	var pl := _new_img(56, 40)
+	_line(pl, 38, 26, 51, 24, Color("2a7b88"), 4)       # đuôi nhọn
+	_line(pl, 23, 29, 17, 36, Color("226470"), 4)       # vây bơi trước
+	_line(pl, 35, 29, 40, 36, Color("226470"), 4)       # vây bơi sau
+	_ellipse(pl, 30, 26, 11.5, 6.5, Color("3391a1"))    # thân lớn nửa nổi nửa chìm
+	_ellipse(pl, 30, 24, 8.5, 4.2, Color("56b4c4"))
+	# Cổ dài uốn cong vươn cao khỏi mặt nước
+	_line(pl, 21, 24, 13, 10, Color("3391a1"), 5)
+	_ellipse(pl, 10, 9, 5.0, 3.2, Color("48a9b8"))      # đầu nhỏ
+	_pset(pl, 8, 8, Color("ffd166"))
+	_save_asset(_outline(pl), "plesiosaur.png")
+
+	# --- B. 3 LOÀI KHỦNG LONG MỚI CHO MAP KỶ KHỦNG LONG ---
+	# 6. Khủng Long Gai Lưng Stegosaurus (stegosaurus.png 58x44)
+	var sg := _new_img(58, 44)
+	# Hàng tấm sừng lưng hình thoi màu cam hổ phách nổi bật
+	for plate in [[20, 14, 4], [27, 11, 5], [34, 12, 5], [41, 16, 4]]:
+		_ellipse(sg, plate[0], plate[1], plate[2] * 0.85, plate[2] * 1.25, Color("e76f51"))
+		_ellipse(sg, plate[0], plate[1], plate[2] * 0.45, plate[2] * 0.75, Color("f4a261"))
+	# Đuôi gai nhọn (thagomizer)
+	_line(sg, 41, 25, 53, 22, Color("588157"), 5)
+	_line(sg, 50, 22, 54, 16, Color("f2ece1"), 2)
+	_line(sg, 52, 23, 56, 18, Color("f2ece1"), 2)
+	# Chân trụ & thân vòm lớn xanh rêu
+	for lx in [19, 25, 34, 39]:
+		_rect(sg, lx, 30, 5, 9, Color("3a5a40"))
+	_ellipse(sg, 29, 25, 14.0, 9.0, Color("588157"))
+	_ellipse(sg, 29, 26, 10.5, 6.2, Color("76a371"))
+	# Cổ thấp & đầu nhỏ hiền
+	_line(sg, 16, 26, 9, 25, Color("588157"), 5)
+	_ellipse(sg, 8, 25, 4.5, 3.2, Color("6b9969"))
+	_pset(sg, 6, 24, Color("181425"))
+	_save_asset(_outline(sg), "stegosaurus.png")
+
+	# 7. Khủng Long Bọc Giáp Ankylosaurus (ankylosaurus.png 58x40)
+	var ak := _new_img(58, 40)
+	# Đuôi chùy đá khổng lồ phía sau
+	_line(ak, 40, 24, 51, 23, Color("6c584c"), 4)
+	_ellipse(ak, 52, 23, 4.8, 4.2, Color("8d99ae"))
+	_ellipse(ak, 52, 22, 2.8, 2.2, Color("cbd5e1"))
+	for lx in [17, 24, 33, 38]:
+		_rect(ak, lx, 28, 5, 8, Color("52433a"))
+	# Mai giáp cứng nâu đồng + gai trắng dọc lưng
+	_ellipse(ak, 28, 24, 14.0, 8.0, Color("7f5539"))
+	_ellipse(ak, 28, 22, 11.5, 5.5, Color("9c6644"))
+	for spx in [18, 24, 30, 36]:
+		_rect(ak, spx, 14, 3, 4, Color("e5ded2"))
+		_rect(ak, spx + 1, 20, 3, 3, Color("ddb892"))
+	_ellipse(ak, 11, 24, 5.2, 4.0, Color("7f5539"))
+	_line(ak, 12, 20, 15, 17, Color("e5ded2"), 2)       # sừng đầu
+	_pset(ak, 8, 23, Color("ffd166"))
+	_save_asset(_outline(ak), "ankylosaurus.png")
+
+	# 8. Dực Long Sải Cánh Pteranodon (pterosaur.png 52x40)
+	var pt := _new_img(52, 40)
+	# Hai cánh da cam đỏ dang rộng lượn gió
+	_line(pt, 25, 20, 12, 8, Color("bc4749"), 5)
+	_line(pt, 25, 20, 42, 9, Color("bc4749"), 5)
+	_line(pt, 12, 8, 24, 23, Color("e07a5f"), 4)
+	_line(pt, 42, 9, 28, 23, Color("e07a5f"), 4)
+	_ellipse(pt, 25, 22, 6.5, 4.2, Color("d65a47"))
+	# Mào dài phía sau gáy & mỏ nhọn dài phía trước
+	_line(pt, 16, 15, 24, 11, Color("f2cc8f"), 3)
+	_line(pt, 16, 16, 5, 18, Color("f4a261"), 3)
+	_ellipse(pt, 16, 16, 3.8, 3.2, Color("e07a5f"))
+	_pset(pt, 14, 15, Color("181425"))
+	_save_asset(_outline(pt), "pterosaur.png")
+
+	# --- C. ĐỘNG VẬT MỚI CHO CÁC MAP KHÁC & QUÁI HANG MỎ ---
+	# 9. Vịt Trời Làng Bồ Câu (duck.png 34x30)
+	var dk := _new_img(34, 30)
+	_ellipse(dk, 18, 19, 8.0, 5.2, Color("b08968"))
+	_ellipse(dk, 19, 19, 5.2, 3.2, Color("7f5539"))
+	_rect(dk, 11, 15, 4, 2, Color("ffffff"))            # vòng cổ trắng
+	_ellipse(dk, 11, 11, 4.2, 4.0, Color("2d6a4f"))     # đầu xanh cổ vịt óng ánh
+	_rect(dk, 4, 11, 4, 2, Color("ffb703"))             # mỏ vàng dẹt
+	_pset(dk, 9, 10, Color("181425"))
+	_line(dk, 16, 24, 15, 27, Color("fb8500"), 2)
+	_line(dk, 20, 24, 19, 27, Color("fb8500"), 2)
+	_save_asset(_outline(dk), "duck.png")
+
+	# 10. Hươu Sao Rừng Nguyên Sinh (deer.png 48x46)
+	var dr := _new_img(48, 46)
+	# Gạc sừng nhánh vàng kem thanh thoát
+	_line(dr, 12, 13, 10, 4, Color("e9d8a6"), 2)
+	_line(dr, 10, 8, 6, 6, Color("e9d8a6"), 2)
+	_line(dr, 14, 13, 17, 5, Color("e9d8a6"), 2)
+	_line(dr, 16, 8, 20, 6, Color("e9d8a6"), 2)
+	for lx in [17, 21, 31, 35]:
+		_rect(dr, lx, 29, 3, 12, Color("8c5327"))
+	_ellipse(dr, 26, 25, 10.5, 6.2, Color("bb6b2c"))    # thân nâu cam rừng
+	for sp in [Vector2i(23, 23), Vector2i(28, 22), Vector2i(32, 24), Vector2i(26, 26)]:
+		_rect(dr, sp.x, sp.y, 2, 2, Color("fff8e7"))    # đốm sao trắng
+	_rect(dr, 36, 22, 3, 4, Color("fff8e7"))            # đuôi bông trắng
+	_line(dr, 17, 23, 12, 14, Color("bb6b2c"), 4)       # cổ cao
+	_ellipse(dr, 10, 14, 4.5, 3.2, Color("ca7836"))
+	_pset(dr, 8, 13, Color("181425"))
+	_save_asset(_outline(dr), "deer.png")
+
+	# 11. Cáo Đỏ Rừng Thu (fox.png 40x32)
+	var fx := _new_img(40, 32)
+	# Đuôi bông xù to cam-trắng đặc trưng
+	_ellipse(fx, 31, 18, 6.5, 3.8, Color("e85d04"))
+	_ellipse(fx, 35, 17, 3.0, 2.5, Color("ffffff"))
+	for lx in [13, 17, 23, 26]:
+		_rect(fx, lx, 22, 2, 6, Color("2b2d42"))        # tất chân đen
+	_ellipse(fx, 20, 19, 8.0, 4.8, Color("f48c06"))
+	_ellipse(fx, 11, 15, 4.8, 4.0, Color("e85d04"))
+	_rect(fx, 9, 11, 2, 3, Color("d00000"))             # tai nhọn
+	_rect(fx, 13, 11, 2, 3, Color("d00000"))
+	_rect(fx, 6, 16, 4, 2, Color("ffffff"))             # má trắng
+	_pset(fx, 9, 14, Color("181425"))
+	_save_asset(_outline(fx), "fox.png")
+
+	# 12. Chuột Chũi Đào Mỏ (mole.png 36x30)
+	var ml := _new_img(36, 30)
+	_ellipse(ml, 19, 18, 8.5, 6.5, Color("5c4742"))
+	_ellipse(ml, 18, 19, 6.0, 4.5, Color("7d635c"))
+	_ellipse(ml, 10, 18, 4.5, 4.0, Color("5c4742"))
+	_ellipse(ml, 5, 18, 2.2, 1.8, Color("ff8fa3"))      # mũi hồng nhạy bén
+	# Móng vuốt trắng đào quặng + mũ thợ mỏ vàng có đèn nhỏ!
+	_line(ml, 9, 23, 5, 25, Color("f2ece1"), 2)
+	_line(ml, 13, 24, 9, 26, Color("f2ece1"), 2)
+	_ellipse(ml, 12, 12, 5.2, 3.0, Color("ffd166"))     # mũ cứng vàng thợ mỏ
+	_rect(ml, 7, 11, 3, 3, Color("80ffdb"))             # đèn pin trán sáng xanh
+	_pset(ml, 9, 16, Color("181425"))
+	_save_asset(_outline(ml), "mole.png")
+
+	# 13. Rùa Cổ Đại Mai Vàng Đảo Tàn Tích (tortoise.png 44x34)
+	var tt := _new_img(44, 34)
+	for lx in [13, 18, 28, 32]:
+		_rect(tt, lx, 24, 4, 6, Color("5c6b57"))
+	_ellipse(tt, 24, 19, 11.5, 8.5, Color("4a5745"))
+	_ellipse(tt, 24, 18, 9.5, 6.8, Color("6b705c"))
+	# Hoa văn cổ đại khảm vàng & ngọc trên mai
+	_rect(tt, 19, 15, 10, 2, Color("ffd166"))
+	_ellipse(tt, 24, 16, 2.5, 2.5, Color("3bf2c5"))
+	_rect(tt, 14, 22, 20, 2, Color("cb997e"))
+	_ellipse(tt, 9, 20, 4.2, 3.2, Color("6b7f65"))
+	_pset(tt, 7, 19, Color("ffd166"))
+	_save_asset(_outline(tt), "tortoise.png")
+
+	# 14. Dơi Hang Đá Quái Vật Map Mỏ (cave_bat.png 42x30)
+	var bt := _new_img(42, 30)
+	_line(bt, 20, 16, 7, 8, Color("4a2545"), 5)         # cánh dơi trái
+	_line(bt, 22, 16, 35, 8, Color("4a2545"), 5)        # cánh dơi phải
+	_line(bt, 7, 8, 16, 20, Color("6d3b66"), 4)
+	_line(bt, 35, 8, 26, 20, Color("6d3b66"), 4)
+	_ellipse(bt, 21, 17, 5.2, 5.0, Color("3c1e38"))
+	_rect(bt, 17, 9, 2, 4, Color("5a2d54"))             # tai dơi nhọn
+	_rect(bt, 23, 9, 2, 4, Color("5a2d54"))
+	_pset(bt, 19, 15, Color("ff4d6d"))                  # mắt đỏ rực trong hang tối
+	_pset(bt, 23, 15, Color("ff4d6d"))
+	_save_asset(_outline(bt), "cave_bat.png")

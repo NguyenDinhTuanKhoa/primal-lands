@@ -20,6 +20,10 @@ const MOVE_FRICTION := 1200.0
 var last_direction: Vector2 = Vector2.DOWN
 var current_target: Node2D = null
 var mounted_dino: Animal = null
+var display_name := "Người chơi"
+var is_downed := false
+var _bleedout_timer := 0.0
+var _name_label: Label
 var _ram_timer := 0.0
 var _mount_walk_t := 0.0
 
@@ -54,6 +58,7 @@ func _enter_tree() -> void:
 
 func _ready() -> void:
 	add_to_group("player")
+	_build_name_label()
 
 	if not is_multiplayer_authority():
 		if camera:
@@ -64,8 +69,9 @@ func _ready() -> void:
 	if camera:
 		camera.enabled = true
 
-	apply_appearance(GameState.hair_color, GameState.shirt_color, GameState.pants_color)
+	apply_appearance(GameState.hair_color, GameState.shirt_color, GameState.pants_color, GameState.player_name)
 	GameState.appearance_changed.connect(_on_appearance_changed)
+	GameState.player_downed_changed.connect(_on_local_downed_changed)
 	var world := get_tree().get_first_node_in_group("world")
 	if world and world.has_method("broadcast_my_appearance"):
 		world.broadcast_my_appearance()
@@ -83,14 +89,89 @@ func _ready() -> void:
 	_refresh_tool_visibility()
 
 
+func _build_name_label() -> void:
+	_name_label = Label.new()
+	_name_label.name = "NameTag"
+	_name_label.text = display_name
+	_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_name_label.position = Vector2(-70, -44)
+	_name_label.custom_minimum_size = Vector2(140, 0)
+	_name_label.add_theme_font_size_override("font_size", 11)
+	_name_label.add_theme_color_override("font_color", Color("f7f3e8"))
+	_name_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.92))
+	_name_label.add_theme_constant_override("outline_size", 4)
+	_name_label.z_index = 12
+	add_child(_name_label)
+
+
+func set_display_name(p_name: String) -> void:
+	if p_name.strip_edges() != "":
+		display_name = p_name.strip_edges().left(16)
+	_refresh_name_label()
+
+
+func _refresh_name_label() -> void:
+	if not _name_label:
+		return
+	if is_downed:
+		_name_label.text = "✚ CẦN CỨU! (%s)" % display_name
+		_name_label.add_theme_color_override("font_color", Color("ff6b6b"))
+	else:
+		_name_label.text = display_name
+		_name_label.add_theme_color_override("font_color", Color("8ee88e") if not is_multiplayer_authority() else Color("f7f3e8"))
+
+
+func _on_local_downed_changed(down: bool) -> void:
+	set_downed(down)
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("broadcast_downed_state"):
+		world.broadcast_downed_state(down)
+
+
+func set_downed(down: bool) -> void:
+	is_downed = down
+	if down:
+		dismount()
+		_bleedout_timer = 25.0
+		velocity = Vector2.ZERO
+		if _tool_pivot:
+			_tool_pivot.visible = false
+		if sprite:
+			sprite.rotation_degrees = 78.0
+			sprite.modulate = Color(0.95, 0.55, 0.55)
+	else:
+		_bleedout_timer = 0.0
+		if sprite:
+			sprite.rotation_degrees = 0.0
+			sprite.modulate = Color.WHITE
+		_refresh_tool_visibility()
+	_refresh_name_label()
+
+
+func get_prompt() -> String:
+	if is_downed:
+		return "E — Cứu %s dậy!" % display_name
+	return ""
+
+
+func interact(_by_player: Node2D) -> void:
+	if not is_downed:
+		return
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("request_revive_player"):
+		world.request_revive_player(self)
+
+
 func _on_appearance_changed() -> void:
-	apply_appearance(GameState.hair_color, GameState.shirt_color, GameState.pants_color)
+	apply_appearance(GameState.hair_color, GameState.shirt_color, GameState.pants_color, GameState.player_name)
 	var world := get_tree().get_first_node_in_group("world")
 	if world and world.has_method("broadcast_my_appearance"):
 		world.broadcast_my_appearance()
 
 
-func apply_appearance(hair: Color, shirt: Color, pants: Color) -> void:
+func apply_appearance(hair: Color, shirt: Color, pants: Color, p_name: String = "") -> void:
+	if p_name != "":
+		set_display_name(p_name)
 	if not sprite:
 		return
 	if _recolor_mat == null:
@@ -285,6 +366,15 @@ func _physics_process(delta: float) -> void:
 			_dust.emitting = false
 		return
 
+	if is_downed:
+		velocity = Vector2.ZERO
+		if _dust:
+			_dust.emitting = false
+		_bleedout_timer -= delta
+		if _bleedout_timer <= 0.0:
+			GameState.force_die_from_bleedout()
+		return
+
 	_hit_timer -= delta
 	_build_timer -= delta
 	_break_timer -= delta
@@ -326,7 +416,14 @@ func handle_movement(delta: float) -> void:
 
 	if is_riding():
 		GameState.sprinting = false
-		var mount_spd := (215.0 if mounted_dino.species == "parasaur" else 158.0) * (1.10 if amulet_mult > 1.0 else 1.0)
+		var raw_spd := 158.0
+		match mounted_dino.species:
+			"parasaur": raw_spd = 215.0
+			"deer": raw_spd = 208.0
+			"stegosaurus": raw_spd = 168.0
+			"triceratops": raw_spd = 158.0
+			"ankylosaurus": raw_spd = 146.0
+		var mount_spd := raw_spd * (1.10 if amulet_mult > 1.0 else 1.0)
 		var target_vel := input_direction * mount_spd
 		var rate := MOVE_ACCEL * 1.25 if input_direction != Vector2.ZERO else MOVE_FRICTION
 		velocity = velocity.move_toward(target_vel, rate * delta)
@@ -374,7 +471,7 @@ func toggle_mount() -> bool:
 			best_dino = a
 
 	if best_dino == null:
-		GameState.message_requested.emit("Đứng gần Khủng long Ba Sừng hoặc Mào Ống đã thuần hoá để cưỡi (R).", Color("ffb84d"))
+		GameState.message_requested.emit("Đứng gần Khủng long hoặc Hươu Sao đã thuần hoá để cưỡi (R).", Color("ffb84d"))
 		return false
 
 	if GameState.count("saddle") <= 0:
@@ -388,7 +485,12 @@ func toggle_mount() -> bool:
 		sprite.position = Vector2(0, -13)
 	_sync_mounted_dino(0.0)
 	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal(mounted_dino.species), global_position, 0.95, -2.0)
-	var perk := "Húc đổ cây đá & quái khi chạy!" if mounted_dino.species == "triceratops" else "Chạy siêu tốc không tốn sức!"
+	var perk := "Chạy siêu tốc không tốn sức!"
+	match mounted_dino.species:
+		"triceratops": perk = "Húc đổ cây, đá & quái khi chạy!"
+		"ankylosaurus": perk = "Chùy đá ủi vỡ CẢ Mỏ Quặng Sắt lẫn Đá tảng!"
+		"stegosaurus": perk = "Đuôi gai quật ngã mọi kẻ địch áp sát!"
+		"deer": perk = "Phi nước đại xuyên rừng!"
 	GameState.message_requested.emit("Đang cưỡi %s — %s (R để xuống)" % [mounted_dino.display_name, perk], Color("8ee88e"))
 	return true
 
@@ -427,30 +529,35 @@ func _sync_mounted_dino(delta: float) -> void:
 			mounted_dino._sprite.position.y = 0.0
 			mounted_dino._sprite.rotation = 0.0
 
-	if mounted_dino.species == "triceratops" and velocity.length() > 55.0:
+	if mounted_dino.species in ["triceratops", "ankylosaurus", "stegosaurus"] and velocity.length() > 50.0:
 		_ram_timer -= delta
 		if _ram_timer <= 0.0:
 			_try_triceratops_ram()
 
 
 func _try_triceratops_ram() -> void:
-	if not _interact_area:
+	if not _interact_area or not is_riding():
 		return
+	var sp := mounted_dino.species
 	var hit_any := false
 	for body in _interact_area.get_overlapping_bodies():
 		if not is_instance_valid(body) or body == mounted_dino:
 			continue
 		if body is Enemy and not body.is_dead():
-			body.hurt(12.0, global_position)
+			var edmg := 15.0 if sp == "ankylosaurus" else (14.0 if sp == "stegosaurus" else 12.0)
+			body.hurt(edmg, global_position)
 			hit_any = true
-		elif body is ResourceNode and not body.depleted and not body.requires_pickaxe:
-			if body.item_id in ["wood", "stone"]:
+		elif body is ResourceNode and not body.depleted:
+			if sp == "ankylosaurus" and body.item_id in ["stone", "iron_ore"]:
+				body.hit(3, global_position)
+				hit_any = true
+			elif sp == "triceratops" and not body.requires_pickaxe and body.item_id in ["wood", "stone"]:
 				body.hit(2, global_position)
 				hit_any = true
 	if hit_any:
 		_ram_timer = 0.28
-		shake_camera(2.2, 0.09)
-		EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal("triceratops"), global_position, 1.08, -5.0)
+		shake_camera(2.4, 0.09)
+		EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal(sp), global_position, 1.08, -5.0)
 
 
 func update_animation() -> void:
@@ -526,11 +633,13 @@ func _update_target() -> void:
 
 ## Hạng ưu tiên khi bấm E; 99 nghĩa là bỏ qua.
 func _target_priority(body: Node) -> int:
-	if body == mounted_dino:
+	if body == mounted_dino or body == self:
 		return 99
+	if body.is_in_group("player") and bool(body.get("is_downed")):
+		return 0
 	if body is Enemy:
 		return 0 if not body.is_dead() else 99
-	if body.is_in_group("treasure"):
+	if body.is_in_group("treasure") or body.is_in_group("landmark"):
 		return 1
 	if body is Animal:
 		return 1 if not body.is_dead() else 99
@@ -540,6 +649,8 @@ func _target_priority(body: Node) -> int:
 		return 1
 	if body.is_in_group("fish_pond") or body.is_in_group("beehive") or body.is_in_group("furnace"):
 		return 1
+	if body.is_in_group("aquatic"):
+		return 2
 	if body.is_in_group("door") or body.is_in_group("fence_gate") or body.is_in_group("chest") or body.is_in_group("bed"):
 		return 2
 	if body is Trough:

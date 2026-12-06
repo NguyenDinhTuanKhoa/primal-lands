@@ -18,8 +18,8 @@ display_name = "Cây sồi"
 hit_sound = "res://assets/sfx_chop.wav"
 stump_texture = ExtResource("3_stump")
 leafy = true
-bonus_item = "apple"
-bonus_chance = 0.45
+bonus_item = "seed"
+bonus_chance = 0.35
 bonus_amount = 1
 
 [node name="Sprite2D" type="Sprite2D" parent="."]

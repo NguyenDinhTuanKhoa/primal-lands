@@ -241,6 +241,19 @@ func _make_character_card() -> PanelContainer:
 	header.add_theme_color_override("font_color", Color("ffd166"))
 	box.add_child(header)
 
+	var name_input := LineEdit.new()
+	name_input.name = "PlayerNameEdit"
+	name_input.placeholder_text = "Nhập tên nhân vật..."
+	name_input.text = GameState.player_name
+	name_input.max_length = 16
+	name_input.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_input.custom_minimum_size = Vector2(0, 32)
+	name_input.add_theme_font_size_override("font_size", 14)
+	name_input.text_changed.connect(func(txt: String) -> void:
+		GameState.set_player_name(txt)
+	)
+	box.add_child(name_input)
+
 	# Khung xem trước nhân vật phóng to sắc nét
 	var prev_wrap := PanelContainer.new()
 	prev_wrap.custom_minimum_size = Vector2(0, 108)
@@ -443,7 +456,7 @@ func _make_settings_card() -> PanelContainer:
 	box.add_child(tips_panel)
 
 	var tips := Label.new()
-	tips.text = "Mẹo nhanh:\n• C: Chế tạo   ·   Tab: Túi đồ\n• R: Cưỡi khủng long   ·   M: Bản đồ\n• F3: Bật/tắt Chế độ Máy yếu"
+	tips.text = "Mẹo nhanh:\n• G: Bản đồ 5 Map   ·   C: Chế tạo\n• R: Cưỡi khủng long   ·   M: Minimap\n• F3: Bật/tắt Chế độ Máy yếu"
 	tips.add_theme_font_size_override("font_size", 13)
 	tips.add_theme_color_override("font_color", Color("c9c2b4"))
 	tips_panel.add_child(tips)

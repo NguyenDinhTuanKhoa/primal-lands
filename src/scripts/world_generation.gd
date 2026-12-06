@@ -18,6 +18,12 @@ const FLOWER_SCENE := preload("res://scenes/WildflowerBush.tscn")
 const FERN_BUSH_SCENE := preload("res://scenes/FernBush.tscn")
 const GIANT_FERN_SCENE := preload("res://scenes/GiantFern.tscn")
 const ANCIENT_CHEST_SCENE := preload("res://scenes/AncientChest.tscn")
+const SHIPWRECK_SCRIPT := preload("res://scripts/shipwreck.gd")
+const PORTAL_SCRIPT := preload("res://scripts/map_portal.gd")
+const FOUNTAIN_SCRIPT := preload("res://scripts/village_fountain.gd")
+const STATUE_SCRIPT := preload("res://scripts/memorial_statue.gd")
+const AQUATIC_SCRIPT := preload("res://scripts/aquatic_creature.gd")
+const SHIPWRECK_TILE := Vector2i(6, 3) # Xác tàu đắm Rạng Đông nằm sát bờ hồ khởi đầu
 const SAFE_SPAWN_TILES := 6.0 # bán kính ô quanh (0,0) luôn là đất liền để test/spawn an toàn
 
 var _water_layer: TileMapLayer
@@ -256,12 +262,47 @@ func process_chunk_tiles(chunk_pos: Vector2i, source_id: int) -> void:
 					_decor_layer.set_cell(global_tile, -1)
 			else:
 				var val := noise.get_noise_2d(global_tile.x, global_tile.y)
-				# Nhiễu tần số cao ở rìa để đường ranh cỏ/đất không bị thẳng băng
 				var edge := entity_noise.get_noise_2d(global_tile.x * 2.7 + 41.0, global_tile.y * 2.7 - 17.0) * 0.09
 				var v := val + edge
-				# Hồ cá tự nhiên cố định cạnh khu trại chính (cách spawn 7..12 ô về phía đông)
-				var starter_lake := Vector2(global_tile).distance_to(Vector2(10.0, 3.0)) <= 2.6
-				var is_water := starter_lake or (v <= -0.32 and Vector2(global_tile).length() > SAFE_SPAWN_TILES)
+				var zid := ZoneDB.zone_at_tile(global_tile)
+				var is_water := false
+				var is_grass := true
+
+				if zid != "":
+					var zcfg: Dictionary = ZoneDB.ZONES[zid]
+					var zcenter: Vector2i = zcfg["center"]
+					var zrad := float(zcfg["radius"])
+					var zspawn: Vector2i = zcfg["spawn"]
+					var wobble := entity_noise.get_noise_2d(global_tile.x * 1.7, global_tile.y * 1.7) * 1.25
+					var dist_c := Vector2(global_tile).distance_to(Vector2(zcenter)) + wobble
+					var near_portal := _is_near_portal_or_spawn(global_tile, zspawn)
+
+					var starter_lake := (zid == "pigeon_village" and Vector2(global_tile).distance_to(Vector2(10.0, 3.0)) <= 2.6)
+					var forest_spring := (zid == "forest_map" and Vector2(global_tile).distance_to(Vector2(-305.0, -303.0)) <= 2.7)
+					var mine_pool := (zid == "mine_map" and Vector2(global_tile).distance_to(Vector2(-5.0, -302.0)) <= 2.5)
+					var dino_oasis := (zid == "dino_map" and Vector2(global_tile).distance_to(Vector2(306.0, -304.0)) <= 3.6)
+					var ruins_lagoon := (zid == "ruins_map" and Vector2(global_tile).distance_to(Vector2(600.0, -302.0)) <= 2.6)
+					is_water = (not near_portal) and (starter_lake or forest_spring or mine_pool or dino_oasis or ruins_lagoon or dist_c > zrad)
+
+					if not is_water:
+						match zid:
+							"pigeon_village":
+								var on_portal_road := _is_village_road_tile(global_tile)
+								is_grass = (not on_portal_road) and dist_c <= zrad - 1.3
+							"forest_map":
+								is_grass = dist_c <= zrad - 0.9
+							"mine_map":
+								is_grass = false   # toàn bộ Map Mỏ là nền đá sỏi quặng
+							"dino_map":
+								is_grass = dist_c <= zrad - 1.5 and v > -0.28
+							"ruins_map":
+								is_grass = dist_c <= 6.2   # ốc đảo xanh quanh vịnh san hô, ngoài là bãi cát vàng
+				else:
+					# Vùng hoang dã xa ngoài 5 Map nhỏ (giữ tương thích cho các bài test tọa độ lớn)
+					is_water = (v <= -0.32 and Vector2(global_tile).length() > SAFE_SPAWN_TILES)
+					var near_home := Vector2(global_tile).length() <= SAFE_SPAWN_TILES
+					is_grass = near_home or (v > -0.2 and v <= 0.42)
+
 				if _water_layer and is_water:
 					_water_layer.set_cell(global_tile, 0, Vector2i(posmod(global_tile.x, 2), posmod(global_tile.y, 2)))
 					tilemap_layer.set_cell(global_tile, -1)
@@ -270,11 +311,54 @@ func process_chunk_tiles(chunk_pos: Vector2i, source_id: int) -> void:
 				else:
 					if _water_layer:
 						_water_layer.set_cell(global_tile, -1)
-					var near_home := Vector2(global_tile).length() <= SAFE_SPAWN_TILES
-					var is_grass := near_home or (v > -0.2 and v <= 0.42)
 					var tile := Vector2i(2, 1) if is_grass else Vector2i(0, 3)
 					tilemap_layer.set_cell(global_tile, 0, tile)
 					_place_decor(global_tile, v, is_grass)
+
+
+func _is_near_portal_or_spawn(tile: Vector2i, zspawn: Vector2i) -> bool:
+	if Vector2(tile - zspawn).length() <= 2.2:
+		return true
+	for pt in ZoneDB.PORTALS.keys():
+		if Vector2(tile - (pt as Vector2i)).length() <= 2.4:
+			return true
+	return false
+
+
+func _is_village_road_tile(tile: Vector2i) -> bool:
+	# Sân thềm đá tôn nghiêm dưới chân Quần thể Tượng Đài TVU
+	if tile.y == -2 and absi(tile.x) <= 2:
+		return true
+	if tile == Vector2i(-3, -1) or tile == Vector2i(3, -1):
+		return true
+	# Con đường lát sạch sẽ dẫn từ trung tâm Làng Bồ Câu ra 4 Cổng Dịch Chuyển
+	if tile.y == 0 and absi(tile.x) >= 5 and absi(tile.x) <= 14:
+		return true
+	if tile.x == 0 and absi(tile.y) >= 5 and absi(tile.y) <= 14:
+		return true
+	return false
+
+
+func _is_reserved_landmark_tile(tile: Vector2i) -> bool:
+	if tile.x >= -4 and tile.x <= 4 and tile.y >= -4 and tile.y <= 2:
+		return true
+	if _is_village_road_tile(tile):
+		return true
+	if Vector2(tile - ZoneDB.FOUNTAIN_TILE).length() <= 1.6:
+		return true
+	if tile == SHIPWRECK_TILE or tile == SHIPWRECK_TILE + Vector2i(-1, 0):
+		return true
+	for zid in ZoneDB.ZONE_ORDER:
+		var sp: Vector2i = ZoneDB.ZONES[zid]["spawn"]
+		if Vector2(tile - sp).length() <= 1.8:
+			return true
+	for pt in ZoneDB.PORTALS.keys():
+		if Vector2(tile - (pt as Vector2i)).length() <= 1.8:
+			return true
+	for ct in ZoneDB.FIXED_CHEST_TILES:
+		if Vector2(tile - ct).length() <= 1.5:
+			return true
+	return false
 
 
 func _place_decor(global_tile: Vector2i, v: float, is_grass: bool) -> void:
@@ -314,72 +398,174 @@ func generate_chunk_entities(chunk_pos: Vector2i) -> void:
 	entity_container.add_child(container)
 	chunk_entities[chunk_pos] = container
 
-	# Điểm thám hiểm (Rương Kho Báu Cổ Đại) ở các chunk xa khu trại khởi đầu
-	var chest_tile := Vector2i(2147483647, 2147483647)
-	var chunk_hash := fmod(abs(sin(chunk_pos.x * 41.73 + chunk_pos.y * 83.19 + float(world_seed % 9973) * 0.13) * 43758.5453), 1.0)
-	if Vector2(chunk_pos).length() >= 2.1 and chunk_hash < 0.28:
-		var center_cand := chunk_pos * CHUNK_SIZE + Vector2i(4, 4)
-		if not is_water_tile(center_cand) and not depleted_tiles.has(center_cand):
-			chest_tile = center_cand
-			_spawn_entity(ANCIENT_CHEST_SCENE, chest_tile, container)
+	# 1. Sinh Cổng Dịch Chuyển, Đài Phun Nước Làng Bồ Câu, Xác Tàu & Rương Cố Định thuộc Chunk này
+	var cmin := chunk_pos * CHUNK_SIZE
+	var cmax := cmin + Vector2i(CHUNK_SIZE, CHUNK_SIZE)
 
+	for pt_var in ZoneDB.PORTALS.keys():
+		var pt: Vector2i = pt_var
+		if pt.x >= cmin.x and pt.x < cmax.x and pt.y >= cmin.y and pt.y < cmax.y:
+			var pinfo: Dictionary = ZoneDB.PORTALS[pt]
+			var portal := PORTAL_SCRIPT.new()
+			portal.name = "Portal_%d_%d" % [pt.x, pt.y]
+			portal.setup(pt, String(pinfo["target"]), String(pinfo["label"]))
+			container.add_child(portal)
+			portal.global_position = tilemap_layer.map_to_local(pt)
+			tile_nodes[pt] = portal
+
+	if ZoneDB.FOUNTAIN_TILE.x >= cmin.x and ZoneDB.FOUNTAIN_TILE.x < cmax.x and ZoneDB.FOUNTAIN_TILE.y >= cmin.y and ZoneDB.FOUNTAIN_TILE.y < cmax.y:
+		var fountain := FOUNTAIN_SCRIPT.new()
+		fountain.name = "VillageFountain"
+		fountain.tile_pos = ZoneDB.FOUNTAIN_TILE
+		container.add_child(fountain)
+		fountain.global_position = tilemap_layer.map_to_local(ZoneDB.FOUNTAIN_TILE)
+		tile_nodes[ZoneDB.FOUNTAIN_TILE] = fountain
+
+	for st_var in ZoneDB.STATUE_TILES.keys():
+		var st_tile: Vector2i = st_var
+		if st_tile.x >= cmin.x and st_tile.x < cmax.x and st_tile.y >= cmin.y and st_tile.y < cmax.y:
+			var skind := String(ZoneDB.STATUE_TILES[st_tile])
+			var statue := STATUE_SCRIPT.new()
+			statue.name = "Statue_%s" % skind
+			statue.setup(skind, st_tile)
+			container.add_child(statue)
+			statue.global_position = tilemap_layer.map_to_local(st_tile)
+			tile_nodes[st_tile] = statue
+
+	if chunk_pos == Vector2i.ZERO and not is_water_tile(SHIPWRECK_TILE):
+		var ship := SHIPWRECK_SCRIPT.new()
+		ship.name = "ShipwreckRangDong"
+		ship.tile_pos = SHIPWRECK_TILE
+		container.add_child(ship)
+		ship.global_position = tilemap_layer.map_to_local(SHIPWRECK_TILE)
+
+	for fct in ZoneDB.FIXED_CHEST_TILES:
+		if fct.x >= cmin.x and fct.x < cmax.x and fct.y >= cmin.y and fct.y < cmax.y:
+			if not is_water_tile(fct) and not depleted_tiles.has(fct):
+				_spawn_entity(ANCIENT_CHEST_SCENE, fct, container)
+
+	# 2. Sinh thực vật, khoáng sản & Động vật dưới nước đặc trưng theo từng Map nhỏ
 	for x in CHUNK_SIZE:
 		for y in CHUNK_SIZE:
 			var global_tile := chunk_pos * CHUNK_SIZE + Vector2i(x, y)
-			if global_tile == chest_tile or is_water_tile(global_tile) or depleted_tiles.has(global_tile):
-				continue
-			# Chừa trống đúng ô khởi đầu (0,0) để người chơi không spawn kẹt trong gốc cây
-			if global_tile == Vector2i.ZERO:
-				continue
-
-			var terrain_val := noise.get_noise_2d(global_tile.x, global_tile.y)
+			var zid := ZoneDB.zone_at_tile(global_tile)
 			var pseudo_rand := fmod(abs(sin(global_tile.x * 12.9898 + global_tile.y * 78.233) * 43758.5453), 1.0)
 			var sub_rand := fmod(abs(sin(global_tile.x * 53.71 + global_tile.y * 29.17) * 29431.71), 1.0)
 
-			# Bãi cát ven hồ / bờ biển: mọc Cây dừa nhiệt đới
+			if is_water_tile(global_tile):
+				if zid != "":
+					_try_spawn_aquatic(zid, global_tile, pseudo_rand, sub_rand, container)
+				continue
+
+			if depleted_tiles.has(global_tile) or _is_reserved_landmark_tile(global_tile):
+				continue
+
+			if zid != "":
+				_spawn_zone_resource(zid, global_tile, pseudo_rand, sub_rand, container)
+				continue
+
+			# Vùng hoang dã ngoài 5 Map nhỏ (fallback cho test tọa độ xa)
+			var terrain_val := noise.get_noise_2d(global_tile.x, global_tile.y)
 			if terrain_val <= -0.2:
-				if pseudo_rand < 0.11 and Vector2(global_tile).length() > SAFE_SPAWN_TILES:
+				if pseudo_rand < 0.11:
 					_spawn_entity(PALM_SCENE, global_tile, container)
 				continue
-
 			var ent_val := entity_noise.get_noise_2d(global_tile.x, global_tile.y)
 			var b_val := biome_noise.get_noise_2d(global_tile.x, global_tile.y)
-
-			# Vùng đồi đá cao: sinh thêm Mỏ Quặng Sắt
-			if terrain_val > 0.42 and pseudo_rand < 0.14:
-				_spawn_entity(IRON_SCENE, global_tile, container)
-				continue
-
-			var spawned := false
 			for entity_data in entity_types:
-				var chance := entity_data.spawn_chance
-				if terrain_val > 0.42:
-					chance *= (0.45 if entity_data.min_noise < 0.0 else 1.45)
-				elif b_val < -0.10:
-					chance *= 1.25
-
-				if ent_val >= entity_data.min_noise and ent_val <= entity_data.max_noise and pseudo_rand < chance:
-					var chosen: PackedScene = entity_data.scene
-					# Đa dạng hoá cây cối theo vùng sinh thái (Thông · Sồi · Cây Táo · Dương xỉ cổ đại)
-					if entity_data.name == "Tree":
-						if b_val > 0.06:
-							chosen = APPLE_SCENE if sub_rand < 0.25 else (GIANT_FERN_SCENE if sub_rand > 0.84 else OAK_SCENE)
-						elif b_val < -0.06:
-							chosen = GIANT_FERN_SCENE if sub_rand < 0.30 else (OAK_SCENE if sub_rand < 0.55 else chosen)
-						elif sub_rand < 0.22:
-							chosen = GIANT_FERN_SCENE
-					elif entity_data.name == "BerryBush" and sub_rand < 0.42:
-						chosen = FERN_BUSH_SCENE
-					_spawn_entity(chosen, global_tile, container)
-					spawned = true
+				if ent_val >= entity_data.min_noise and ent_val <= entity_data.max_noise and pseudo_rand < entity_data.spawn_chance:
+					_spawn_entity(entity_data.scene, global_tile, container)
 					break
 
-			if not spawned:
-				# Sinh thêm Dương xỉ, Nấm rừng và Bụi hoa hướng dương
-				if b_val < -0.06 and sub_rand < 0.09:
-					_spawn_entity(FERN_BUSH_SCENE if sub_rand < 0.045 else MUSHROOM_SCENE, global_tile, container)
-				elif b_val > 0.08 and sub_rand < 0.085:
-					_spawn_entity(FERN_BUSH_SCENE if sub_rand < 0.03 else FLOWER_SCENE, global_tile, container)
+
+func _spawn_zone_resource(zid: String, tile: Vector2i, pr: float, sr: float, parent: Node2D) -> void:
+	var tree_sc: PackedScene = OAK_SCENE
+	var rock_sc: PackedScene = null
+	var bush_sc: PackedScene = null
+	for ed in entity_types:
+		if ed.name == "Tree":
+			tree_sc = ed.scene
+		elif ed.name == "Rock":
+			rock_sc = ed.scene
+		elif ed.name == "BerryBush":
+			bush_sc = ed.scene
+
+	match zid:
+		"pigeon_village":
+			# Làng Bồ Câu thoáng đãng dễ xây nhà: gần tâm mọc Sồi/Thông lấy gỗ sạch, vòng ngoài có vườn Táo, Hoa dại & Đá
+			if pr < 0.09:
+				var use_apple := (sr < 0.38 and Vector2(tile).length() > 9.0)
+				_spawn_entity(APPLE_SCENE if use_apple else (OAK_SCENE if sr < 0.72 else tree_sc), tile, parent)
+			elif pr < 0.115 and rock_sc:
+				_spawn_entity(rock_sc, tile, parent)
+			elif pr < 0.165:
+				_spawn_entity(FLOWER_SCENE if sr < 0.55 else bush_sc, tile, parent)
+		"forest_map":
+			# Map Rừng Nguyên Sinh dày đặc gỗ, táo, nấm rừng & bụi quả
+			if pr < 0.24:
+				var tsc := APPLE_SCENE if sr < 0.22 else (OAK_SCENE if sr < 0.62 else tree_sc)
+				_spawn_entity(tsc, tile, parent)
+			elif pr < 0.31:
+				_spawn_entity(MUSHROOM_SCENE if sr < 0.48 else bush_sc, tile, parent)
+			elif pr < 0.35:
+				_spawn_entity(FLOWER_SCENE, tile, parent)
+			elif pr < 0.37 and rock_sc:
+				_spawn_entity(rock_sc, tile, parent)
+		"mine_map":
+			# Map Hầm Mỏ cực giàu Quặng Sắt & Đá tảng + Nấm hang động
+			if pr < 0.15:
+				_spawn_entity(IRON_SCENE, tile, parent)
+			elif pr < 0.32 and rock_sc:
+				_spawn_entity(rock_sc, tile, parent)
+			elif pr < 0.355:
+				_spawn_entity(MUSHROOM_SCENE, tile, parent)
+		"dino_map":
+			# Map Kỷ Khủng Long phủ đầy Dương Xỉ Khổng Lồ, Bụi Dương Xỉ & Cây Dừa
+			if pr < 0.18:
+				_spawn_entity(PALM_SCENE if sr < 0.22 else GIANT_FERN_SCENE, tile, parent)
+			elif pr < 0.29:
+				_spawn_entity(FERN_BUSH_SCENE, tile, parent)
+			elif pr < 0.32 and rock_sc:
+				_spawn_entity(rock_sc, tile, parent)
+		"ruins_map":
+			# Đảo Tàn Tích Cổ Đại: Cây Dừa nhiệt đới, Hoa hướng dương & Đá quanh đền
+			if pr < 0.12:
+				_spawn_entity(PALM_SCENE, tile, parent)
+			elif pr < 0.17:
+				_spawn_entity(FLOWER_SCENE, tile, parent)
+			elif pr < 0.21 and rock_sc:
+				_spawn_entity(rock_sc, tile, parent)
+
+
+func _try_spawn_aquatic(zid: String, tile: Vector2i, pr: float, sr: float, parent: Node2D) -> void:
+	var zcfg: Dictionary = ZoneDB.ZONES[zid]
+	var zcenter: Vector2i = zcfg["center"]
+	var zrad := float(zcfg["radius"])
+	var dist_c := Vector2(tile).distance_to(Vector2(zcenter))
+	# Hồ nội địa (nằm trong bán kính đất liền) có mật độ cá/sinh vật dày hơn ngoài biển khơi
+	var is_inland_pond := dist_c < zrad - 1.5
+	var chance := 0.24 if is_inland_pond else (0.045 if dist_c <= zrad + 3.2 else 0.0)
+	if pr >= chance:
+		return
+
+	var sp := "koi_fish"
+	match zid:
+		"pigeon_village":
+			sp = "koi_fish" if is_inland_pond else ("sea_turtle" if sr < 0.35 else ("crab" if sr < 0.72 else "koi_fish"))
+		"forest_map":
+			sp = "koi_fish" if sr < 0.70 else "sea_turtle"
+		"mine_map":
+			sp = "glow_jelly"
+		"dino_map":
+			sp = "plesiosaur" if (is_inland_pond and sr < 0.55) or sr < 0.32 else ("crab" if sr < 0.65 else "koi_fish")
+		"ruins_map":
+			sp = "sea_turtle" if sr < 0.45 else ("crab" if sr < 0.82 else "koi_fish")
+
+	var aq := AQUATIC_SCRIPT.new()
+	aq.name = "Aquatic_%s_%d_%d" % [sp, tile.x, tile.y]
+	aq.setup(sp, tile)
+	parent.add_child(aq)
+	aq.global_position = tilemap_layer.map_to_local(tile)
 
 func _spawn_entity(scene: PackedScene, tile_pos: Vector2i, parent: Node2D) -> void:
 	if not scene: return
@@ -421,12 +607,26 @@ func mark_depleted(tile: Vector2i, remove_node: bool = false) -> void:
 	tile_nodes.erase(tile)
 
 func setup_world_data(p_seed: int, target_player: Node2D) -> void:
-	world_seed = p_seed
+	var clean_seed := absi(p_seed) % 2000000000
+	if clean_seed == 0:
+		clean_seed = 1
+	# Nếu đã khởi tạo đúng seed & player rồi (vd nhận RPC 2 lần) thì không sinh đè lại
+	if world_seed == clean_seed and player_node == target_player and not loaded_chunks.is_empty():
+		return
+	# Nếu đổi sang seed mới (vd Client vừa nhận seed chuẩn từ Host) -> dọn sạch chunk cũ trước
+	if not loaded_chunks.is_empty():
+		for c in loaded_chunks.keys():
+			process_chunk_tiles(c, -1)
+			clear_chunk_entities(c)
+		loaded_chunks.clear()
+		is_updating = false
+
+	world_seed = clean_seed
 	noise.seed = world_seed
 	entity_noise.seed = world_seed + 1000
 	biome_noise.seed = world_seed + 2500
-	
+
 	player_node = target_player
-	
-	# Reset lại trạng thái để ép ép game load ngay Chunk xung quanh Player
+
+	# Reset lại trạng thái để ép game load ngay Chunk xung quanh Player
 	last_player_chunk = Vector2i(999999, 999999)

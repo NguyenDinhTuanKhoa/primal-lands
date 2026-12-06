@@ -27,6 +27,7 @@ var _root: Control
 var _bars := {}
 var _hotbar_slots := {}
 var _objective_label: Label
+var _zone_label: Label
 var _status_label: Label
 var _day_label: Label
 var _clock_label: Label
@@ -39,11 +40,22 @@ var _vignette: TextureRect
 var _boss_panel: PanelContainer
 var _boss_bar: ProgressBar
 var _boss_label: Label
+var _story_panel: PanelContainer
+var _story_title: Label
+var _story_body: Label
+var _story_tween: Tween
 
 var _craft_panel: PanelContainer
 var _craft_list: VBoxContainer
+var _craft_tab := "all"
+var _craft_tab_btns := {}
+var _chat_log: VBoxContainer
+var _chat_input: LineEdit
 var _inv_panel: PanelContainer
 var _inv_grid: GridContainer
+var _world_map_panel: PanelContainer
+var _world_map_list: VBoxContainer
+var _world_map_open := false
 var _chest_panel: PanelContainer
 var _chest_bag_grid: GridContainer
 var _chest_box_grid: GridContainer
@@ -53,6 +65,8 @@ var _low_spec_btn: Button
 var _intro_panel: Control
 var _death_panel: Control
 var _win_panel: Control
+var _win_title_label: Label
+var _win_body_label: Label
 var _win_stats_label: Label
 
 var _craft_open := false
@@ -71,6 +85,8 @@ func _ready() -> void:
 	GameState.hotbar_changed.connect(_on_hotbar_changed)
 	GameState.build_item_changed.connect(_refresh_build_banner)
 	GameState.message_requested.connect(_show_toast)
+	GameState.chat_received.connect(_on_chat_received)
+	GameState.story_banner_requested.connect(_show_story_banner)
 	GameState.player_died.connect(_show_death)
 	GameState.game_won.connect(_show_win)
 	EventBus.request_toggle_craft.connect(_toggle_craft)
@@ -85,11 +101,22 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_TAB or event.keycode == KEY_I:
+		if _chat_input and _chat_input.visible:
+			if event.keycode == KEY_ESCAPE:
+				_close_chat()
+				get_viewport().set_input_as_handled()
+			return
+		if (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER) and GameState.active and not _paused and not _craft_open and not _inv_open:
+			_open_chat()
+			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_TAB or event.keycode == KEY_I:
 			_toggle_inventory()
 			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_M and _minimap:
 			_minimap.visible = not _minimap.visible
+			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_G and GameState.active and not _paused:
+			_toggle_world_map()
 			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_F3:
 			GameState.toggle_low_spec()
@@ -110,12 +137,15 @@ func _process(delta: float) -> void:
 		if _clock_label.text != clk_txt:
 			_clock_label.text = clk_txt
 		_refresh_objective()
+		_refresh_zone_banner()
 		var night_tint := TimeManager.is_night
 		_clock_label.add_theme_color_override("font_color", Color("8fa4ff") if night_tint else C_DIM)
 		if _status_label:
 			var tags: Array[String] = []
 			if GameState.in_shelter:
 				tags.append("Trong nhà ấm áp")
+			if GameState.count("iron_armor") > 0:
+				tags.append("Giáp sắt (-40% sát thương)")
 			if GameState.is_raining:
 				tags.append("Trời đang mưa (cây lớn nhanh)")
 			if GameState.low_spec:
@@ -141,13 +171,16 @@ func _build() -> void:
 	_build_stats()
 	_build_info()
 	_build_boss_bar()
+	_build_story_banner()
 	_build_minimap()
 	_build_hotbar()
 	_build_interact_hint()
 	_build_toasts()
+	_build_chat_box()
 	_build_hint()
 	_build_craft_panel()
 	_build_inventory_panel()
+	_build_world_map_panel()
 	_build_chest_panel()
 	_build_pause_panel()
 	_build_intro_panel()
@@ -288,6 +321,12 @@ func _build_info() -> void:
 	_clock_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	box.add_child(_clock_label)
 
+	_zone_label = _label("📍 Làng Bồ Câu (Map Chính)", 14, Color("8ee88e"))
+	_zone_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_zone_label.add_theme_constant_override("outline_size", 5)
+	_zone_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.92))
+	box.add_child(_zone_label)
+
 	_status_label = _label("", 12, Color("8ce0ff"))
 	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_status_label.add_theme_constant_override("outline_size", 4)
@@ -352,6 +391,59 @@ func _build_boss_bar() -> void:
 	fill.set_corner_radius_all(4)
 	_boss_bar.add_theme_stylebox_override("fill", fill)
 	vbox.add_child(_boss_bar)
+
+
+func _build_story_banner() -> void:
+	_story_panel = PanelContainer.new()
+	_story_panel.name = "StoryBanner"
+	_story_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_story_panel.position = Vector2(-280, 152)
+	_story_panel.custom_minimum_size = Vector2(560, 0)
+	_story_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_story_panel.visible = false
+
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.07, 0.08, 0.11, 0.94)
+	sb.set_corner_radius_all(9)
+	sb.set_border_width_all(2)
+	sb.border_color = Color("ffd166")
+	sb.content_margin_left = 16
+	sb.content_margin_right = 16
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 12
+	_story_panel.add_theme_stylebox_override("panel", sb)
+	_root.add_child(_story_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 4)
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_story_panel.add_child(vbox)
+
+	_story_title = _label("", 15, C_GOLD)
+	_story_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(_story_title)
+
+	_story_body = _label("", 14, C_TEXT)
+	_story_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_story_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_story_body.custom_minimum_size = Vector2(520, 0)
+	vbox.add_child(_story_body)
+
+
+func _show_story_banner(title: String, body: String) -> void:
+	if not _story_panel:
+		return
+	if _story_tween and _story_tween.is_valid():
+		_story_tween.kill()
+	_story_title.text = title
+	_story_body.text = body
+	_story_panel.visible = true
+	_story_panel.modulate.a = 0.0
+	_story_tween = create_tween()
+	_story_tween.tween_property(_story_panel, "modulate:a", 1.0, 0.35)
+	_story_tween.tween_interval(6.5)
+	_story_tween.tween_property(_story_panel, "modulate:a", 0.0, 0.8)
+	_story_tween.tween_callback(func() -> void: _story_panel.visible = false)
 
 
 func _update_boss_bar() -> void:
@@ -459,8 +551,83 @@ func _build_minimap() -> void:
 	_root.add_child(_minimap)
 
 
+func _build_chat_box() -> void:
+	var wrap := VBoxContainer.new()
+	wrap.name = "ChatBox"
+	wrap.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	wrap.position = Vector2(16, -245)
+	wrap.custom_minimum_size = Vector2(330, 140)
+	wrap.alignment = BoxContainer.ALIGNMENT_END
+	wrap.add_theme_constant_override("separation", 4)
+	wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(wrap)
+
+	_chat_log = VBoxContainer.new()
+	_chat_log.add_theme_constant_override("separation", 3)
+	_chat_log.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wrap.add_child(_chat_log)
+
+	_chat_input = LineEdit.new()
+	_chat_input.name = "ChatInput"
+	_chat_input.placeholder_text = "Nhắn cho đồng đội... (Enter gửi, Esc đóng)"
+	_chat_input.max_length = 120
+	_chat_input.custom_minimum_size = Vector2(330, 32)
+	_chat_input.add_theme_font_size_override("font_size", 14)
+	_chat_input.visible = false
+	_chat_input.text_submitted.connect(_on_chat_submitted)
+	wrap.add_child(_chat_input)
+
+
+func _open_chat() -> void:
+	if not _chat_input:
+		return
+	_chat_input.visible = true
+	_chat_input.text = ""
+	_chat_input.grab_focus()
+
+
+func _close_chat() -> void:
+	if not _chat_input:
+		return
+	_chat_input.visible = false
+	_chat_input.release_focus()
+
+
+func _on_chat_submitted(text: String) -> void:
+	var msg := text.strip_edges()
+	_close_chat()
+	if msg == "":
+		return
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("send_chat_message"):
+		world.send_chat_message(msg)
+	else:
+		_on_chat_received(GameState.player_name, msg)
+
+
+func _on_chat_received(sender: String, text: String) -> void:
+	if not _chat_log:
+		return
+	var lbl := _label("[%s]: %s" % [sender, text], 14, Color("f5f0e4"))
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.custom_minimum_size = Vector2(320, 0)
+	lbl.add_theme_constant_override("outline_size", 4)
+	lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.92))
+	_chat_log.add_child(lbl)
+
+	while _chat_log.get_child_count() > 6:
+		var old := _chat_log.get_child(0)
+		_chat_log.remove_child(old)
+		old.queue_free()
+
+	var tw := create_tween()
+	tw.tween_interval(10.0)
+	tw.tween_property(lbl, "modulate:a", 0.0, 0.8)
+	tw.tween_callback(lbl.queue_free)
+
+
 func _build_hint() -> void:
-	_hint_label = _label("Chuột trái/E đánh·phá  ·  Chuột phải đặt khối  ·  R cưỡi thú  ·  Tab túi đồ  ·  M bản đồ  ·  C chế tạo", 14, C_TEXT)
+	_hint_label = _label("Chuột/E đánh·phá  ·  Chuột phải đặt khối  ·  G đổi Map  ·  R cưỡi thú  ·  Enter chat  ·  Tab túi  ·  C chế tạo", 14, C_TEXT)
 	_hint_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	_hint_label.position = Vector2(-460, -34)
 	_hint_label.custom_minimum_size = Vector2(920, 0)
@@ -555,6 +722,123 @@ func _refresh_objective() -> void:
 			_objective_label.text = obj
 
 
+func _refresh_zone_banner() -> void:
+	if not _zone_label:
+		return
+	var world := get_tree().get_first_node_in_group("world")
+	if world == null:
+		return
+	var p: Node2D = world.get("local_player")
+	if not is_instance_valid(p):
+		return
+	var zid := ZoneDB.zone_at_world_pos(p.global_position)
+	var txt := "📍 %s  ·  [G] Bản đồ 5 Vùng" % ZoneDB.zone_name(zid)
+	if _zone_label.text != txt:
+		_zone_label.text = txt
+		_zone_label.add_theme_color_override("font_color", ZoneDB.zone_color(zid))
+
+
+func _build_world_map_panel() -> void:
+	_world_map_panel = PanelContainer.new()
+	_world_map_panel.name = "WorldMapPanel"
+	_world_map_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_world_map_panel.position = Vector2(-280, -215)
+	_world_map_panel.custom_minimum_size = Vector2(560, 430)
+	_world_map_panel.add_theme_stylebox_override("panel", _panel_style())
+	_world_map_panel.visible = false
+	_root.add_child(_world_map_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	_world_map_panel.add_child(vbox)
+
+	var title := _label("BẢN ĐỒ 5 VÙNG ĐẤT (DỊCH CHUYỂN NHANH)", 20, C_GOLD)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(title)
+
+	_world_map_list = VBoxContainer.new()
+	_world_map_list.add_theme_constant_override("separation", 8)
+	vbox.add_child(_world_map_list)
+
+	var close_btn := Button.new()
+	close_btn.text = "Đóng (G)"
+	close_btn.custom_minimum_size = Vector2(0, 36)
+	close_btn.add_theme_font_size_override("font_size", 15)
+	close_btn.pressed.connect(_toggle_world_map)
+	vbox.add_child(close_btn)
+
+
+func _toggle_world_map() -> void:
+	if not _world_map_panel:
+		return
+	_world_map_open = not _world_map_open
+	_world_map_panel.visible = _world_map_open
+	if _world_map_open:
+		_craft_panel.visible = false
+		_craft_open = false
+		_inv_panel.visible = false
+		_inv_open = false
+		_refresh_world_map_list()
+
+
+func _refresh_world_map_list() -> void:
+	if not _world_map_list:
+		return
+	for ch in _world_map_list.get_children():
+		_world_map_list.remove_child(ch)
+		ch.queue_free()
+
+	var world := get_tree().get_first_node_in_group("world")
+	var p: Node2D = world.get("local_player") if world else null
+	var cur_zid := ZoneDB.zone_at_world_pos(p.global_position) if is_instance_valid(p) else "pigeon_village"
+
+	for zid in ZoneDB.ZONE_ORDER:
+		var cfg: Dictionary = ZoneDB.ZONES[zid]
+		var row_card := PanelContainer.new()
+		var rsb := StyleBoxFlat.new()
+		rsb.bg_color = Color(0.12, 0.16, 0.20, 0.92) if zid == cur_zid else Color(0.08, 0.10, 0.13, 0.88)
+		rsb.set_corner_radius_all(7)
+		rsb.set_border_width_all(2 if zid == cur_zid else 1)
+		rsb.border_color = ZoneDB.zone_color(zid) if zid == cur_zid else Color(0.30, 0.34, 0.40, 0.7)
+		rsb.content_margin_left = 12
+		rsb.content_margin_right = 12
+		rsb.content_margin_top = 8
+		rsb.content_margin_bottom = 8
+		row_card.add_theme_stylebox_override("panel", rsb)
+		_world_map_list.add_child(row_card)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		row_card.add_child(row)
+
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_theme_constant_override("separation", 2)
+		row.add_child(info)
+
+		var ztitle := _label(String(cfg["name"]), 16, ZoneDB.zone_color(zid))
+		info.add_child(ztitle)
+
+		var zdesc := _label(String(cfg["desc"]), 13, Color("d2cbc0"))
+		zdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		info.add_child(zdesc)
+
+		var go_btn := Button.new()
+		go_btn.text = "Đang ở đây" if zid == cur_zid else "Đi tới"
+		go_btn.disabled = (zid == cur_zid)
+		go_btn.custom_minimum_size = Vector2(96, 36)
+		go_btn.add_theme_font_size_override("font_size", 14)
+		if zid != cur_zid:
+			go_btn.add_theme_color_override("font_color", C_GOOD)
+		go_btn.pressed.connect(func() -> void:
+			if world and is_instance_valid(p) and world.has_method("teleport_player_to_zone"):
+				world.teleport_player_to_zone(p, zid)
+			_world_map_open = false
+			_world_map_panel.visible = false
+		)
+		row.add_child(go_btn)
+
+
 func _on_interact_hint(text: String) -> void:
 	if not _interact_label:
 		return
@@ -597,9 +881,34 @@ func _build_craft_panel() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
 
+	# 5 tab phân loại gọn để không phải cuộn quá dài
+	var tab_row := HBoxContainer.new()
+	tab_row.add_theme_constant_override("separation", 4)
+	vbox.add_child(tab_row)
+	var tabs := [
+		["all", "Tất cả"],
+		["gear", "Công cụ"],
+		["build", "Xây nhà"],
+		["farm", "Nông trại"],
+		["cook", "Nấu ăn"],
+	]
+	for t in tabs:
+		var tid := String(t[0])
+		var tb := Button.new()
+		tb.text = String(t[1])
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.custom_minimum_size = Vector2(0, 30)
+		tb.add_theme_font_size_override("font_size", 13)
+		tb.pressed.connect(func() -> void:
+			set_craft_tab(tid)
+		)
+		tab_row.add_child(tb)
+		_craft_tab_btns[tid] = tb
+	_refresh_craft_tab_styles()
+
 	# danh sách dài hơn bảng -> cho cuộn để không tràn màn hình
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(408, 396)
+	scroll.custom_minimum_size = Vector2(408, 360)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vbox.add_child(scroll)
 
@@ -621,6 +930,41 @@ func _build_craft_panel() -> void:
 	vbox.add_child(close)
 
 
+func set_craft_tab(tab_id: String) -> void:
+	_craft_tab = tab_id
+	_refresh_craft_tab_styles()
+	_refresh_craft_list()
+
+
+func _refresh_craft_tab_styles() -> void:
+	for tid in _craft_tab_btns.keys():
+		var btn := _craft_tab_btns[tid] as Button
+		if not btn:
+			continue
+		var active := (String(tid) == _craft_tab)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.24, 0.20, 0.10, 0.96) if active else Color(0.11, 0.13, 0.16, 0.90)
+		sb.set_corner_radius_all(5)
+		sb.set_border_width_all(2 if active else 1)
+		sb.border_color = C_GOLD if active else Color(0.32, 0.35, 0.40, 0.7)
+		btn.add_theme_stylebox_override("normal", sb)
+		btn.add_theme_stylebox_override("hover", sb)
+		btn.add_theme_color_override("font_color", C_GOLD if active else C_DIM)
+
+
+func _recipe_matches_tab(id: String) -> bool:
+	if _craft_tab == "all":
+		return true
+	var recipe: Dictionary = ItemDB.RECIPES.get(id, {})
+	if bool(recipe.get("requires_fire", false)):
+		return _craft_tab == "cook"
+	if id in ["farm", "seed", "trough", "beehive", "fish_pond"]:
+		return _craft_tab == "farm"
+	if GameState.is_buildable(id):
+		return _craft_tab == "build"
+	return _craft_tab == "gear"
+
+
 func _refresh_craft_list() -> void:
 	if not _craft_list:
 		return
@@ -629,7 +973,8 @@ func _refresh_craft_list() -> void:
 		child.queue_free()
 
 	for id in ItemDB.recipe_ids():
-		_craft_list.add_child(_make_recipe_row(id))
+		if _recipe_matches_tab(id):
+			_craft_list.add_child(_make_recipe_row(id))
 
 
 func _make_recipe_row(id: String) -> Control:
@@ -1084,13 +1429,17 @@ func _build_death_panel() -> void:
 
 
 func _build_win_panel() -> void:
-	var o := _overlay_panel("ĐƯỢC CỨU", 560)
+	var o := _overlay_panel("KẾT THÚC SINH TỒN — ĐƯỢC CỨU", 600)
 	_win_panel = o.panel
 	var vbox: VBoxContainer = o.vbox
-	vbox.add_child(_paragraph("Ánh lửa bùng lên, soi đỏ cả mặt biển.\n\nXa ngoài khơi, một đốm sáng nhỏ nhấp nháy trả lời.\n\nCon tàu sẽ đến trước bình minh."))
+	_win_title_label = vbox.get_child(0) as Label
+	_win_body_label = _paragraph("Ánh lửa bùng lên, soi đỏ cả mặt biển.\n\nXa ngoài khơi, một đốm sáng nhỏ nhấp nháy trả lời.\n\nCon tàu tuần tra sẽ đến trước bình minh.")
+	vbox.add_child(_win_body_label)
 
 	_win_stats_label = _label("", 15, C_GOLD)
 	_win_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_win_stats_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_win_stats_label.custom_minimum_size = Vector2(540, 0)
 	vbox.add_child(_win_stats_label)
 
 	var menu := _big_button("Về menu chính")
@@ -1112,13 +1461,22 @@ func _show_win() -> void:
 	_craft_open = false
 	_win_panel.visible = true
 	get_tree().paused = true
+	var legendary := GameState.bosses_slain > 0
+	if _win_title_label:
+		_win_title_label.text = "KẾT THÚC HUYỀN THOẠI — CHINH PHỤC HÒN ĐẢO" if legendary else "KẾT THÚC SINH TỒN — ĐƯỢC CỨU"
+	if _win_body_label:
+		if legendary:
+			_win_body_label.text = "Bạn không chỉ sống sót — bạn đã đánh bại Chúa Tể T-Rex và mang theo Bùa Cổ Đại huyền thoại!\n\nÁnh lửa tín hiệu rực sáng chân trời. Con tàu tuần tra tiến vào bờ đón người hùng cuối cùng của đoàn Rạng Đông."
+		else:
+			_win_body_label.text = "Ánh lửa bùng lên, soi đỏ cả mặt biển.\n\nXa ngoài khơi, một đốm sáng nhỏ nhấp nháy trả lời. Con tàu tuần tra đã nhìn thấy tín hiệu của bạn!\n(Mẹo: Hạ Chúa Tể T-Rex ở Đêm 3 để mở khoá Kết thúc Huyền Thoại!)"
 	if _win_stats_label:
-		_win_stats_label.text = "Sống sót %d đêm  ·  %d gỗ  ·  %d đá  ·  %d củ mì  ·  %d vật nuôi" % [
+		_win_stats_label.text = "Độ khó: %s  ·  Sống sót: %d đêm  ·  Vật nuôi/Khủng long: %d\nRương Cổ Đại: %d  ·  Trùm T-Rex đã hạ: %d  ·  Nhật ký: %d" % [
+			GameState.difficulty_name(),
 			GameState.nights_survived,
-			GameState.count("wood"),
-			GameState.count("stone"),
-			GameState.count("crop"),
 			GameState.animals_tamed,
+			GameState.ruins_opened,
+			GameState.bosses_slain,
+			GameState.lore_unlocked.size(),
 		]
 
 
