@@ -16,6 +16,8 @@ const WALL_DAMAGE := 22.0         # mỗi cú đập (rào 90 máu -> ~5 giây)
 
 var hp := MAX_HP
 var _dead := false
+var _net_puppet := false
+var _net_target_pos := Vector2.ZERO
 var _attack_timer := 0.0
 var _knockback := Vector2.ZERO
 var _hit_flash := 0.0
@@ -71,13 +73,34 @@ func _build_visual() -> void:
 	add_child(_bar_fill)
 
 
+func _is_remote_client() -> bool:
+	return _net_puppet or (multiplayer.has_multiplayer_peer() and not multiplayer.is_server())
+
+
+func apply_net_state(pos: Vector2, new_hp: float, flip: bool) -> void:
+	_net_puppet = true
+	_net_target_pos = pos
+	if new_hp < hp - 0.1:
+		_hit_flash = 0.13
+	hp = new_hp
+	if _sprite:
+		_sprite.flip_h = flip
+	_update_bar()
+
+
 func _physics_process(delta: float) -> void:
 	if _dead:
 		return
 
 	_attack_timer -= delta
 	_hit_flash = maxf(0.0, _hit_flash - delta)
-	_sprite.modulate = Color(2.2, 1.5, 1.5) if _hit_flash > 0.0 else Color.WHITE
+	if _sprite:
+		_sprite.modulate = Color(2.2, 1.5, 1.5) if _hit_flash > 0.0 else Color.WHITE
+
+	if _is_remote_client():
+		if _net_target_pos != Vector2.ZERO:
+			global_position = global_position.lerp(_net_target_pos, clampf(delta * 14.0, 0.0, 1.0))
+		return
 
 	var player := _nearest_target()
 	if player == null:
@@ -137,7 +160,11 @@ func _attack(player: Node2D) -> void:
 	if player is Animal:
 		player.hurt(DAMAGE * 0.75, global_position)
 	else:
-		GameState.hurt(DAMAGE, "Bóng đêm cào trúng bạn!")
+		var world := get_tree().get_first_node_in_group("world")
+		if world and world.has_method("hurt_player_node"):
+			world.hurt_player_node(player, DAMAGE, "Bóng đêm cào trúng bạn!")
+		else:
+			GameState.hurt(DAMAGE, "Bóng đêm cào trúng bạn!")
 
 	var tw := create_tween()
 	tw.tween_property(_sprite, "position", Vector2(0, -14), 0.07)
@@ -154,6 +181,13 @@ func _burn(amount: float) -> void:
 
 func hurt(amount: float, from_position: Vector2) -> void:
 	if _dead:
+		return
+	if _is_remote_client():
+		_hit_flash = 0.13
+		EventBus.play_sfx_2d.emit(load("res://assets/sfx_hit.wav"), global_position, 1.25, -3.0)
+		var world := get_tree().get_first_node_in_group("world")
+		if world and multiplayer.has_multiplayer_peer():
+			world.rpc_id(1, "_rpc_damage_enemy", String(name), amount, from_position.x, from_position.y)
 		return
 	hp -= amount
 	_hit_flash = 0.13

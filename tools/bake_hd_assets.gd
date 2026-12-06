@@ -1,13 +1,13 @@
-extends Node
+extends SceneTree
 
-## Bake toàn bộ bộ sprite Pixel-Art HD (kết hợp CC0 NinjaAdventure + vẽ chi tiết cao có viền 1px sắc nét)
-## trực tiếp ra thư mục res://assets/.
+## Bake toàn bộ bộ sprite Pixel-Art HD trực tiếp ra thư mục res://assets/.
+## Chạy: godot --headless --path src -s ../tools/bake_hd_assets.gd
 
-const CC0_DIR := "C:/Users/TUAN KHOA LAPTOP/.gemini/antigravity/brain/4a5dceff-f942-4c4b-a11c-0e1b2eb698b5/scratch/cc0"
+const CC0_DIR := "user://cc0"
 const OUT_LINE := Color("181425")
 
 
-func _ready() -> void:
+func _init() -> void:
 	print("=== BAKING HD PIXEL-ART ASSETS ===")
 	_import_cc0_sprites()
 	_bake_animals()
@@ -15,8 +15,9 @@ func _ready() -> void:
 	_bake_structures()
 	_bake_items()
 	_bake_prehistoric()
+	_bake_endgame()
 	print("=== DONE BAKING HD ASSETS ===")
-	get_tree().quit(0)
+	quit(0)
 
 
 # --- Tiện ích vẽ Pixel-Art ---------------------------------------------------
@@ -587,3 +588,78 @@ func _bake_prehistoric() -> void:
 	_line(ds, 20, 12, 27, 5, Color("f5efe0"), 4)
 	_line(ds, 21, 11, 27, 5, Color("ffffff"), 2)
 	_save_asset(_outline(ds), "item_dino_spear.png")
+
+
+# --- 7. Trùm T-Rex, Yên cưỡi, Tù và, Bùa cổ đại & Rương kho báu ---------------
+
+func _bake_endgame() -> void:
+	# 1. Trùm Khủng long Bạo Chúa (Boss T-Rex) 76x62 hùng dũng (quay mặt sang trái)
+	var rex := _new_img(76, 62)
+	# Chân sau cơ bắp + móng vuốt lớn
+	_rect(rex, 30, 41, 7, 15, Color("4a1c1c"))
+	_rect(rex, 40, 40, 8, 16, Color("6b2727"))
+	_rect(rex, 26, 54, 9, 3, Color("e8dec8"))
+	_rect(rex, 37, 54, 9, 3, Color("f5efe0"))
+	# Đuôi dài lực lưỡng
+	_line(rex, 49, 34, 71, 28, Color("6b2727"), 8)
+	_line(rex, 60, 31, 73, 27, Color("4a1c1c"), 5)
+	# Thân khổng lồ
+	_ellipse(rex, 39, 33, 16, 11, Color("4a1c1c"))
+	_ellipse(rex, 38, 31, 14, 9, Color("7d2e28"))
+	_ellipse(rex, 36, 36, 10, 5, Color("a65238"))
+	# Hàng gai lưng đỏ cam rực lửa
+	for gx in [28, 34, 40, 46, 52, 58]:
+		_rect(rex, gx, 20, 3, 4, Color("f26419"))
+		_pset(rex, gx + 1, 19, Color("ffd166"))
+	# Cổ to + Đầu bạo chúa + Hàm răng trắng sắc nhọn
+	_line(rex, 26, 29, 20, 17, Color("7d2e28"), 10)
+	_ellipse(rex, 14, 15, 11, 7, Color("8c342b"))
+	_rect(rex, 5, 18, 15, 5, Color("591f1b"))         # hàm dưới
+	for tx in [6, 9, 12, 15]:
+		_rect(rex, tx, 16, 2, 3, Color("ffffff"))     # răng nanh
+	# Tay nhỏ đặc trưng T-Rex
+	_line(rex, 25, 34, 20, 38, Color("6b2727"), 3)
+	# Mắt rực lửa vàng cam + sừng mày
+	_rect(rex, 13, 11, 4, 2, Color("ffbe0b"))
+	_line(rex, 12, 9, 17, 8, Color("f26419"), 2)
+	_save_asset(_outline(rex), "boss_rex.png")
+
+	# 2. Rương Kho Báu Cổ Đại (Ancient Chest đá viền vàng ngọc lục bảo)
+	var ac := _new_img(56, 52)
+	_rect(ac, 10, 16, 36, 28, Color("3c4252"))
+	_rect(ac, 13, 19, 30, 10, Color("566075"))
+	# Đai vàng cổ đại
+	for bx in [14, 38]:
+		_rect(ac, bx, 16, 4, 28, Color("e6b43b"))
+	_rect(ac, 10, 28, 36, 3, Color("c99726"))
+	# Ngọc quý phát sáng ở ổ khoá
+	_ellipse(ac, 28, 29, 4, 4, Color("ffd166"))
+	_ellipse(ac, 28, 29, 2.2, 2.2, Color("3bf2c5"))
+	_save_asset(_outline(ac), "ancient_chest.png")
+
+	# 3. Yên cưỡi Khủng long (Saddle)
+	var sd := _new_img(32, 32)
+	_ellipse(sd, 16, 16, 10, 6, Color("8f5329"))
+	_ellipse(sd, 16, 14, 8, 4, Color("b86f3b"))
+	_rect(sd, 8, 10, 4, 6, Color("cfc9d1"))           # đệm lông cừu êm
+	_line(sd, 15, 20, 15, 27, Color("5c361a"), 2)     # bàn đạp
+	_rect(sd, 13, 26, 5, 2, Color("d4af37"))
+	_save_asset(_outline(sd), "item_saddle.png")
+
+	# 4. Tù và Cổ Đại triệu hồi Boss (Boss Horn)
+	var bh := _new_img(32, 32)
+	for i in range(18):
+		var t := float(i) / 17.0
+		var hx := int(round(8.0 + t * 16.0))
+		var hy := int(round(22.0 - sin(t * 2.2) * 8.0 - t * 6.0))
+		var r := lerpf(1.5, 4.8, t)
+		_ellipse(bh, hx, hy, r, r, Color("dfd7c5") if i % 4 != 0 else Color("a85432"))
+	_save_asset(_outline(bh), "item_boss_horn.png")
+
+	# 5. Bùa Cổ Đại chiến thắng T-Rex (Primal Amulet)
+	var am := _new_img(32, 32)
+	_ellipse(am, 16, 13, 8, 7, Color("785233"))
+	_ellipse(am, 16, 19, 6.5, 6.5, Color("ffd166"))
+	_ellipse(am, 16, 19, 4.0, 4.0, Color("ff3b5c"))
+	_pset(am, 15, 17, Color.WHITE)
+	_save_asset(_outline(am), "item_primal_amulet.png")

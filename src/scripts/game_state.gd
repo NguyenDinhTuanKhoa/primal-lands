@@ -13,6 +13,13 @@ signal crafted(id: String)
 signal tamed_animal(species: String)
 signal hotbar_changed(index: int)
 signal build_item_changed(id: String)
+signal low_spec_changed(enabled: bool)
+signal appearance_changed
+
+const HAIR_PALETTE: Array[String] = ["0047aa", "22242c", "6b3e26", "e8c24a", "c83b3b", "d8e2ec", "7d48b8", "2d8a4e"]
+const SHIRT_PALETTE: Array[String] = ["1c75fd", "d63838", "2ea852", "f09b28", "8042c7", "e85a90", "e8e4da", "2b2f38"]
+const PANTS_PALETTE: Array[String] = ["4d2689", "2b508a", "69462b", "2a2d34", "365c3a", "7a2632", "c9b286", "69727d"]
+const APPEARANCE_PATH := "user://appearance.cfg"
 
 const MAX_HEALTH := 100.0
 const MAX_HUNGER := 100.0
@@ -34,6 +41,8 @@ var warmth := MAX_WARMTH
 
 var inventory := {}          # id -> số lượng
 var nights_survived := 0
+var bosses_slain := 0
+var difficulty := 1          # 0: Bình yên (0.65x) · 1: Sinh tồn (1.0x) · 2: Khắc nghiệt (1.4x)
 var has_built_fire := false
 var has_farm := false
 var has_animal := false
@@ -49,12 +58,43 @@ var sprinting := false
 var load_on_start := false   # cờ một lần: lần vào World tới thì nạp file lưu
 var selected_slot := 5       # mặc định trỏ vào Rìu đá trên hotbar (ItemDB.HOTBAR[5])
 var build_item := ""         # công trình đang chọn để đặt bằng chuột
+var low_spec := false        # chế độ tối ưu cho máy yếu (bật/tắt bằng F3 hoặc menu tạm dừng)
+var hair_color := Color("0047aa")
+var shirt_color := Color("1c75fd")
+var pants_color := Color("4d2689")
 
 var _damage_cooldown := 0.0
+var _stats_emit_accum := 0.0
 
 
 func _ready() -> void:
 	tamed_animal.connect(_on_tamed_animal)
+	load_appearance()
+
+
+func set_appearance(hair: Color, shirt: Color, pants: Color) -> void:
+	hair_color = hair
+	shirt_color = shirt
+	pants_color = pants
+	save_appearance()
+	appearance_changed.emit()
+
+
+func save_appearance() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("appearance", "hair", hair_color.to_html(false))
+	cfg.set_value("appearance", "shirt", shirt_color.to_html(false))
+	cfg.set_value("appearance", "pants", pants_color.to_html(false))
+	cfg.save(APPEARANCE_PATH)
+
+
+func load_appearance() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(APPEARANCE_PATH) != OK:
+		return
+	hair_color = Color(String(cfg.get_value("appearance", "hair", "0047aa")))
+	shirt_color = Color(String(cfg.get_value("appearance", "shirt", "1c75fd")))
+	pants_color = Color(String(cfg.get_value("appearance", "pants", "4d2689")))
 
 
 func _on_tamed_animal(_species: String) -> void:
@@ -62,12 +102,35 @@ func _on_tamed_animal(_species: String) -> void:
 	animals_tamed += 1
 
 
+func difficulty_mult() -> float:
+	if difficulty == 0:
+		return 0.65
+	if difficulty == 2:
+		return 1.4
+	return 1.0
+
+
+func difficulty_name() -> String:
+	match difficulty:
+		0: return "Bình yên"
+		2: return "Khắc nghiệt"
+		_: return "Sinh tồn"
+
+
+func cycle_difficulty() -> void:
+	difficulty = posmod(difficulty + 1, 3)
+
+
 func _process(delta: float) -> void:
 	if not active or is_dead or has_won:
 		return
 
-	var drain := HUNGER_DRAIN * (SPRINT_HUNGER_MULT if sprinting else 1.0)
+	var d_mult := difficulty_mult()
+	var drain := HUNGER_DRAIN * d_mult * (SPRINT_HUNGER_MULT if sprinting else 1.0)
 	hunger = maxf(0.0, hunger - drain * delta)
+
+	if count("primal_amulet") > 0 and health < MAX_HEALTH:
+		health = minf(MAX_HEALTH, health + 1.2 * delta)
 
 	if TimeManager.is_night:
 		if near_fire:
@@ -80,7 +143,7 @@ func _process(delta: float) -> void:
 				mult *= 0.25   # trong nhà chắn gió lạnh: giảm 75% tốc độ mất ấm
 			elif is_raining:
 				mult *= 1.25   # dầm mưa ngoài trời lạnh nhanh hơn
-			warmth = maxf(0.0, warmth - WARMTH_DRAIN_NIGHT * mult * delta)
+			warmth = maxf(0.0, warmth - WARMTH_DRAIN_NIGHT * d_mult * mult * delta)
 	else:
 		if near_fire:
 			warmth = minf(MAX_WARMTH, warmth + WARMTH_REGEN_FIRE * delta)
@@ -93,7 +156,16 @@ func _process(delta: float) -> void:
 	if warmth <= 0.0:
 		_apply_damage(FREEZE_DAMAGE * delta, "Bạn chết cóng...")
 
-	stats_changed.emit()
+	_stats_emit_accum += delta
+	if _stats_emit_accum >= 0.125:
+		_stats_emit_accum = 0.0
+		stats_changed.emit()
+
+
+func toggle_low_spec() -> void:
+	low_spec = not low_spec
+	low_spec_changed.emit(low_spec)
+	message_requested.emit("Chế độ Máy yếu: %s" % ("ĐÃ BẬT (Tăng FPS)" if low_spec else "ĐÃ TẮT (Đồ họa đầy đủ)"), Color("8ee88e"))
 
 
 func _apply_damage(amount: float, reason: String) -> void:
@@ -317,6 +389,7 @@ func start_new_run() -> void:
 	warmth = MAX_WARMTH
 	inventory = {}
 	nights_survived = 0
+	bosses_slain = 0
 	has_built_fire = false
 	has_farm = false
 	has_animal = false
@@ -350,6 +423,7 @@ func reset_to_menu() -> void:
 	has_animal = false
 	animals_tamed = 0
 	nights_survived = 0
+	bosses_slain = 0
 	health = MAX_HEALTH
 	hunger = 80.0
 	warmth = MAX_WARMTH

@@ -359,7 +359,7 @@ func _test_enemy_attacks_animal() -> void:
 	var hp0: float = a.hp
 	await get_tree().create_timer(3.0).timeout
 
-	_check(a.hp < hp0 or not is_instance_valid(a), "Vật nuôi bị bóng đêm tấn công",
+	_check((not is_instance_valid(a)) or a.hp < hp0, "Vật nuôi bị bóng đêm tấn công",
 		"%.0f -> %.0f" % [hp0, a.hp if is_instance_valid(a) else 0.0])
 
 	if is_instance_valid(e):

@@ -6,7 +6,7 @@ extends Node2D
 
 const CHUNK_SIZE := 8 # Kich thước của mỗi Chunk
 const RENDER_DIST := 2 # Khoảng cách hiển thị (số Chunk) từ vị trí của người chơi
-const MAX_GEN_PER_FRAME := 2 # Giữ nguyên cơ chế mượt FPS của bạn
+const MAX_GEN_PER_FRAME := 1 # Tối ưu máy yếu: chỉ sinh/huỷ tối đa 1 chunk mỗi frame để không giật khung hình
 const WATER_SHADER := preload("res://shaders/water_shimmer.gdshader")
 const GROUND_SHADER := preload("res://shaders/ground_detail.gdshader")
 const OAK_SCENE := preload("res://scenes/OakTree.tscn")
@@ -17,6 +17,7 @@ const MUSHROOM_SCENE := preload("res://scenes/MushroomPatch.tscn")
 const FLOWER_SCENE := preload("res://scenes/WildflowerBush.tscn")
 const FERN_BUSH_SCENE := preload("res://scenes/FernBush.tscn")
 const GIANT_FERN_SCENE := preload("res://scenes/GiantFern.tscn")
+const ANCIENT_CHEST_SCENE := preload("res://scenes/AncientChest.tscn")
 const SAFE_SPAWN_TILES := 6.0 # bán kính ô quanh (0,0) luôn là đất liền để test/spawn an toàn
 
 var _water_layer: TileMapLayer
@@ -44,6 +45,26 @@ func _ready() -> void:
 	_setup_ground_shader()
 	_setup_water_layer()
 	_setup_decor_layer()
+	GameState.low_spec_changed.connect(_on_low_spec_changed)
+
+
+func _on_low_spec_changed(enabled: bool) -> void:
+	if tilemap_layer:
+		if enabled:
+			tilemap_layer.material = null
+		else:
+			_setup_ground_shader()
+	if _water_layer:
+		if enabled:
+			_water_layer.material = null
+		else:
+			var mat := ShaderMaterial.new()
+			mat.shader = WATER_SHADER
+			_water_layer.material = mat
+	if _decor_layer:
+		_decor_layer.visible = not enabled
+	# Cho cập nhật lại bán kính chunk ngay
+	last_player_chunk = Vector2i(999999, 999999)
 
 
 func _setup_ground_shader() -> void:
@@ -186,10 +207,11 @@ func _process(_delta: float) -> void:
 func update_chunks(center: Vector2i) -> void:
 	is_updating = true
 	var op_count := 0
+	var r_dist := 1 if GameState.low_spec else RENDER_DIST
 
 	# Unload các Chunk ở quá xa (Rút gọn logic lọc bằng phép trừ Vector)
 	for chunk in loaded_chunks.keys():
-		if abs(chunk.x - center.x) > RENDER_DIST or abs(chunk.y - center.y) > RENDER_DIST:
+		if abs(chunk.x - center.x) > r_dist or abs(chunk.y - center.y) > r_dist:
 			process_chunk_tiles(chunk, -1) # Xóa tile
 			clear_chunk_entities(chunk) # xóa thực thể tĩnh của chunk
 			loaded_chunks.erase(chunk)
@@ -199,9 +221,9 @@ func update_chunks(center: Vector2i) -> void:
 				op_count = 0
 				await get_tree().process_frame
 
-	# Sinh các Chunk mới trong tầm RENDER_DIST
-	for x in range(center.x - RENDER_DIST, center.x + RENDER_DIST + 1):
-		for y in range(center.y - RENDER_DIST, center.y + RENDER_DIST + 1):
+	# Sinh các Chunk mới trong tầm r_dist
+	for x in range(center.x - r_dist, center.x + r_dist + 1):
+		for y in range(center.y - r_dist, center.y + r_dist + 1):
 			var chunk := Vector2i(x, y)
 
 			# Nếu Chunk chưa được sinh ra, tiến hành sinh tile cho Chunk đó
@@ -292,10 +314,19 @@ func generate_chunk_entities(chunk_pos: Vector2i) -> void:
 	entity_container.add_child(container)
 	chunk_entities[chunk_pos] = container
 
+	# Điểm thám hiểm (Rương Kho Báu Cổ Đại) ở các chunk xa khu trại khởi đầu
+	var chest_tile := Vector2i(2147483647, 2147483647)
+	var chunk_hash := fmod(abs(sin(chunk_pos.x * 41.73 + chunk_pos.y * 83.19 + float(world_seed % 9973) * 0.13) * 43758.5453), 1.0)
+	if Vector2(chunk_pos).length() >= 2.1 and chunk_hash < 0.28:
+		var center_cand := chunk_pos * CHUNK_SIZE + Vector2i(4, 4)
+		if not is_water_tile(center_cand) and not depleted_tiles.has(center_cand):
+			chest_tile = center_cand
+			_spawn_entity(ANCIENT_CHEST_SCENE, chest_tile, container)
+
 	for x in CHUNK_SIZE:
 		for y in CHUNK_SIZE:
 			var global_tile := chunk_pos * CHUNK_SIZE + Vector2i(x, y)
-			if is_water_tile(global_tile) or depleted_tiles.has(global_tile):
+			if global_tile == chest_tile or is_water_tile(global_tile) or depleted_tiles.has(global_tile):
 				continue
 			# Chừa trống đúng ô khởi đầu (0,0) để người chơi không spawn kẹt trong gốc cây
 			if global_tile == Vector2i.ZERO:
@@ -355,14 +386,14 @@ func _spawn_entity(scene: PackedScene, tile_pos: Vector2i, parent: Node2D) -> vo
 	var instance := scene.instantiate() as Node2D
 
 	# Ghi nhớ ô tile để hệ thống lưu trạng thái biết đường xoá
-	if instance is ResourceNode:
-		instance.tile_pos = tile_pos
+	if "tile_pos" in instance:
+		instance.set("tile_pos", tile_pos)
 
 	parent.add_child(instance)
 	# Chuyển đổi tọa độ Tile sang vị trí Global Pixel (sau khi vào cây để global_position đúng)
 	instance.global_position = tilemap_layer.map_to_local(tile_pos)
 
-	if instance is ResourceNode:
+	if "tile_pos" in instance:
 		tile_nodes[tile_pos] = instance
 
 func clear_chunk_entities(chunk_pos: Vector2i) -> void:
@@ -380,8 +411,13 @@ func clear_chunk_entities(chunk_pos: Vector2i) -> void:
 
 
 ## Đánh dấu một ô tài nguyên đã cạn — không sinh lại khi quay về chunk này.
-func mark_depleted(tile: Vector2i) -> void:
+## Khi đồng bộ từ máy khác (remove_node = true), xoá ngay node đang đứng trên màn hình.
+func mark_depleted(tile: Vector2i, remove_node: bool = false) -> void:
 	depleted_tiles[tile] = true
+	if remove_node and tile_nodes.has(tile):
+		var n = tile_nodes[tile]
+		if is_instance_valid(n):
+			n.queue_free()
 	tile_nodes.erase(tile)
 
 func setup_world_data(p_seed: int, target_player: Node2D) -> void:

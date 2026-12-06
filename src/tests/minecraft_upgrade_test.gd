@@ -24,6 +24,7 @@ func _ready() -> void:
 	await _test_chest_and_cooking()
 	await _test_lure_and_breeding()
 	await _test_flora_ores_iron_and_wildlife()
+	await _test_mounts_boss_and_ruins()
 
 	print("\n--- UPGRADE: %d PASS / %d FAIL ---" % [_passed, _failed])
 	get_tree().quit(0 if _failed == 0 else 1)
@@ -243,3 +244,99 @@ func _test_flora_ores_iron_and_wildlife() -> void:
 	GameState.add_item("wood", 3)
 	_check(GameState.craft("dino_spear"), "Chế tạo được Giáo răng khủng long cổ đại")
 	guard_tri.queue_free()
+
+	# 7. Tối ưu máy yếu: gom chung ShaderMaterial và bật/tắt Chế độ Máy yếu (F3)
+	_check(ResourceNode._shared_wind_mat(true, 0) == ResourceNode._shared_wind_mat(true, 4), "Cây cối dùng chung pool ShaderMaterial (giảm draw call)")
+	GameState.toggle_low_spec()
+	_check(GameState.low_spec == true and _world.world_generation.tilemap_layer.material == null, "Bật Chế độ Máy yếu tự gỡ shader nền để tăng FPS")
+	GameState.toggle_low_spec()
+	_check(GameState.low_spec == false, "Tắt Chế độ Máy yếu khôi phục đồ họa đầy đủ")
+
+
+func _test_mounts_boss_and_ruins() -> void:
+	print("\n[6] Cưỡi Khủng Long, Trùm T-Rex, Bùa Cổ Đại, Rương Kho Báu & LAN Sync")
+	_check(ProceduralAudio.sfx_boss_roar().data.size() > 1000, "SFX tiếng gầm Trùm T-Rex hợp lệ")
+
+	# 1. Chế Yên cưỡi & cưỡi Triceratops
+	GameState.add_item("wool", 4)
+	GameState.add_item("iron_bar", 2)
+	GameState.add_item("wood", 4)
+	_check(GameState.craft("saddle"), "Chế tạo được Yên cưỡi khủng long")
+
+	var p: Node2D = _world.local_player
+	var mount_tri: Animal = _world._spawn_animal(p.global_position + Vector2(24, 0), "triceratops")
+	mount_tri.state = Animal.State.TAMED
+	mount_tri.is_baby = false
+	_check(p.toggle_mount() and p.is_riding() and mount_tri.is_mounted, "Bấm R cưỡi được Khủng long Ba Sừng đã thuần hoá")
+	_check(p.toggle_mount() and not p.is_riding() and not mount_tri.is_mounted, "Bấm R lần nữa xuống khỏi lưng khủng long")
+	mount_tri.queue_free()
+
+	# 2. Tù và Khiêu Chiến gọi Trùm T-Rex + Thanh máu Boss trên HUD + rơi Bùa Cổ Đại
+	GameState.add_item("dino_tooth", 2)
+	GameState.add_item("iron_bar", 2)
+	GameState.add_item("wood", 3)
+	_check(GameState.craft("boss_horn"), "Chế tạo Tù và Khiêu Chiến triệu hồi Trùm")
+	await get_tree().process_frame
+	var boss := get_tree().get_first_node_in_group("boss") as Enemy
+	_check(boss != null and not boss.is_dead(), "Trùm Chúa Tể T-Rex đã xuất hiện trên bản đồ")
+	await get_tree().create_timer(0.25).timeout
+	_check(_world._hud._boss_panel.visible == true, "HUD tự động hiển thị Thanh máu Trùm T-Rex")
+
+	boss.hurt(9999.0, p.global_position)
+	await get_tree().process_frame
+	_check(GameState.bosses_slain >= 1, "Hạ gục Trùm T-Rex ghi nhận chiến công bosses_slain")
+
+	# Nhặt Bùa Cổ Đại & kiểm tra hồi máu tự động
+	GameState.add_item("primal_amulet", 1)
+	GameState.health = 70.0
+	var hp_before := GameState.health
+	await get_tree().create_timer(0.35).timeout
+	_check(GameState.health > hp_before, "Bùa Cổ Đại tự động hồi máu theo thời gian", "%.2f -> %.2f" % [hp_before, GameState.health])
+
+	# 3. Rương Kho Báu Cổ Đại mở rơi chiến lợi phẩm & đánh dấu ô cạn
+	var chest_sc := load("res://scenes/AncientChest.tscn") as PackedScene
+	var achest := chest_sc.instantiate()
+	var chest_tile := Vector2i(22, 22)
+	achest.set("tile_pos", chest_tile)
+	_world.entity_container.add_child(achest)
+	achest.global_position = Vector2(-320, -320)
+	achest.interact(p)
+	_check(_world.world_generation.depleted_tiles.has(chest_tile), "Mở Rương Kho Báu Cổ Đại lưu trạng thái ô đã mở")
+
+	# 4. LAN RPC đặt & phá khối đồng bộ + đóng mở cửa + rương chung + đồng bộ quái/thú + xoá cây tức thì
+	var net_tile := Vector2i(-6, -6)
+	var net_pos: Vector2 = _world.world_generation.tilemap_layer.map_to_local(net_tile)
+	_world._rpc_place_structure("door", net_tile.x, net_tile.y, net_pos.x, net_pos.y)
+	_world._rpc_set_door_state(net_tile.x, net_tile.y, true)
+	var net_door: Node = _world._occupied.get(net_tile)
+	_check(net_door != null and bool(net_door.get("is_open")) == true, "LAN RPC đồng bộ đặt & mở Cửa gỗ thành công")
+	_world._rpc_break_structure(net_tile.x, net_tile.y)
+	_check(not _world.has_house_at(net_tile), "LAN RPC đồng bộ phá Cửa gỗ thành công")
+
+	var chest_net_tile := Vector2i(-7, -6)
+	var chest_net_pos: Vector2 = _world.world_generation.tilemap_layer.map_to_local(chest_net_tile)
+	_world._rpc_place_structure("chest", chest_net_tile.x, chest_net_tile.y, chest_net_pos.x, chest_net_pos.y)
+	_world._rpc_set_chest_items(chest_net_tile.x, chest_net_tile.y, {"iron_bar": 5})
+	var net_chest: Node = _world._occupied.get(chest_net_tile)
+	_check(net_chest != null and int(net_chest.get("items").get("iron_bar", 0)) == 5, "LAN RPC đồng bộ vật phẩm trong Rương chung thành công")
+	_world._rpc_break_structure(chest_net_tile.x, chest_net_tile.y)
+
+	_world._rpc_sync_mobs([["NetRexTest", "boss", 140.0, -140.0, 120.0, true]], [["NetDinoTest", "parasaur", 160.0, -140.0, 1, false, false]])
+	var synced_rex: Node = _world._enemies.get_node_or_null("NetRexTest")
+	var synced_dino: Node = _world.entity_container.get_node_or_null("NetDinoTest")
+	_check(synced_rex != null and synced_dino != null, "LAN RPC đồng bộ Boss T-Rex & Khủng long từ Host sang Client")
+	_world._rpc_sync_mobs([], [])
+
+	var mp_menu := (load("res://scenes/MultiplayerMenu.tscn") as PackedScene).instantiate()
+	add_child(mp_menu)
+	await get_tree().process_frame
+	_check(mp_menu != null, "Menu Nhiều người chơi (hiện IP LAN & trạng thái) khởi tạo không lỗi")
+	mp_menu.queue_free()
+
+	# 5. Đổi màu nhân vật (tóc, áo, quần) & đồng bộ ngoại hình qua LAN
+	GameState.set_appearance(Color("e8c24a"), Color("d63838"), Color("2b508a"))
+	var mat := p.sprite.material as ShaderMaterial
+	_check(mat != null and Color(mat.get_shader_parameter("shirt_color")).is_equal_approx(Color("d63838")), "Shader đổi màu tóc/áo/quần áp dụng ngay lên nhân vật")
+	_world._rpc_set_player_appearance(1, "c83b3b", "2ea852", "2a2d34")
+	_check(Color(mat.get_shader_parameter("hair_color")).is_equal_approx(Color("c83b3b")), "LAN RPC đồng bộ màu nhân vật của người chơi khác thành công")
+	GameState.set_appearance(Color("0047aa"), Color("1c75fd"), Color("4d2689"))

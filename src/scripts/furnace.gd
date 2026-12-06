@@ -69,14 +69,20 @@ func _build_collision() -> void:
 
 
 func _process(delta: float) -> void:
-	_t += delta
 	_lit_timer = maxf(0.0, _lit_timer - delta)
 	var active_glow := _lit_timer > 0.0 or TimeManager.is_night
 	if _sprite:
-		_sprite.texture = _tex_lit if active_glow else _tex_idle
+		var want_tex := _tex_lit if active_glow else _tex_idle
+		if _sprite.texture != want_tex:
+			_sprite.texture = want_tex
+	if _embers:
+		_embers.emitting = active_glow and not GameState.low_spec
 	if _light:
-		var base := 1.15 if _lit_timer > 0.0 else (0.85 if TimeManager.is_night else 0.35)
-		_light.energy = base * (1.0 + sin(_t * 9.0) * 0.05)
+		_light.enabled = active_glow
+		if active_glow:
+			_t += delta
+			var base := 1.15 if _lit_timer > 0.0 else 0.85
+			_light.energy = base * (1.0 + sin(_t * 8.0) * 0.05)
 
 
 func get_warmth_radius() -> float:

@@ -124,6 +124,26 @@ static func sfx_sizzle() -> AudioStreamWAV:
 	return _cache["sizzle"]
 
 
+static func sfx_boss_roar() -> AudioStreamWAV:
+	if _cache.has("boss_roar"):
+		return _cache["boss_roar"]
+	var n := int(SR * 0.58)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 777
+	var lp := 0.0
+	for i in n:
+		var t := float(i) / SR
+		var f := lerpf(128.0, 58.0, clampf(t / 0.52, 0.0, 1.0)) + sin(TAU * 22.0 * t) * 10.0
+		lp = lp * 0.68 + rng.randf_range(-1.0, 1.0) * 0.32
+		var growl := sin(TAU * f * t) * 0.55 + sin(TAU * f * 1.5 * t) * 0.30 + lp * 0.45
+		var env := clampf(t / 0.04, 0.0, 1.0) * exp(-maxf(0.0, t - 0.12) / 0.24)
+		buf[i] = clampf(growl * env * 0.88, -0.95, 0.95)
+	_cache["boss_roar"] = _make_wav(buf)
+	return _cache["boss_roar"]
+
+
 static func sfx_animal(species: String) -> AudioStreamWAV:
 	var key := "animal_" + species
 	if _cache.has(key):

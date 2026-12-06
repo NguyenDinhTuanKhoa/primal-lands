@@ -59,10 +59,14 @@ func _build_collision() -> void:
 
 
 func _process(delta: float) -> void:
+	if not TimeManager.is_night:
+		if _light and _light.enabled:
+			_light.enabled = false
+		return
 	_t += delta
 	if _light:
-		var base := 1.05 if TimeManager.is_night else 0.35
-		_light.energy = base * (1.0 + sin(_t * 10.5) * 0.06)
+		_light.enabled = true
+		_light.energy = 1.05 * (1.0 + sin(_t * 8.0) * 0.05)
 
 
 func get_prompt() -> String:

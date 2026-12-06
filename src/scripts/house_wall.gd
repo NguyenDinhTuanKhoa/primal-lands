@@ -24,31 +24,39 @@ func _ready() -> void:
 	add_to_group("house_wall")
 	collision_layer = 8
 	collision_mask = 0
+	set_process(false)
 	_build_visual()
 	_build_collision()
+	TimeManager.phase_changed.connect(_on_phase_changed)
 
 
 func _build_visual() -> void:
-	VFX.add_drop_shadow(self, Vector2(62, 16), Vector2(0, 4))
+	if not GameState.low_spec:
+		VFX.add_drop_shadow(self, Vector2(62, 16), Vector2(0, 4))
 	_sprite = Sprite2D.new()
 	_sprite.offset = Vector2(0, -12)
 	add_child(_sprite)
-
-	_win_light = PointLight2D.new()
-	_win_light.texture = load("res://assets/light_soft.png")
-	_win_light.color = Color(1.0, 0.82, 0.45)
-	_win_light.energy = 0.0
-	_win_light.texture_scale = 0.65
-	_win_light.position = Vector2(0, -8)
-	add_child(_win_light)
-
 	_apply_mask(0)
 
 
-func _process(_delta: float) -> void:
-	if _win_light:
-		var has_window := (_conn_mask == 10) # tường ngang nối Đông + Tây có cửa sổ
-		_win_light.energy = 0.55 if (has_window and TimeManager.is_night) else 0.0
+func _on_phase_changed(_is_night: bool) -> void:
+	_refresh_window_light()
+
+
+func _refresh_window_light() -> void:
+	var want_light := (_conn_mask == 10) and TimeManager.is_night and not GameState.low_spec
+	if want_light:
+		if _win_light == null:
+			_win_light = PointLight2D.new()
+			_win_light.texture = load("res://assets/light_soft.png")
+			_win_light.color = Color(1.0, 0.82, 0.45)
+			_win_light.energy = 0.55
+			_win_light.texture_scale = 0.65
+			_win_light.position = Vector2(0, -8)
+			add_child(_win_light)
+		_win_light.enabled = true
+	elif _win_light != null:
+		_win_light.enabled = false
 
 
 static func _wall_texture(mask: int) -> Texture2D:
@@ -114,6 +122,7 @@ func _apply_mask(mask: int) -> void:
 	_conn_mask = mask
 	if _sprite:
 		_sprite.texture = _wall_texture(mask)
+	_refresh_window_light()
 
 
 func update_connections(world: Node) -> void:

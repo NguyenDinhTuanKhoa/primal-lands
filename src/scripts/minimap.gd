@@ -3,8 +3,8 @@ extends Control
 ## Bản đồ nhỏ (Minimap) thời gian thực ở góc trên phải. Bấm M để bật/tắt.
 
 const MAP_SIZE := 136.0
-const VIEW_RADIUS := 780.0   # bán kính thế giới (px) hiển thị trên minimap
-const REFRESH_INTERVAL := 0.12
+const VIEW_RADIUS := 680.0   # bán kính thế giới (px) hiển thị trên minimap
+const REFRESH_INTERVAL := 0.25
 
 var _accum := 0.0
 
@@ -47,8 +47,8 @@ func _draw() -> void:
 	if wg and wg.has_method("is_water_tile") and wg.tilemap_layer:
 		var pt: Vector2i = wg.tilemap_layer.local_to_map(p_pos)
 		var tile_px := 64.0 * scale_f
-		for dx in range(-12, 13):
-			for dy in range(-12, 13):
+		for dx in range(-9, 10):
+			for dy in range(-9, 10):
 				var t := pt + Vector2i(dx, dy)
 				if wg.is_water_tile(t):
 					var wp: Vector2 = wg.tilemap_layer.map_to_local(t)
@@ -81,6 +81,15 @@ func _draw() -> void:
 		if mp.x >= 3 and mp.x <= MAP_SIZE - 3 and mp.y >= 3 and mp.y <= MAP_SIZE - 3:
 			draw_circle(mp, 3.5, Color("ff9f38"))
 
+	# Rương Kho Báu Cổ Đại (xanh ngọc viền vàng)
+	for tr in get_tree().get_nodes_in_group("treasure"):
+		if not is_instance_valid(tr) or not (tr is Node2D):
+			continue
+		var mp: Vector2 = center + ((tr as Node2D).global_position - p_pos) * scale_f
+		mp = mp.clamp(Vector2(5, 5), Vector2(MAP_SIZE - 5, MAP_SIZE - 5))
+		draw_rect(Rect2(mp - Vector2(3.0, 3.0), Vector2(6.0, 6.0)), Color("3bf2c5"), true)
+		draw_rect(Rect2(mp - Vector2(1.5, 1.5), Vector2(3.0, 3.0)), Color("ffd166"), true)
+
 	# Vật nuôi (vàng nhạt)
 	for a in get_tree().get_nodes_in_group("animal"):
 		if not is_instance_valid(a) or not (a is Node2D):
@@ -89,12 +98,16 @@ func _draw() -> void:
 		if mp.x >= 3 and mp.x <= MAP_SIZE - 3 and mp.y >= 3 and mp.y <= MAP_SIZE - 3:
 			draw_circle(mp, 2.2, Color("ffe89c"))
 
-	# Bóng đêm (đỏ)
+	# Bóng đêm (đỏ) & Trùm T-Rex (đỏ viền vàng lớn)
 	for e in get_tree().get_nodes_in_group("enemy"):
 		if not is_instance_valid(e) or not (e is Node2D):
 			continue
 		var mp: Vector2 = center + ((e as Node2D).global_position - p_pos) * scale_f
-		if mp.x >= 3 and mp.x <= MAP_SIZE - 3 and mp.y >= 3 and mp.y <= MAP_SIZE - 3:
+		if e.is_in_group("boss"):
+			mp = mp.clamp(Vector2(6, 6), Vector2(MAP_SIZE - 6, MAP_SIZE - 6))
+			draw_circle(mp, 4.8, Color("ffd166"))
+			draw_circle(mp, 3.4, Color("e63946"))
+		elif mp.x >= 3 and mp.x <= MAP_SIZE - 3 and mp.y >= 3 and mp.y <= MAP_SIZE - 3:
 			draw_circle(mp, 2.8, Color("ff4d4d"))
 
 	# Người chơi ở tâm

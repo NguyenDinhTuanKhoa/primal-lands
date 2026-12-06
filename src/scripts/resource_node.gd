@@ -31,6 +31,22 @@ var _sprite: Sprite2D
 var _shape: CollisionShape2D
 var _tween: Tween
 
+# Dùng chung 4 bản ShaderMaterial tĩnh cho toàn bộ rừng -> Godot gom hàng trăm cây vào 4 draw call thay vì 200 draw call!
+static var _wind_mats_wood: Array[ShaderMaterial] = []
+static var _wind_mats_bush: Array[ShaderMaterial] = []
+
+
+static func _shared_wind_mat(is_tree: bool, idx: int) -> ShaderMaterial:
+	var pool := _wind_mats_wood if is_tree else _wind_mats_bush
+	if pool.is_empty():
+		for i in 4:
+			var m := ShaderMaterial.new()
+			m.shader = WIND_SHADER
+			m.set_shader_parameter("phase", float(i) * (TAU / 4.0))
+			m.set_shader_parameter("strength", 2.4 if is_tree else 1.5)
+			pool.append(m)
+	return pool[posmod(idx, 4)]
+
 
 func _ready() -> void:
 	hits_left = max_hits
@@ -45,13 +61,10 @@ func _ready() -> void:
 	if _sprite:
 		_sprite.flip_h = randf() < 0.5
 		_sprite.position.x += randf_range(-3.0, 3.0)
-		if leafy:
-			var mat := ShaderMaterial.new()
-			mat.shader = WIND_SHADER
-			mat.set_shader_parameter("phase", randf_range(0.0, TAU))
-			mat.set_shader_parameter("strength", 2.4 if item_id == "wood" else 1.5)
-			_sprite.material = mat
-	VFX.add_drop_shadow(self, Vector2(38, 15) if item_id == "wood" else Vector2(28, 12), Vector2(0, 3))
+		if leafy and not GameState.low_spec:
+			_sprite.material = _shared_wind_mat(item_id == "wood", tile_pos.x * 3 + tile_pos.y)
+	if not GameState.low_spec:
+		VFX.add_drop_shadow(self, Vector2(38, 15) if item_id == "wood" else Vector2(28, 12), Vector2(0, 3))
 
 
 func hit(damage: int, from_position: Vector2) -> void:

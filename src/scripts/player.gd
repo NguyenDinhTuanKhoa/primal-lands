@@ -11,6 +11,7 @@ extends CharacterBody2D
 @onready var camera: Camera2D = $Camera2D
 
 const INTERACT_RADIUS := 56.0
+const RECOLOR_SHADER := preload("res://shaders/player_recolor.gdshader")
 const HIT_COOLDOWN := 0.42
 const FIRE_WARM_RADIUS := 165.0
 const MOVE_ACCEL := 980.0
@@ -18,6 +19,9 @@ const MOVE_FRICTION := 1200.0
 
 var last_direction: Vector2 = Vector2.DOWN
 var current_target: Node2D = null
+var mounted_dino: Animal = null
+var _ram_timer := 0.0
+var _mount_walk_t := 0.0
 
 var _interact_area: Area2D
 var _hit_timer := 0.0
@@ -32,10 +36,13 @@ var _mouse_place_held := false
 var _mouse_break_held := false
 var _build_timer := 0.0
 var _break_timer := 0.0
+var _warmth_scan_t := 0.0
+var _phys_step := 0
 var _last_build_tile := Vector2i(2147483647, 2147483647)
 
 var _tool_pivot: Node2D
 var _tool: Sprite2D
+var _recolor_mat: ShaderMaterial
 var _swinging := false
 var _swing_tween: Tween
 var _last_hint := ""
@@ -57,6 +64,12 @@ func _ready() -> void:
 	if camera:
 		camera.enabled = true
 
+	apply_appearance(GameState.hair_color, GameState.shirt_color, GameState.pants_color)
+	GameState.appearance_changed.connect(_on_appearance_changed)
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("broadcast_my_appearance"):
+		world.broadcast_my_appearance()
+
 	_build_interact_area()
 	_build_torch_light()
 	_build_tool()
@@ -68,6 +81,25 @@ func _ready() -> void:
 	GameState.inventory_changed.connect(_refresh_tool_visibility)
 	GameState.hotbar_changed.connect(_on_hotbar_changed)
 	_refresh_tool_visibility()
+
+
+func _on_appearance_changed() -> void:
+	apply_appearance(GameState.hair_color, GameState.shirt_color, GameState.pants_color)
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("broadcast_my_appearance"):
+		world.broadcast_my_appearance()
+
+
+func apply_appearance(hair: Color, shirt: Color, pants: Color) -> void:
+	if not sprite:
+		return
+	if _recolor_mat == null:
+		_recolor_mat = ShaderMaterial.new()
+		_recolor_mat.shader = RECOLOR_SHADER
+	_recolor_mat.set_shader_parameter("hair_color", hair)
+	_recolor_mat.set_shader_parameter("shirt_color", shirt)
+	_recolor_mat.set_shader_parameter("pants_color", pants)
+	sprite.material = _recolor_mat
 
 
 func _build_interact_area() -> void:
@@ -256,12 +288,17 @@ func _physics_process(delta: float) -> void:
 	_hit_timer -= delta
 	_build_timer -= delta
 	_break_timer -= delta
+	_warmth_scan_t -= delta
+	_phys_step += 1
 	handle_movement(delta)
 	update_animation()
 	_update_camera_shake(delta)
-	_update_target()
+	if (_phys_step & 1) == 0 or not is_instance_valid(current_target):
+		_update_target()
 	_update_tool_pose()
-	_update_warmth()
+	if _warmth_scan_t <= 0.0:
+		_warmth_scan_t = 0.15
+		_update_warmth()
 	_handle_actions()
 	_refresh_torch_light()
 
@@ -281,19 +318,139 @@ func _update_camera_shake(delta: float) -> void:
 
 
 func handle_movement(delta: float) -> void:
+	if mounted_dino != null and (not is_instance_valid(mounted_dino) or mounted_dino.is_dead()):
+		dismount()
+
 	var input_direction: Vector2 = Input.get_vector("move_left", "move_right", "move_up", "move_down")
+	var amulet_mult := 1.15 if GameState.count("primal_amulet") > 0 else 1.0
+
+	if is_riding():
+		GameState.sprinting = false
+		var mount_spd := (215.0 if mounted_dino.species == "parasaur" else 158.0) * (1.10 if amulet_mult > 1.0 else 1.0)
+		var target_vel := input_direction * mount_spd
+		var rate := MOVE_ACCEL * 1.25 if input_direction != Vector2.ZERO else MOVE_FRICTION
+		velocity = velocity.move_toward(target_vel, rate * delta)
+		move_and_slide()
+		_sync_mounted_dino(delta)
+		if _dust:
+			_dust.emitting = (not GameState.low_spec) and velocity.length() > 55.0
+		return
 
 	var want_sprint := Input.is_action_pressed("sprint") and input_direction != Vector2.ZERO
 	GameState.sprinting = want_sprint
 
-	var current_speed := speed * (sprint_multiplier if want_sprint else 1.0)
+	var current_speed := speed * amulet_mult * (sprint_multiplier if want_sprint else 1.0)
 	var target_vel := input_direction * current_speed
 	var rate := MOVE_ACCEL if input_direction != Vector2.ZERO else MOVE_FRICTION
 	velocity = velocity.move_toward(target_vel, rate * delta)
 	move_and_slide()
 
 	if _dust:
-		_dust.emitting = want_sprint and velocity.length() > 40.0
+		_dust.emitting = (not GameState.low_spec) and want_sprint and velocity.length() > 40.0
+
+
+func is_riding() -> bool:
+	return is_instance_valid(mounted_dino) and not mounted_dino.is_dead()
+
+
+func toggle_mount() -> bool:
+	if is_riding():
+		var old_name := mounted_dino.display_name
+		dismount()
+		GameState.message_requested.emit("Đã xuống khỏi %s." % old_name, Color("d8e2dc"))
+		return true
+
+	var best_dino: Animal = null
+	var best_d := 84.0 * 84.0
+	for node in get_tree().get_nodes_in_group("animal"):
+		if not is_instance_valid(node) or not (node is Animal):
+			continue
+		var a := node as Animal
+		if not a.is_mountable() or a.is_mounted:
+			continue
+		var d2 := global_position.distance_squared_to(a.global_position)
+		if d2 <= best_d:
+			best_d = d2
+			best_dino = a
+
+	if best_dino == null:
+		GameState.message_requested.emit("Đứng gần Khủng long Ba Sừng hoặc Mào Ống đã thuần hoá để cưỡi (R).", Color("ffb84d"))
+		return false
+
+	if GameState.count("saddle") <= 0:
+		GameState.message_requested.emit("Cần chế Yên cưỡi khủng long (C) trước khi cưỡi!", Color("ffb84d"))
+		return false
+
+	mounted_dino = best_dino
+	mounted_dino.is_mounted = true
+	_mount_walk_t = 0.0
+	if sprite:
+		sprite.position = Vector2(0, -13)
+	_sync_mounted_dino(0.0)
+	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal(mounted_dino.species), global_position, 0.95, -2.0)
+	var perk := "Húc đổ cây đá & quái khi chạy!" if mounted_dino.species == "triceratops" else "Chạy siêu tốc không tốn sức!"
+	GameState.message_requested.emit("Đang cưỡi %s — %s (R để xuống)" % [mounted_dino.display_name, perk], Color("8ee88e"))
+	return true
+
+
+func dismount() -> void:
+	if is_instance_valid(mounted_dino):
+		mounted_dino.is_mounted = false
+		mounted_dino.home = global_position
+		mounted_dino.velocity = Vector2.ZERO
+		if mounted_dino._sprite:
+			mounted_dino._sprite.position.y = 0.0
+			mounted_dino._sprite.rotation = 0.0
+	mounted_dino = null
+	if sprite:
+		sprite.position = Vector2.ZERO
+
+
+func _sync_mounted_dino(delta: float) -> void:
+	if not is_riding():
+		return
+	mounted_dino.global_position = global_position + Vector2(0, -1)
+	mounted_dino.home = global_position
+	if sprite and not (_lunge_tween and _lunge_tween.is_valid()):
+		sprite.position = Vector2(0, -13)
+	if mounted_dino._sprite:
+		if absf(last_direction.x) > 0.05:
+			mounted_dino._sprite.flip_h = last_direction.x > 0
+		if velocity.length() > 8.0:
+			_mount_walk_t += delta * 15.0
+			var bob := -absf(sin(_mount_walk_t)) * 3.5
+			mounted_dino._sprite.position.y = bob
+			mounted_dino._sprite.rotation = sin(_mount_walk_t) * 0.05
+			if sprite and not (_lunge_tween and _lunge_tween.is_valid()):
+				sprite.position = Vector2(0, -13.0 + bob)
+		else:
+			mounted_dino._sprite.position.y = 0.0
+			mounted_dino._sprite.rotation = 0.0
+
+	if mounted_dino.species == "triceratops" and velocity.length() > 55.0:
+		_ram_timer -= delta
+		if _ram_timer <= 0.0:
+			_try_triceratops_ram()
+
+
+func _try_triceratops_ram() -> void:
+	if not _interact_area:
+		return
+	var hit_any := false
+	for body in _interact_area.get_overlapping_bodies():
+		if not is_instance_valid(body) or body == mounted_dino:
+			continue
+		if body is Enemy and not body.is_dead():
+			body.hurt(12.0, global_position)
+			hit_any = true
+		elif body is ResourceNode and not body.depleted and not body.requires_pickaxe:
+			if body.item_id in ["wood", "stone"]:
+				body.hit(2, global_position)
+				hit_any = true
+	if hit_any:
+		_ram_timer = 0.28
+		shake_camera(2.2, 0.09)
+		EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal("triceratops"), global_position, 1.08, -5.0)
 
 
 func update_animation() -> void:
@@ -369,8 +526,12 @@ func _update_target() -> void:
 
 ## Hạng ưu tiên khi bấm E; 99 nghĩa là bỏ qua.
 func _target_priority(body: Node) -> int:
+	if body == mounted_dino:
+		return 99
 	if body is Enemy:
 		return 0 if not body.is_dead() else 99
+	if body.is_in_group("treasure"):
+		return 1
 	if body is Animal:
 		return 1 if not body.is_dead() else 99
 	if body is ResourceNode:
@@ -472,6 +633,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_B:
 			GameState.cycle_build_item()
+		elif event.keycode == KEY_R:
+			toggle_mount()
 		elif event.keycode >= KEY_1 and event.keycode <= KEY_9:
 			GameState.select_slot(event.keycode - KEY_1)
 		elif event.keycode == KEY_0:
@@ -639,9 +802,10 @@ func _play_lunge() -> void:
 	if _lunge_tween and _lunge_tween.is_valid():
 		_lunge_tween.kill()
 	var dir := Vector2(last_direction.x, last_direction.y * 0.6).normalized()
+	var base_spr_pos := Vector2(0, -13) if is_riding() else Vector2.ZERO
 	_lunge_tween = create_tween()
-	_lunge_tween.tween_property(sprite, "position", dir * 6.0, 0.06)
-	_lunge_tween.tween_property(sprite, "position", Vector2.ZERO, 0.12) \
+	_lunge_tween.tween_property(sprite, "position", base_spr_pos + dir * 6.0, 0.06)
+	_lunge_tween.tween_property(sprite, "position", base_spr_pos, 0.12) \
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
@@ -653,9 +817,16 @@ func _refresh_torch_light() -> void:
 	if has_torch:
 		target_energy = 0.85 if TimeManager.is_night else 0.35
 	_torch_light.energy = lerpf(_torch_light.energy, target_energy, 0.12)
+	_torch_light.enabled = _torch_light.energy > 0.02
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(mounted_dino):
+		mounted_dino.is_mounted = false
 
 
 func _on_died() -> void:
+	dismount()
 	velocity = Vector2.ZERO
 	anim_player.stop()
 	if _tool_pivot:

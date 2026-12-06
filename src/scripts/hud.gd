@@ -36,6 +36,9 @@ var _interact_label: Label
 var _build_banner: Label
 var _minimap: Control
 var _vignette: TextureRect
+var _boss_panel: PanelContainer
+var _boss_bar: ProgressBar
+var _boss_label: Label
 
 var _craft_panel: PanelContainer
 var _craft_list: VBoxContainer
@@ -46,6 +49,7 @@ var _chest_bag_grid: GridContainer
 var _chest_box_grid: GridContainer
 var _active_chest: Node = null
 var _pause_panel: Control
+var _low_spec_btn: Button
 var _intro_panel: Control
 var _death_panel: Control
 var _win_panel: Control
@@ -54,6 +58,7 @@ var _win_stats_label: Label
 var _craft_open := false
 var _inv_open := false
 var _paused := false
+var _ui_tick := 0.0
 
 
 func _ready() -> void:
@@ -86,12 +91,24 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_M and _minimap:
 			_minimap.visible = not _minimap.visible
 			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_F3:
+			GameState.toggle_low_spec()
+			_refresh_low_spec_btn()
+			get_viewport().set_input_as_handled()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_ui_tick += delta
+	if _ui_tick < 0.20:
+		return
+	_ui_tick = 0.0
 	if _day_label and TimeManager.active:
-		_day_label.text = "NGÀY %d" % TimeManager.day
-		_clock_label.text = TimeManager.get_clock_text()
+		var day_txt := "NGÀY %d" % TimeManager.day
+		if _day_label.text != day_txt:
+			_day_label.text = day_txt
+		var clk_txt := TimeManager.get_clock_text()
+		if _clock_label.text != clk_txt:
+			_clock_label.text = clk_txt
 		_refresh_objective()
 		var night_tint := TimeManager.is_night
 		_clock_label.add_theme_color_override("font_color", Color("8fa4ff") if night_tint else C_DIM)
@@ -101,8 +118,13 @@ func _process(_delta: float) -> void:
 				tags.append("Trong nhà ấm áp")
 			if GameState.is_raining:
 				tags.append("Trời đang mưa (cây lớn nhanh)")
-			_status_label.text = "  ·  ".join(tags)
+			if GameState.low_spec:
+				tags.append("Chế độ Máy yếu (F3)")
+			var st_txt := "  ·  ".join(tags)
+			if _status_label.text != st_txt:
+				_status_label.text = st_txt
 			_status_label.visible = not tags.is_empty()
+	_update_boss_bar()
 	_update_vignette()
 
 
@@ -118,6 +140,7 @@ func _build() -> void:
 
 	_build_stats()
 	_build_info()
+	_build_boss_bar()
 	_build_minimap()
 	_build_hotbar()
 	_build_interact_hint()
@@ -165,12 +188,12 @@ func _make_bar(parent: Control, title: String, color: Color) -> ProgressBar:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(row)
 
-	var label := _label(title, 12, C_DIM)
+	var label := _label(title, 13, C_TEXT)
 	label.add_theme_constant_override("outline_size", 3)
 	row.add_child(label)
 
 	var bar := ProgressBar.new()
-	bar.custom_minimum_size = Vector2(196, 14)
+	bar.custom_minimum_size = Vector2(210, 16)
 	bar.max_value = 100.0
 	bar.value = 100.0
 	bar.show_percentage = false
@@ -272,13 +295,78 @@ func _build_info() -> void:
 	_status_label.visible = false
 	box.add_child(_status_label)
 
-	_objective_label = _label("", 15, C_TEXT)
+	_objective_label = _label("", 16, C_TEXT)
 	_objective_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_objective_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_objective_label.add_theme_constant_override("outline_size", 5)
 	_objective_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	_objective_label.custom_minimum_size = Vector2(452, 0)
+	_objective_label.custom_minimum_size = Vector2(480, 0)
 	box.add_child(_objective_label)
+
+
+func _build_boss_bar() -> void:
+	_boss_panel = PanelContainer.new()
+	_boss_panel.name = "BossHealthPanel"
+	_boss_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_boss_panel.position = Vector2(-210, 96)
+	_boss_panel.custom_minimum_size = Vector2(420, 0)
+	_boss_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_panel.visible = false
+
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.11, 0.04, 0.05, 0.92)
+	sb.set_corner_radius_all(7)
+	sb.set_border_width_all(2)
+	sb.border_color = Color("ffd166")
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 8
+	_boss_panel.add_theme_stylebox_override("panel", sb)
+	_root.add_child(_boss_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 3)
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_panel.add_child(vbox)
+
+	_boss_label = _label("CHÚA TỂ T-REX", 13, C_GOLD)
+	_boss_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_label.add_theme_constant_override("outline_size", 4)
+	vbox.add_child(_boss_label)
+
+	_boss_bar = ProgressBar.new()
+	_boss_bar.custom_minimum_size = Vector2(396, 14)
+	_boss_bar.max_value = 150.0
+	_boss_bar.value = 150.0
+	_boss_bar.show_percentage = false
+	_boss_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.04, 0.02, 0.02, 0.85)
+	bg.set_corner_radius_all(4)
+	_boss_bar.add_theme_stylebox_override("background", bg)
+
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color("e63946")
+	fill.set_corner_radius_all(4)
+	_boss_bar.add_theme_stylebox_override("fill", fill)
+	vbox.add_child(_boss_bar)
+
+
+func _update_boss_bar() -> void:
+	if not _boss_panel:
+		return
+	var boss := get_tree().get_first_node_in_group("boss")
+	if is_instance_valid(boss) and boss.has_method("is_dead") and not boss.is_dead():
+		var cur_hp := float(boss.get("hp"))
+		var max_hp := maxf(1.0, float(boss.get("max_hp")))
+		_boss_bar.max_value = max_hp
+		_boss_bar.value = clampf(cur_hp, 0.0, max_hp)
+		_boss_label.text = "CHÚA TỂ T-REX  —  %d / %d MÁU" % [int(ceil(cur_hp)), int(max_hp)]
+		_boss_panel.visible = true
+	else:
+		_boss_panel.visible = false
 
 
 func _build_hotbar() -> void:
@@ -372,10 +460,10 @@ func _build_minimap() -> void:
 
 
 func _build_hint() -> void:
-	_hint_label = _label("Chuột trái/E đánh·phá  ·  Chuột phải đặt khối  ·  Lăn chuột đổi đồ  ·  Tab túi đồ  ·  M bản đồ  ·  C chế tạo", 12, C_TEXT)
+	_hint_label = _label("Chuột trái/E đánh·phá  ·  Chuột phải đặt khối  ·  R cưỡi thú  ·  Tab túi đồ  ·  M bản đồ  ·  C chế tạo", 14, C_TEXT)
 	_hint_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	_hint_label.position = Vector2(-420, -34)
-	_hint_label.custom_minimum_size = Vector2(840, 0)
+	_hint_label.position = Vector2(-460, -34)
+	_hint_label.custom_minimum_size = Vector2(920, 0)
 	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint_label.add_theme_constant_override("outline_size", 5)
 	_hint_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.92))
@@ -462,7 +550,9 @@ func _refresh_build_banner(_id: String) -> void:
 
 func _refresh_objective() -> void:
 	if _objective_label:
-		_objective_label.text = GameState.get_objective()
+		var obj := GameState.get_objective()
+		if _objective_label.text != obj:
+			_objective_label.text = obj
 
 
 func _on_interact_hint(text: String) -> void:
@@ -493,33 +583,40 @@ func _show_toast(text: String, color: Color = C_TEXT) -> void:
 func _build_craft_panel() -> void:
 	_craft_panel = PanelContainer.new()
 	_craft_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
-	_craft_panel.position = Vector2(-392, -220)
-	_craft_panel.custom_minimum_size = Vector2(360, 440)
+	_craft_panel.position = Vector2(-464, -255)
+	_craft_panel.custom_minimum_size = Vector2(444, 510)
 	_craft_panel.add_theme_stylebox_override("panel", _panel_style())
 	_craft_panel.visible = false
 	_root.add_child(_craft_panel)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 8)
+	vbox.add_theme_constant_override("separation", 10)
 	_craft_panel.add_child(vbox)
 
-	var title := _label("CHẾ TẠO", 20, C_GOLD)
+	var title := _label("CHẾ TẠO", 23, C_GOLD)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
 
 	# danh sách dài hơn bảng -> cho cuộn để không tràn màn hình
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(324, 340)
+	scroll.custom_minimum_size = Vector2(408, 396)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vbox.add_child(scroll)
 
+	var margin := MarginContainer.new()
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.add_theme_constant_override("margin_right", 14)
+	scroll.add_child(margin)
+
 	_craft_list = VBoxContainer.new()
 	_craft_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_craft_list.add_theme_constant_override("separation", 6)
-	scroll.add_child(_craft_list)
+	_craft_list.add_theme_constant_override("separation", 10)
+	margin.add_child(_craft_list)
 
 	var close := Button.new()
 	close.text = "Đóng (C)"
+	close.custom_minimum_size = Vector2(0, 38)
+	close.add_theme_font_size_override("font_size", 16)
 	close.pressed.connect(_toggle_craft)
 	vbox.add_child(close)
 
@@ -544,16 +641,16 @@ func _make_recipe_row(id: String) -> Control:
 
 	var icon := TextureRect.new()
 	icon.texture = ItemDB.item_icon(id)
-	icon.custom_minimum_size = Vector2(40, 40)
+	icon.custom_minimum_size = Vector2(46, 46)
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	row.add_child(icon)
 
 	var info := VBoxContainer.new()
-	info.add_theme_constant_override("separation", 0)
+	info.add_theme_constant_override("separation", 2)
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
-	var name_label := _label(ItemDB.item_name(id), 15, C_TEXT)
+	var name_label := _label(ItemDB.item_name(id), 17, C_TEXT)
 	info.add_child(name_label)
 
 	var cost_parts: Array[String] = []
@@ -561,12 +658,12 @@ func _make_recipe_row(id: String) -> Control:
 		var need := int(cost[mat])
 		var have := GameState.count(mat)
 		cost_parts.append("%s %d/%d" % [ItemDB.item_name(mat), have, need])
-	var cost_label := _label("  ·  ".join(cost_parts), 12, C_DIM)
+	var cost_label := _label("  ·  ".join(cost_parts), 14, Color("e5ded2"))
 	info.add_child(cost_label)
 
-	var desc := _label(String(recipe.get("desc", "")), 11, Color("8f8a80"))
+	var desc := _label(String(recipe.get("desc", "")), 13, Color("bdb6a8"))
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	desc.custom_minimum_size = Vector2(196, 0)
+	desc.custom_minimum_size = Vector2(228, 0)
 	info.add_child(desc)
 
 	var can := GameState.can_afford(cost)
@@ -583,7 +680,8 @@ func _make_recipe_row(id: String) -> Control:
 
 	var btn := Button.new()
 	btn.text = "Làm"
-	btn.custom_minimum_size = Vector2(54, 32)
+	btn.custom_minimum_size = Vector2(64, 38)
+	btn.add_theme_font_size_override("font_size", 15)
 	btn.disabled = locked or (recipe.get("unique", false) and GameState.count(id) > 0)
 	if can and not btn.disabled:
 		btn.add_theme_color_override("font_color", C_GOOD)
@@ -593,7 +691,8 @@ func _make_recipe_row(id: String) -> Control:
 	if GameState.is_buildable(id) and GameState.count(id) > 0:
 		var place_btn := Button.new()
 		place_btn.text = "Đặt"
-		place_btn.custom_minimum_size = Vector2(46, 32)
+		place_btn.custom_minimum_size = Vector2(54, 38)
+		place_btn.add_theme_font_size_override("font_size", 15)
 		place_btn.add_theme_color_override("font_color", C_GOLD)
 		place_btn.pressed.connect(_on_place_pressed.bind(id))
 		row.add_child(place_btn)
@@ -894,6 +993,13 @@ func _build_pause_panel() -> void:
 	resume.pressed.connect(_toggle_pause)
 	vbox.add_child(resume)
 
+	_low_spec_btn = _big_button("Chế độ Máy yếu (F3): TẮT")
+	_low_spec_btn.pressed.connect(func() -> void:
+		GameState.toggle_low_spec()
+		_refresh_low_spec_btn()
+	)
+	vbox.add_child(_low_spec_btn)
+
 	var menu := _big_button("Về menu chính")
 	menu.pressed.connect(_on_quit_to_menu)
 	vbox.add_child(menu)
@@ -910,9 +1016,16 @@ func _toggle_pause() -> void:
 	_paused = not _paused
 	get_tree().paused = _paused
 	_pause_panel.visible = _paused
+	if _paused:
+		_refresh_low_spec_btn()
 	if _paused and _craft_open:
 		_craft_open = false
 		_craft_panel.visible = false
+
+
+func _refresh_low_spec_btn() -> void:
+	if _low_spec_btn:
+		_low_spec_btn.text = "Chế độ Máy yếu (F3): %s" % ("BẬT" if GameState.low_spec else "TẮT")
 
 
 # --- Màn hình mở đầu ---------------------------------------------------------

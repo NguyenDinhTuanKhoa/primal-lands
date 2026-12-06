@@ -31,6 +31,11 @@ func _physics_process(delta: float) -> void:
 	if _sprite:
 		_sprite.modulate = Color(2.2, 1.5, 1.5) if _hit_flash > 0.0 else Color.WHITE
 
+	if _is_remote_client():
+		if _net_target_pos != Vector2.ZERO:
+			global_position = global_position.lerp(_net_target_pos, clampf(delta * 14.0, 0.0, 1.0))
+		return
+
 	var target := _nearest_target()
 	var fire := _nearest_fire()
 	var fleeing := fire != null and global_position.distance_to(fire.global_position) < FIRE_PANIC_RANGE

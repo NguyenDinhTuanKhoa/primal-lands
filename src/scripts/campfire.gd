@@ -77,6 +77,8 @@ func _process(delta: float) -> void:
 		_extinguish()
 		return
 
+	if _embers:
+		_embers.emitting = not GameState.low_spec
 	_flicker_t += delta
 	var f := 1.0 + sin(_flicker_t * 11.0) * 0.07 + sin(_flicker_t * 23.7) * 0.04
 	_light.energy = 1.25 * f
@@ -103,6 +105,10 @@ func _extinguish() -> void:
 	if _light:
 		var tw := create_tween()
 		tw.tween_property(_light, "energy", 0.0, 1.2)
+		tw.tween_callback(func() -> void:
+			if _light:
+				_light.enabled = false
+		)
 	if _audio:
 		var tw2 := create_tween()
 		tw2.tween_property(_audio, "volume_db", -60.0, 1.2)

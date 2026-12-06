@@ -1,0 +1,10 @@
+# Godot 4+ cache & build outputs
+.godot/
+**/android/
+*.tmp
+*.log
+
+# Local agent / IDE worktrees
+.kilo/
+.vscode/
+.idea/

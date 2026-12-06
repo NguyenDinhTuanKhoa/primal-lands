@@ -64,10 +64,10 @@ func _build_collision() -> void:
 
 
 func _process(delta: float) -> void:
-	_t += delta
-	for i in _fish_dots.size():
-		var f := _fish_dots[i]
-		if f.visible:
+	if fish_count > 0 and not GameState.low_spec:
+		_t += delta
+		for i in fish_count:
+			var f := _fish_dots[i]
 			var ang := _t * (1.2 + i * 0.25) + i * 1.5
 			f.position = Vector2(cos(ang) * 12.0, sin(ang * 1.3) * 8.0)
 			f.flip_h = sin(ang) > 0.0

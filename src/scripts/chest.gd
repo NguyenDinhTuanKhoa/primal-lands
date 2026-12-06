@@ -62,6 +62,7 @@ func deposit(id: String, amount: int = 1) -> bool:
 	if not GameState.remove_item(id, amount):
 		return false
 	items[id] = int(items.get(id, 0)) + amount
+	_broadcast_items()
 	return true
 
 
@@ -74,7 +75,19 @@ func withdraw(id: String, amount: int = 1) -> bool:
 	else:
 		items[id] = have - amount
 	GameState.add_item(id, amount)
+	_broadcast_items()
 	return true
+
+
+func _broadcast_items() -> void:
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("sync_chest_items"):
+		world.sync_chest_items(tile_pos, items)
+
+
+func set_items_remote(new_items: Dictionary) -> void:
+	items = new_items.duplicate()
+	GameState.inventory_changed.emit()
 
 
 func dump_all_to_player() -> void:

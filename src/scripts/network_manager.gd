@@ -31,4 +31,19 @@ func join_game(ip: String, port: int = DEFAULT_PORT) -> Error:
 func close_connection() -> void:
 	if peer:
 		peer.close()
-		multiplayer.multiplayer_peer = null
+		peer = null
+		multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+
+
+## Lấy danh sách IPv4 mạng LAN thật của máy hiện tại để Host đọc cho bạn bè nhập.
+func get_local_lan_ips() -> Array[String]:
+	var result: Array[String] = []
+	for addr in IP.get_local_addresses():
+		if not (addr is String):
+			continue
+		var s := String(addr)
+		if s.find(":") != -1 or s == "127.0.0.1" or s.begins_with("169.254."):
+			continue
+		if s.begins_with("192.168.") or s.begins_with("10.") or s.begins_with("172."):
+			result.append(s)
+	return result

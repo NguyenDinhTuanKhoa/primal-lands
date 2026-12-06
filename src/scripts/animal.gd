@@ -5,7 +5,7 @@ extends CharacterBody2D
 ## Đã thuần hoá thì quanh quẩn quanh "nhà" — nên rào lại để bóng đêm không ăn thịt.
 
 enum State { WILD, TAMED }
- # hello
+const MAX_HP=10.0
 const WANDER_SPEED := 26.0
 const FLEE_SPEED := 70.0
 const FLEE_RANGE := 78.0          # chỉ bỏ chạy khi người chơi tới khá gần -> vẫn bấm E kịp
@@ -35,6 +35,9 @@ var hunger := HUNGER_MAX
 var produce_timer := 0.0
 var home := Vector2.ZERO
 var is_baby := false
+var is_mounted := false
+var _net_puppet := false
+var _net_target_pos := Vector2.ZERO
 var grow_timer := 0.0
 var _love_timer := 0.0
 var _breed_cooldown := 0.0
@@ -91,8 +94,22 @@ func _build_collision() -> void:
 	add_child(shape)
 
 
+func apply_net_state(pos: Vector2, st: int, baby: bool, flip: bool) -> void:
+	_net_puppet = true
+	_net_target_pos = pos
+	state = st as State
+	is_baby = baby
+	if _sprite:
+		_sprite.flip_h = flip
+
+
 func _physics_process(delta: float) -> void:
 	if _dead:
+		return
+
+	if (_net_puppet or (multiplayer.has_multiplayer_peer() and not multiplayer.is_server())) and not is_mounted:
+		if _net_target_pos != Vector2.ZERO:
+			global_position = global_position.lerp(_net_target_pos, clampf(delta * 14.0, 0.0, 1.0))
 		return
 
 	_hit_flash = maxf(0.0, _hit_flash - delta)
@@ -121,6 +138,15 @@ func _physics_process(delta: float) -> void:
 
 	_update_production(delta)
 	_update_trough(delta)
+	if is_mounted:
+		home = global_position
+		velocity = Vector2.ZERO
+		return
+	# Tối ưu CPU máy yếu: thú hoang ở quá xa ngoài màn hình (>850px) tạm nghỉ vật lý
+	var near_p := _nearest_player()
+	if state == State.WILD and near_p != null and global_position.distance_squared_to(near_p.global_position) > 722500.0:
+		velocity = Vector2.ZERO
+		return
 	_update_movement(delta)
 
 
@@ -319,6 +345,10 @@ func is_tamed() -> bool:
 	return state == State.TAMED and not _dead
 
 
+func is_mountable() -> bool:
+	return is_tamed() and not is_baby and species in ["triceratops", "parasaur"]
+
+
 func is_dead() -> bool:
 	return _dead
 
@@ -337,8 +367,14 @@ func get_prompt() -> String:
 	if is_baby:
 		return "%s non (đang lớn %d%%)" % [display_name, int(clampf(grow_timer / GROW_ADULT_TIME, 0.0, 1.0) * 100.0)]
 	if hunger < PRODUCE_HUNGER_MIN:
-		return "%s đang đói   ·   E cho ăn để có %s" % [display_name, ItemDB.item_name(product_id)]
-	return "E — Cho ăn   ·   %s %d%%" % [ItemDB.item_name(product_id), int(progress_ratio() * 100.0)]
+		var base_hungry := "%s đang đói   ·   E cho ăn để có %s" % [display_name, ItemDB.item_name(product_id)]
+		if is_mountable() and GameState.count("saddle") > 0:
+			return base_hungry + "   ·   R cưỡi"
+		return base_hungry
+	var prompt := "E — Cho ăn   ·   %s %d%%" % [ItemDB.item_name(product_id), int(progress_ratio() * 100.0)]
+	if is_mountable() and GameState.count("saddle") > 0:
+		prompt += "   ·   R cưỡi"
+	return prompt
 
 
 func interact(_player: Node2D) -> void:
@@ -407,6 +443,7 @@ func _die() -> void:
 	if _dead:
 		return
 	_dead = true
+	is_mounted = false
 	remove_from_group("animal")
 	collision_layer = 0
 	if state == State.TAMED:

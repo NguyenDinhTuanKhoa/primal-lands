@@ -13,6 +13,8 @@ var tile_pos := Vector2i.ZERO
 
 var _sprite: Sprite2D
 var _bees: CPUParticles2D
+var _flower_scan_t := 0.0
+var _cached_near_flowers := false
 
 
 func _ready() -> void:
@@ -71,11 +73,16 @@ func _has_nearby_flowers() -> bool:
 func _process(delta: float) -> void:
 	var active_bees := GameState.active and not TimeManager.is_night and not GameState.is_raining
 	if _bees:
-		_bees.emitting = active_bees
+		_bees.emitting = active_bees and not GameState.low_spec
 	if not active_bees or honey >= MAX_HONEY:
 		return
 
-	var mult := 1.55 if _has_nearby_flowers() else 1.0
+	_flower_scan_t -= delta
+	if _flower_scan_t <= 0.0:
+		_flower_scan_t = 3.0
+		_cached_near_flowers = _has_nearby_flowers()
+
+	var mult := 1.55 if _cached_near_flowers else 1.0
 	timer += delta * mult
 	if timer >= PRODUCE_TIME:
 		timer = 0.0

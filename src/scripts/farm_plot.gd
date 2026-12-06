@@ -16,6 +16,7 @@ var state: State = State.EMPTY
 var growth := 0.0                # 0 .. GROW_TIME
 var crop_type := "crop"          # "crop" (củ mì) hoặc "veg" (rau xanh)
 var tile_pos := Vector2i.ZERO
+var _last_vis_growth := -10.0
 
 var _soil: Sprite2D
 var _crop: Sprite2D
@@ -71,12 +72,14 @@ func _process(delta: float) -> void:
 		rate *= 1.6   # mưa tưới đất làm cây lớn nhanh hơn 60%
 	var target_time := GROW_TIME * 0.72 if crop_type == "veg" else GROW_TIME
 	growth = minf(target_time, growth + delta * rate)
-	_refresh_visual()
-
 	if growth >= target_time:
 		state = State.RIPE
+		_last_vis_growth = growth
 		_refresh_visual()
 		GameState.message_requested.emit("Cây trồng đã chín.", Color("8ee88e"))
+	elif absf(growth - _last_vis_growth) >= 0.8:
+		_last_vis_growth = growth
+		_refresh_visual()
 
 
 func _refresh_visual() -> void:

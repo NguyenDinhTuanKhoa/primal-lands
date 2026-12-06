@@ -65,6 +65,21 @@ const ITEMS := {
 		"icon": "res://assets/item_dino_spear.png",
 		"color": Color("f5efe0"),
 	},
+	"saddle": {
+		"name": "Yên cưỡi khủng long",
+		"icon": "res://assets/item_saddle.png",
+		"color": Color("b86f3b"),
+	},
+	"boss_horn": {
+		"name": "Tù và cổ đại",
+		"icon": "res://assets/item_boss_horn.png",
+		"color": Color("dfd7c5"),
+	},
+	"primal_amulet": {
+		"name": "Bùa cổ đại",
+		"icon": "res://assets/item_primal_amulet.png",
+		"color": Color("ff3b5c"),
+	},
 	"honey": {
 		"name": "Mật ong",
 		"icon": "res://assets/item_honey.png",
@@ -277,12 +292,12 @@ const HOTBAR := ["wood", "stone", "berry", "cooked_fish", "axe", "pickaxe", "spe
 
 ## Thứ tự hiển thị trong bảng chế tạo
 const RECIPE_ORDER := [
-	"axe", "pickaxe", "spear", "dino_spear", "fishing_rod", "bow", "arrow", "wool_coat",
+	"axe", "pickaxe", "spear", "dino_spear", "fishing_rod", "bow", "arrow", "wool_coat", "saddle",
 	"furnace", "iron_bar", "iron_axe", "iron_sword",
 	"cooked_fish", "cooked_meat", "mushroom_soup", "warm_meal",
 	"campfire", "torch", "torch_post",
 	"wood_floor", "house_wall", "door", "bed", "chest", "wall", "fence_gate",
-	"farm", "trough", "fish_pond", "beehive", "seed", "veg_seed", "carrot_seed", "beacon"
+	"farm", "trough", "fish_pond", "beehive", "seed", "veg_seed", "carrot_seed", "boss_horn", "beacon"
 ]
 
 ## Công thức: id -> { cost: {item: số lượng}, desc: mô tả, unique: có phải trang bị không }
@@ -336,6 +351,15 @@ const RECIPES := {
 		"cost": {"dino_tooth": 1, "wood": 3},
 		"desc": "Giáo răng khủng long cổ đại: cận chiến 6 sát thương, phóng lao xuyên mạnh!",
 		"unique": true,
+	},
+	"saddle": {
+		"cost": {"wood": 3, "wool": 2},
+		"desc": "Bấm phím R cạnh Khủng long đã thuần (Triceratops / Parasaur) để nhảy lên cưỡi!",
+		"unique": true,
+	},
+	"boss_horn": {
+		"cost": {"dino_tooth": 1, "wood": 2},
+		"desc": "Thổi tù và triệu hồi Chúa Tể Bạo Chúa T-Rex để săn Bùa Cổ Đại!",
 	},
 	"beehive": {
 		"cost": {"wood": 5, "seed": 1},

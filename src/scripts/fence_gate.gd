@@ -114,6 +114,16 @@ func interact(_player: Node2D) -> void:
 	is_open = not is_open
 	_apply_state()
 	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_door(is_open), global_position, 1.15, -5.0)
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("sync_door_state"):
+		world.sync_door_state(tile_pos, is_open)
+
+
+func set_open_remote(open_st: bool) -> void:
+	if _broken:
+		return
+	is_open = open_st
+	_apply_state()
 
 
 func damage(amount: float) -> void:

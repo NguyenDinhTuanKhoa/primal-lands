@@ -34,6 +34,7 @@ func _clear_current_scene() -> void:
 
 func _load_main_menu() -> void:
 	_clear_current_scene()
+	NetworkManager.close_connection()
 	GameState.reset_to_menu()
 	TimeManager.reset()
 	get_tree().paused = false
@@ -69,11 +70,12 @@ func _load_multiplayer_menu() -> void:
 func _load_multiplayer_game(is_host: bool, ip: String, port: int) -> void:
 	_clear_current_scene()
 
-	# Khởi tạo cấu hình mạng ENet thông qua NetworkManager
-	if is_host:
-		NetworkManager.host_game(port)
-	else:
-		NetworkManager.join_game(ip, port)
+	# Khởi tạo cấu hình mạng ENet thông qua NetworkManager nếu MultiplayerMenu chưa mở sẵn
+	if not multiplayer.has_multiplayer_peer():
+		if is_host:
+			NetworkManager.host_game(port)
+		else:
+			NetworkManager.join_game(ip, port)
 
 	current_scene = world_scene.instantiate()
 	scene_container.add_child(current_scene)
