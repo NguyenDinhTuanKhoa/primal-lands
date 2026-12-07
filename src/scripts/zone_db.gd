@@ -106,7 +106,7 @@ const PORTALS := {
 
 const FOUNTAIN_TILE := Vector2i(-4, 2)
 
-## Quần thể 12 Tượng Đài Kỷ Niệm Tốt Nghiệp ĐH Trà Vinh & Bạn Bè ngay quảng trường trung tâm Làng Bồ Câu
+## Quần thể 14 Tượng Đài Kỷ Niệm Tốt Nghiệp ĐH Trà Vinh & Bạn Bè ngay quảng trường trung tâm Làng Bồ Câu
 const STATUE_TILES := {
 	Vector2i(0, -2): "tvu_group7",
 	Vector2i(-3, -1): "tvu_solo",
@@ -120,6 +120,8 @@ const STATUE_TILES := {
 	Vector2i(3, -5): "cool_mask",
 	Vector2i(-3, 5): "classroom_group",
 	Vector2i(3, 6): "xiangqi_chess",
+	Vector2i(-7, -5): "moto_trio",
+	Vector2i(7, -5): "red_chair",
 }
 
 ## Rương Kho Báu cố định trong Map Mỏ, Đảo Tàn Tích, Rừng Ngập Mặn & Kỷ Băng Hà

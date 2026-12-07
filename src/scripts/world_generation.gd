@@ -522,12 +522,12 @@ func _place_biome_overlay(global_tile: Vector2i, zid: String, is_water: bool) ->
 
 
 func _is_village_road_tile(tile: Vector2i) -> bool:
-	# Sân thềm đá tôn nghiêm dưới chân Quần thể 12 Tượng Đài Kỷ Niệm Làng Bồ Câu
+	# Sân thềm đá tôn nghiêm dưới chân Quần thể 14 Tượng Đài Kỷ Niệm Làng Bồ Câu
 	if tile.y == -2 and absi(tile.x) <= 2:
 		return true
 	if tile.y == -2 and ((tile.x >= -8 and tile.x <= -4) or (tile.x >= 5 and tile.x <= 7)):
 		return true
-	if tile.y == -5 and tile.x >= -4 and tile.x <= -2:
+	if tile.y == -5 and ((tile.x >= -8 and tile.x <= -6) or (tile.x >= -4 and tile.x <= -2) or (tile.x >= 6 and tile.x <= 8)):
 		return true
 	if tile.y == 5 and tile.x >= -4 and tile.x <= -2:
 		return true
@@ -551,7 +551,7 @@ func _is_reserved_landmark_tile(tile: Vector2i) -> bool:
 	for st_t in ZoneDB.STATUE_TILES.keys():
 		var st_pos: Vector2i = st_t
 		var kind := String(ZoneDB.STATUE_TILES[st_t])
-		if kind in ["tvu_group7", "tvu_group8", "trio", "classroom_group", "yellow_polo_duo", "xiangqi_chess"] and absi(tile.x - st_pos.x) <= 2 and absi(tile.y - st_pos.y) <= 1:
+		if kind in ["tvu_group7", "tvu_group8", "trio", "classroom_group", "yellow_polo_duo", "xiangqi_chess", "moto_trio", "red_chair"] and absi(tile.x - st_pos.x) <= 2 and absi(tile.y - st_pos.y) <= 1:
 			return true
 		if Vector2(tile - st_pos).length() <= 1.8:
 			return true

@@ -137,6 +137,28 @@ const STATUE_CONFIGS := {
 		"offset_y": -51.0,
 		"label_y": -126.0,
 	},
+	"moto_trio": {
+		"tex": "res://assets/statue_moto_trio.png",
+		"tag": "🏍️ Bộ Ba Kẹp 3 Xe Wave Đỏ",
+		"prompt": "E — Chiêm ngưỡng Tượng 3 Anh Em Kẹp 3 Xe Wave Đỏ",
+		"banner_title": "🏍️ TƯỢNG ĐÀI BỘ BA KẸP 3 XE WAVE ĐỎ",
+		"banner_body": "\"Nón bảo hiểm tím cầm lái, áo xanh nheo mắt cười, balo sau lưng trên chiếc Wave đỏ huyền thoại — Chuyến đi thanh xuân khó quên nhất!\"",
+		"col_size": Vector2(82, 24),
+		"shadow": Vector2(96, 18),
+		"offset_y": -54.0,
+		"label_y": -132.0,
+	},
+	"red_chair": {
+		"tex": "res://assets/statue_red_chair.png",
+		"tag": "🪑 Tượng Ghế Nhựa Đỏ Suy Tư",
+		"prompt": "E — Chiêm ngưỡng Tượng Chàng Trai Ngồi Ghế Nhựa Đỏ",
+		"banner_title": "🪑 TƯỢNG CHÀNG TRAI NGỒI GHẾ NHỰA ĐỎ",
+		"banner_body": "\"Hoodie xám khoác ngoài sơ mi trắng, gác chân thư thái trên chiếc ghế nhựa đỏ quen thuộc — Một khoảnh khắc trầm tư đậm chất sinh viên!\"",
+		"col_size": Vector2(82, 24),
+		"shadow": Vector2(96, 18),
+		"offset_y": -54.0,
+		"label_y": -132.0,
+	},
 }
 
 var item_id := "statue"

@@ -484,9 +484,17 @@ func _test_mounts_boss_and_ruins() -> void:
 	_check(synced_bat != null and synced_bat.is_in_group("cave_bat"), "Sinh & đồng bộ LAN quái Dơi Hang Đá (CaveBat) thành công")
 	_world._rpc_sync_mobs([], [])
 
-	# 12. Đủ 12 bức tượng kỷ niệm tại Làng Bồ Câu
+	# 12. Đủ 14 bức tượng kỷ niệm tại Làng Bồ Câu (gồm 2 tượng mới: Bộ Ba Xe Wave Đỏ & Ngồi Ghế Nhựa Đỏ)
 	var statues := get_tree().get_nodes_in_group("statue")
-	_check(statues.size() == 12, "Quảng trường Làng Bồ Câu sinh đủ 12 bức tượng kỷ niệm", "count=%d" % statues.size())
+	_check(statues.size() == 14, "Quảng trường Làng Bồ Câu sinh đủ 14 bức tượng kỷ niệm", "count=%d" % statues.size())
+	var has_moto := false
+	var has_chair := false
+	for st in statues:
+		if st.statue_kind == "moto_trio" and st._sprite and st._sprite.texture != null:
+			has_moto = true
+		elif st.statue_kind == "red_chair" and st._sprite and st._sprite.texture != null:
+			has_chair = true
+	_check(has_moto and has_chair, "Hiển thị đầy đủ 2 tượng mới (Xe Wave Đỏ & Ghế Nhựa Đỏ) cùng texture hợp lệ")
 
 	# 13. Hệ sinh thái 2 Map mới: Rừng Ngập Mặn & Kỷ Băng Hà (Tuyết rơi, Cây Đước, Voi Ma Mút, Cá Sấu, Gấu Bắc Cực...)
 	_check(ZoneDB.ZONE_ORDER.size() == 7, "Hệ thống bản đồ mở rộng đủ 7 Vùng đất", "zones=%d" % ZoneDB.ZONE_ORDER.size())
