@@ -87,6 +87,7 @@ func _process(delta: float) -> void:
 	if timer >= PRODUCE_TIME:
 		timer = 0.0
 		honey += 1
+		_sync_state()
 		GameState.message_requested.emit("Tổ ong vừa cho thêm Mật ong (%d/%d)!" % [honey, MAX_HONEY], Color("ffd166"))
 
 
@@ -102,6 +103,7 @@ func interact(_player: Node2D) -> void:
 		return
 	var got := honey
 	honey = 0
+	_sync_state()
 	GameState.add_item("honey", got)
 	VFX.spawn_floating_text(get_parent(), global_position, "+%d Mật ong" % got, Color("ffd166"))
 	EventBus.play_sfx_2d.emit(load("res://assets/sfx_pickup.wav"), global_position, 1.15, -4.0)
@@ -118,6 +120,20 @@ func get_save_data() -> Dictionary:
 	}
 
 
+func _sync_state() -> void:
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("sync_structure_state"):
+		world.sync_structure_state(tile_pos, get_net_state())
+
+
+func get_net_state() -> Dictionary:
+	return {"honey": honey, "timer": timer}
+
+
+func apply_net_state(data: Dictionary) -> void:
+	restore(data)
+
+
 func restore(data: Dictionary) -> void:
-	honey = int(data.get("honey", 0))
+	honey = clampi(int(data.get("honey", 0)), 0, MAX_HONEY)
 	timer = float(data.get("timer", 0.0))

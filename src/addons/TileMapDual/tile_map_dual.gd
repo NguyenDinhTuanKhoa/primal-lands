@@ -52,9 +52,44 @@ func _ready() -> void:
 	else: # Run in-game using signals for better performance
 		changed.connect(_changed, 1)
 		set_process(false)
+	# Build DisplayLayers synchronously right away so early set_cell() calls never miss them.
+	ensure_display_ready()
 	# Update full tileset on first instance
 	await get_tree().process_frame
-	_changed()
+	if is_inside_tree():
+		_changed()
+
+
+## Guarantees DisplayLayers exist immediately and applies display_material cleanly.
+func ensure_display_ready() -> void:
+	if _tileset_watcher == null or _display == null or tile_set == null:
+		return
+	_tileset_watcher.update(tile_set)
+	if _display.get_child_count() == 0:
+		if _display.terrain.layers.is_empty():
+			_display.terrain.read_tileset(tile_set)
+		_display._terrain_changed()
+	_display._update_properties()
+
+
+## Safely updates the visible ground shader/material on DisplayLayers without breaking _ghost_material.
+func apply_display_material(new_mat: Material) -> void:
+	display_material = new_mat
+	material = _ghost_material
+	if is_instance_valid(_display):
+		ensure_display_ready()
+		_display._update_properties()
+
+
+## Synchronously updates DisplayLayer tiles for the given world coordinates (works on all Godot 4.x builds).
+func force_sync_cells(coords: Array[Vector2i]) -> void:
+	if not is_instance_valid(_display) or coords.is_empty():
+		return
+	ensure_display_ready()
+	_display.cached_cells.update(self, coords)
+	for child in _display.get_children(true):
+		if child.has_method("update_tiles"):
+			child.update_tiles(_display.cached_cells, coords)
 
 
 func _process(delta: float) -> void: # Only used inside the editor

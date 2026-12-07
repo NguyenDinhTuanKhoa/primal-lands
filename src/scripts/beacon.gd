@@ -2,6 +2,7 @@ extends Node2D
 
 ## Tín hiệu lửa — mục tiêu cuối. Đặt xuống là kích hoạt màn kết.
 
+var tile_pos := Vector2i.ZERO
 var _light: PointLight2D
 var _sprite: Sprite2D
 

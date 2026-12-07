@@ -61,6 +61,7 @@ var has_won := false
 var near_fire := false
 var in_shelter := false      # đang đứng trong nhà có sàn + tường che chắn
 var is_raining := false      # trời đang mưa rào
+var in_cold_biome := false   # đang ở Kỷ Băng Hà — tuyết rơi lạnh buốt cả ban ngày
 var sprinting := false
 var load_on_start := false   # cờ một lần: lần vào World tới thì nạp file lưu
 var selected_slot := 5       # mặc định trỏ vào Rìu đá trên hotbar (ItemDB.HOTBAR[5])
@@ -161,10 +162,19 @@ func _process(delta: float) -> void:
 				mult *= 0.25   # trong nhà chắn gió lạnh: giảm 75% tốc độ mất ấm
 			elif is_raining:
 				mult *= 1.25   # dầm mưa ngoài trời lạnh nhanh hơn
+			if in_cold_biome:
+				mult *= 1.30   # đêm Kỷ Băng Hà lạnh cắt da
 			warmth = maxf(0.0, warmth - WARMTH_DRAIN_NIGHT * d_mult * mult * delta)
 	else:
 		if near_fire:
 			warmth = minf(MAX_WARMTH, warmth + WARMTH_REGEN_FIRE * delta)
+		elif in_cold_biome:
+			var cmult := 0.50 * (TORCH_WARMTH_MULT if count("torch") > 0 else 1.0)
+			if count("wool_coat") > 0:
+				cmult *= 0.45   # mặc Áo choàng lông cừu giữ ấm cực tốt ở Kỷ Băng Hà
+			if in_shelter:
+				cmult *= 0.20
+			warmth = maxf(0.0, warmth - WARMTH_DRAIN_NIGHT * d_mult * cmult * delta)
 		else:
 			warmth = minf(MAX_WARMTH, warmth + WARMTH_REGEN_DAY * delta)
 
@@ -475,6 +485,7 @@ func start_new_run() -> void:
 	near_fire = false
 	in_shelter = false
 	is_raining = false
+	in_cold_biome = false
 	sprinting = false
 	build_item = ""
 	selected_slot = maxi(0, ItemDB.HOTBAR.find("axe"))
@@ -492,6 +503,7 @@ func reset_to_menu() -> void:
 	near_fire = false
 	in_shelter = false
 	is_raining = false
+	in_cold_biome = false
 	sprinting = false
 	build_item = ""
 	inventory = {}

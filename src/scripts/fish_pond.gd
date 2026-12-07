@@ -79,6 +79,7 @@ func _process(delta: float) -> void:
 		breed_timer = 0.0
 		fish_count += 1
 		_refresh_visual()
+		_sync_state()
 		GameState.message_requested.emit("Ao cá đã sinh thêm 1 con cá (%d/%d)." % [fish_count, MAX_FISH], Color("78c8f5"))
 
 
@@ -103,6 +104,7 @@ func interact(_player: Node2D) -> void:
 			fish_count = 1
 			breed_timer = 0.0
 			_refresh_visual()
+			_sync_state()
 			EventBus.play_sfx_2d.emit(load("res://assets/sfx_pickup.wav"), global_position, 0.9, -4.0)
 			GameState.message_requested.emit("Đã thả cá giống vào ao.", Color("78c8f5"))
 		else:
@@ -112,6 +114,7 @@ func interact(_player: Node2D) -> void:
 	if fish_count > 1:
 		fish_count -= 1
 		_refresh_visual()
+		_sync_state()
 		GameState.add_item("fish", 1)
 		VFX.spawn_floating_text(get_parent(), global_position, "+1 Cá tươi", Color("78c8f5"))
 		EventBus.play_sfx_2d.emit(load("res://assets/sfx_pickup.wav"), global_position, 1.1, -4.0)
@@ -130,7 +133,21 @@ func get_save_data() -> Dictionary:
 	}
 
 
+func _sync_state() -> void:
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("sync_structure_state"):
+		world.sync_structure_state(tile_pos, get_net_state())
+
+
+func get_net_state() -> Dictionary:
+	return {"fish_count": fish_count, "breed_timer": breed_timer}
+
+
+func apply_net_state(data: Dictionary) -> void:
+	restore(data)
+
+
 func restore(data: Dictionary) -> void:
-	fish_count = int(data.get("fish_count", 0))
+	fish_count = clampi(int(data.get("fish_count", 0)), 0, MAX_FISH)
 	breed_timer = float(data.get("breed_timer", 0.0))
 	_refresh_visual()

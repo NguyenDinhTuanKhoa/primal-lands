@@ -248,9 +248,12 @@ func _test_flora_ores_iron_and_wildlife() -> void:
 	# 7. Tối ưu máy yếu: gom chung ShaderMaterial và bật/tắt Chế độ Máy yếu (F3)
 	_check(ResourceNode._shared_wind_mat(true, 0) == ResourceNode._shared_wind_mat(true, 4), "Cây cối dùng chung pool ShaderMaterial (giảm draw call)")
 	GameState.toggle_low_spec()
-	_check(GameState.low_spec == true and _world.world_generation.tilemap_layer.material == null, "Bật Chế độ Máy yếu tự gỡ shader nền để tăng FPS")
+	var tm_dual = _world.world_generation.tilemap_layer
+	var disp_node = tm_dual.get("_display")
+	var disp_ok: bool = (tm_dual.get("display_material") == null and disp_node != null and disp_node.get_child_count() > 0 and disp_node.get_child(0).material == null and disp_node.get_child(0).get_used_cells().size() > 0)
+	_check(GameState.low_spec == true and disp_ok, "Bật Chế độ Máy yếu tự gỡ shader nền mà vẫn giữ nguyên mặt đất hiển thị")
 	GameState.toggle_low_spec()
-	_check(GameState.low_spec == false, "Tắt Chế độ Máy yếu khôi phục đồ họa đầy đủ")
+	_check(GameState.low_spec == false and tm_dual.get("display_material") != null, "Tắt Chế độ Máy yếu khôi phục đồ họa đầy đủ")
 
 
 func _test_mounts_boss_and_ruins() -> void:
@@ -453,7 +456,9 @@ func _test_mounts_boss_and_ruins() -> void:
 	anky.is_baby = false
 	_check(anky.is_mountable() and p.toggle_mount() and p.mounted_dino == anky, "Cưỡi được Khủng long Bọc Giáp Ankylosaurus")
 	p.toggle_mount()
+	anky.remove_from_group("animal")
 	anky.queue_free()
+	await get_tree().process_frame
 
 	# Sinh vật dưới nước: Cá Koi & Khủng long cổ dài Plesiosaur
 	var plesio := AquaticCreature.new()
@@ -478,3 +483,100 @@ func _test_mounts_boss_and_ruins() -> void:
 	var synced_bat: Node = _world._enemies.get_node_or_null("NetBatTest")
 	_check(synced_bat != null and synced_bat.is_in_group("cave_bat"), "Sinh & đồng bộ LAN quái Dơi Hang Đá (CaveBat) thành công")
 	_world._rpc_sync_mobs([], [])
+
+	# 12. Đủ 12 bức tượng kỷ niệm tại Làng Bồ Câu
+	var statues := get_tree().get_nodes_in_group("statue")
+	_check(statues.size() == 12, "Quảng trường Làng Bồ Câu sinh đủ 12 bức tượng kỷ niệm", "count=%d" % statues.size())
+
+	# 13. Hệ sinh thái 2 Map mới: Rừng Ngập Mặn & Kỷ Băng Hà (Tuyết rơi, Cây Đước, Voi Ma Mút, Cá Sấu, Gấu Bắc Cực...)
+	_check(ZoneDB.ZONE_ORDER.size() == 7, "Hệ thống bản đồ mở rộng đủ 7 Vùng đất", "zones=%d" % ZoneDB.ZONE_ORDER.size())
+	_check(ZoneDB.zone_at_tile(Vector2i(-300, 300)) == "mangrove_map", "Nhận diện đúng Map Rừng Ngập Mặn")
+	_check(ZoneDB.zone_at_tile(Vector2i(300, 300)) == "ice_age_map", "Nhận diện đúng Map Kỷ Băng Hà")
+	_check(ZoneDB.PORTALS.has(Vector2i(-11, 10)) and ZoneDB.PORTALS.has(Vector2i(11, 10)), "Có đủ 2 Cổng mới tại Làng Bồ Câu tới Rừng Ngập Mặn & Kỷ Băng Hà")
+
+	for sc_path in ["res://scenes/MangroveTree.tscn", "res://scenes/MangroveBush.tscn", "res://scenes/SnowPine.tscn", "res://scenes/IceCrystal.tscn"]:
+		var ps := load(sc_path) as PackedScene
+		var inst := ps.instantiate() if ps else null
+		_check(inst != null, "Tải & khởi tạo tài nguyên sinh thái mới: %s" % sc_path.get_file())
+		if inst:
+			inst.free()
+
+	for bsp in ["heron", "monkey", "mammoth", "penguin", "arctic_fox"]:
+		var ba: Animal = _world._spawn_animal(Vector2(240, 240), bsp)
+		_check(ba != null and ba._tex_normal != null and ProceduralAudio.sfx_animal(bsp).data.size() > 500, "Sinh loài & âm thanh mới thành công: %s (%s)" % [bsp, ba.display_name if ba else "?"])
+		ba.remove_from_group("animal")
+		ba.queue_free()
+
+	# Cưỡi Voi Ma Mút (R + Yên cưỡi)
+	var mam: Animal = _world._spawn_animal(p.global_position + Vector2(18, 0), "mammoth")
+	mam.state = Animal.State.TAMED
+	mam.is_baby = false
+	_check(mam.is_mountable() and p.toggle_mount() and p.mounted_dino == mam, "Cưỡi được Voi Ma Mút khổng lồ (R + Yên cưỡi)")
+	p.toggle_mount()
+	mam.remove_from_group("animal")
+	mam.queue_free()
+
+	# Quái thú 2 Map mới (Cá Sấu & Gấu Bắc Cực) + đồng bộ LAN
+	_world._rpc_sync_mobs([
+		["NetCrocTest", "crocodile", -19200.0, 19200.0, 40.0, false],
+		["NetBearTest", "polar_bear", 19200.0, 19200.0, 54.0, true],
+	], [])
+	var synced_croc: Node = _world._enemies.get_node_or_null("NetCrocTest")
+	var synced_bear: Node = _world._enemies.get_node_or_null("NetBearTest")
+	_check(synced_croc != null and synced_croc.is_in_group("crocodile") and ProceduralAudio.sfx_animal("crocodile").data.size() > 500, "Sinh & đồng bộ LAN Cá Sấu Đầm Lầy (Crocodile) thành công")
+	_check(synced_bear != null and synced_bear.is_in_group("polar_bear") and ProceduralAudio.sfx_animal("polar_bear").data.size() > 500, "Sinh & đồng bộ LAN Gấu Bắc Cực (PolarBear) thành công")
+	_world._rpc_sync_mobs([], [])
+
+	# Sinh vật nước mới: Cá Thòi Lòi, Hải Cẩu & Cá Voi Kỳ Lân Narwhal
+	var mskip := AquaticCreature.new()
+	mskip.setup("mudskipper", Vector2i(-300, 300))
+	_world.entity_container.add_child(mskip)
+	var mf0 := GameState.count("fish")
+	mskip.interact(p)
+	_check(GameState.count("fish") == mf0 + 1, "Bắt Cá Thòi Lòi Rừng Ngập Mặn nhận +1 Cá tươi")
+
+	var nar := AquaticCreature.new()
+	nar.setup("narwhal", Vector2i(294, 299))
+	_world.entity_container.add_child(nar)
+	GameState.add_item("fish", 1)
+	var iore0 := GameState.count("iron_ore")
+	nar.interact(p)
+	_check(GameState.count("iron_ore") == iore0 + 2, "Cho Cá Voi Kỳ Lân Narwhal ăn nhận +2 Quặng sắt băng")
+	nar.queue_free()
+
+	var sl := AquaticCreature.new()
+	sl.setup("seal", Vector2i(295, 299))
+	_world.entity_container.add_child(sl)
+	GameState.health = 70.0
+	sl.interact(p)
+	_check(GameState.health >= 79.0, "Vuốt ve Hải Cẩu Bắc Cực hồi máu & ấm áp")
+	sl.queue_free()
+
+	# Dịch chuyển sang Rừng Ngập Mặn & Kỷ Băng Hà (kiểm tra lớp phủ nền + tuyết rơi + lạnh ban ngày)
+	_world.teleport_player_to_zone(p, "mangrove_map")
+	for _f in range(3):
+		await get_tree().process_frame
+	var g_mg := 0
+	while _world.world_generation.is_updating and g_mg < 120:
+		g_mg += 1
+		await get_tree().process_frame
+	_check(ZoneDB.zone_at_world_pos(p.global_position) == "mangrove_map" and not GameState.in_cold_biome and not _world._snow.emitting, "Dịch chuyển sang Rừng Ngập Mặn thành công (không tuyết rơi)")
+	var mg_tile := ZoneDB.spawn_tile_for("mangrove_map")
+	_check(_world.world_generation._biome_overlay.get_cell_source_id(mg_tile) != -1, "Rừng Ngập Mặn vẽ đúng lớp nền Bùn Đước ngập mặn")
+
+	_world.teleport_player_to_zone(p, "ice_age_map")
+	for _f in range(3):
+		await get_tree().process_frame
+	var g_ice := 0
+	while _world.world_generation.is_updating and g_ice < 120:
+		g_ice += 1
+		await get_tree().process_frame
+	_check(ZoneDB.zone_at_world_pos(p.global_position) == "ice_age_map" and GameState.in_cold_biome and _world._snow.emitting, "Dịch chuyển sang Kỷ Băng Hà kích hoạt hiệu ứng Tuyết rơi & vùng lạnh")
+	var ice_tile := ZoneDB.spawn_tile_for("ice_age_map")
+	_check(_world.world_generation._biome_overlay.get_cell_source_id(ice_tile) != -1, "Kỷ Băng Hà vẽ đúng lớp nền Tuyết trắng & Băng")
+
+	# Quay lại Làng Bồ Câu thì tuyết rơi tự tắt
+	_world.teleport_player_to_zone(p, "pigeon_village")
+	for _f in range(4):
+		await get_tree().process_frame
+	_check(ZoneDB.zone_at_world_pos(p.global_position) == "pigeon_village" and not GameState.in_cold_biome and not _world._snow.emitting, "Quay về Làng Bồ Câu tắt hiệu ứng Tuyết rơi sạch sẽ")

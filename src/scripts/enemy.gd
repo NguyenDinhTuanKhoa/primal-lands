@@ -74,7 +74,14 @@ func _build_visual() -> void:
 
 
 func _is_remote_client() -> bool:
-	return _net_puppet or (multiplayer.has_multiplayer_peer() and not multiplayer.is_server())
+	if _net_puppet:
+		return true
+	if not multiplayer.has_multiplayer_peer():
+		return false
+	var mp := multiplayer.multiplayer_peer
+	if mp is OfflineMultiplayerPeer or mp.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		return false
+	return not multiplayer.is_server()
 
 
 func apply_net_state(pos: Vector2, new_hp: float, flip: bool) -> void:

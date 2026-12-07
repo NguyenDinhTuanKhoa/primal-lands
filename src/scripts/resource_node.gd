@@ -149,6 +149,14 @@ func set_highlight(on: bool) -> void:
 	modulate = Color(1.35, 1.35, 1.1) if on else Color.WHITE
 
 
+func apply_fruit_picked_remote() -> void:
+	if harvest_fruit_id == "":
+		return
+	has_fruit = false
+	if _sprite and picked_texture:
+		_sprite.texture = picked_texture
+
+
 func _on_new_day_regrow(_day: int) -> void:
 	if depleted or harvest_fruit_id == "" or has_fruit:
 		return
@@ -190,6 +198,9 @@ func interact(player: Node2D) -> void:
 		if _sprite and picked_texture:
 			_sprite.texture = picked_texture
 		_play_hit_feedback(player.global_position)
+		var world := get_tree().get_first_node_in_group("world")
+		if world and world.has_method("notify_fruit_picked"):
+			world.notify_fruit_picked(tile_pos)
 		get_tree().call_group("world", "spawn_pickup", harvest_fruit_id, harvest_fruit_amount, global_position + Vector2(0, -10))
 		EventBus.play_sfx_2d.emit(load("res://assets/sfx_pickup.wav"), global_position, 1.1, -5.0)
 		return

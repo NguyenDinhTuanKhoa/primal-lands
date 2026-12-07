@@ -1,7 +1,11 @@
 extends CanvasLayer
 
-## Màn hình chơi chung: tạo phòng / tự dò phòng trong LAN / nhập IP thủ công.
+## Màn hình chơi chung: tạo phòng / tự dò phòng trong LAN-VPN / nhập IP thủ công.
 ## Toàn bộ giao diện dựng bằng code để dễ canh giữa và thêm bớt nút.
+##
+## Lưu ý Radmin VPN: máy trong mạng Radmin có địa chỉ dạng 26.x.x.x. Đây là
+## địa chỉ hợp lệ để chơi chung, KHÔNG phải "IP Internet" — nên phải hiển thị
+## riêng và không được lọc bỏ.
 
 const DEFAULT_PORT := 7000
 const CONNECT_TIMEOUT := 8.0
@@ -13,6 +17,7 @@ const C_OK := Color("8ee88e")
 const C_WARN := Color("ff6b6b")
 const C_DIM := Color("9aa5b1")
 const C_TEXT := Color("f4f1de")
+const C_VPN := Color("8ab4f8")
 
 var _busy := false
 var _scanning := false
@@ -22,7 +27,7 @@ var _pending_public := false
 var _connect_timer := 0.0
 
 var _status: Label
-var _ip_display: Label
+var _endpoint_box: VBoxContainer
 var _ip_edit: LineEdit
 var _join_port: LineEdit
 var _host_port: LineEdit
@@ -137,10 +142,10 @@ func _build_ui() -> void:
 	col.add_theme_constant_override("separation", 12)
 	center.add_child(col)
 
-	var title := _label("CHƠI CHUNG QUA MẠNG LAN", 32, C_GOLD)
+	var title := _label("CHƠI CHUNG QUA MẠNG LAN / RADMIN VPN", 30, C_GOLD)
 	col.add_child(title)
 
-	var sub := _label("Một người bấm Tạo phòng. Người kia bấm Tìm phòng trong LAN (cùng Wi-Fi) hoặc nhập IP máy chủ.", 14, C_DIM)
+	var sub := _label("Một người bấm Tạo phòng. Người kia bấm Tìm phòng, hoặc nhập IP máy chủ rồi bấm Vào phòng.", 14, C_DIM)
 	sub.custom_minimum_size = Vector2(1040, 0)
 	col.add_child(sub)
 
@@ -167,30 +172,39 @@ func _build_host_panel() -> PanelContainer:
 	var panel: PanelContainer = parts[0]
 	var box: VBoxContainer = parts[1]
 
-	box.add_child(_label("IP LAN của máy này", 13, C_DIM))
-	_ip_display = _label(NetworkManager.get_primary_lan_ip(), 30, C_OK)
-	box.add_child(_ip_display)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 6)
+	var head_lbl := _label("Địa chỉ đưa cho bạn bè nhập", 13, C_DIM)
+	head_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	head.add_child(head_lbl)
+	var refresh := _button("↻", 40, 28, 15)
+	refresh.tooltip_text = "Quét lại địa chỉ (bật Radmin VPN xong thì bấm)"
+	refresh.pressed.connect(_refresh_endpoints)
+	head.add_child(refresh)
+	box.add_child(head)
 
-	var copy := _button("Sao chép IP", 200, 40, 17)
-	copy.pressed.connect(_on_copy_ip_pressed)
-	box.add_child(_center(copy))
+	_endpoint_box = VBoxContainer.new()
+	_endpoint_box.add_theme_constant_override("separation", 6)
+	box.add_child(_endpoint_box)
 
 	box.add_child(_label("Cổng", 13, C_DIM))
 	_host_port = _line_edit(300, "7000", str(DEFAULT_PORT))
 	box.add_child(_center(_host_port))
 
-	_host_btn = _button("Tạo phòng", 340, 58, 24)
+	_host_btn = _button("Tạo phòng", 340, 56, 24)
 	_host_btn.pressed.connect(_on_host_pressed)
 	box.add_child(_host_btn)
 
-	_fw_btn = _button("Mở tường lửa Windows", 340, 40, 16)
+	_fw_btn = _button("Mở tường lửa Windows", 340, 38, 16)
 	_fw_btn.pressed.connect(_on_firewall_pressed)
 	box.add_child(_center(_fw_btn))
 
-	var note := _label("Nếu máy kia không vào được: bấm nút trên (hiện hộp thoại UAC → Yes).", 12, C_DIM)
+	var note := _label("Máy kia không vào được thì bấm nút trên (UAC → Yes), hoặc tắt tạm tường lửa.", 12, C_DIM)
 	note.custom_minimum_size = Vector2(440, 0)
 	box.add_child(note)
 
+	_refresh_endpoints()
 	return panel
 
 
@@ -208,13 +222,13 @@ func _build_join_panel() -> PanelContainer:
 	box.add_child(_room_list)
 
 	box.add_child(_label("hoặc nhập IP máy chủ", 13, C_DIM))
-	_ip_edit = _line_edit(420, "192.168.1.10", "")
+	_ip_edit = _line_edit(420, "192.168.1.10 hoặc 26.x.x.x (Radmin)", "")
 	box.add_child(_center(_ip_edit))
 
 	_join_port = _line_edit(300, "7000", str(DEFAULT_PORT))
 	box.add_child(_center(_join_port))
 
-	_join_btn = _button("Vào phòng", 340, 58, 24)
+	_join_btn = _button("Vào phòng", 340, 56, 24)
 	_join_btn.pressed.connect(_on_join_pressed)
 	box.add_child(_join_btn)
 
@@ -232,6 +246,51 @@ func _set_controls_enabled(on: bool) -> void:
 	_join_btn.disabled = not on
 	_scan_btn.disabled = not on
 	_back_btn.disabled = not on
+
+
+## Liệt kê mọi địa chỉ máy này dùng được: Wi-Fi/LAN và Radmin VPN.
+func _refresh_endpoints() -> void:
+	if _endpoint_box == null:
+		return
+	for c in _endpoint_box.get_children():
+		c.queue_free()
+
+	var shown := 0
+	for e in NetworkManager.get_local_endpoints():
+		var kind := String(e["kind"])
+		if kind == "other":
+			continue
+		var ip := String(e["ip"])
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+
+		var kind_lbl := _label(NetworkManager.kind_label(kind), 12, C_VPN if kind != "lan" else C_DIM)
+		kind_lbl.custom_minimum_size = Vector2(96, 0)
+		kind_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		row.add_child(kind_lbl)
+
+		var ip_lbl := _label(ip, 18, C_OK)
+		ip_lbl.custom_minimum_size = Vector2(196, 0)
+		ip_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		ip_lbl.mouse_filter = Control.MOUSE_FILTER_STOP
+		ip_lbl.tooltip_text = ip
+		row.add_child(ip_lbl)
+
+		var copy := _button("Chép", 64, 30, 13)
+		copy.pressed.connect(func() -> void: _copy_endpoint(ip))
+		row.add_child(copy)
+
+		_endpoint_box.add_child(row)
+		shown += 1
+
+	if shown == 0:
+		_endpoint_box.add_child(_label("Không thấy mạng LAN/Radmin — kiểm tra Wi-Fi hoặc Radmin VPN.", 12, C_WARN))
+
+
+func _copy_endpoint(ip: String) -> void:
+	var port := _read_port(_host_port)
+	DisplayServer.clipboard_set("%s:%d" % [ip, port])
+	_set_status("Đã chép %s:%d — gửi cho bạn cùng phòng." % [ip, port], C_OK)
 
 
 # --- Nhập liệu ---------------------------------------------------------------
@@ -260,13 +319,6 @@ func _looks_like_ip(ip: String) -> bool:
 
 
 # --- Tạo phòng ---------------------------------------------------------------
-
-func _on_copy_ip_pressed() -> void:
-	var port := _read_port(_host_port)
-	var txt := "%s:%d" % [NetworkManager.get_primary_lan_ip(), port]
-	DisplayServer.clipboard_set(txt)
-	_set_status("Đã sao chép %s — gửi cho bạn cùng Wi-Fi." % txt, C_OK)
-
 
 func _on_host_pressed() -> void:
 	if _busy:
@@ -304,17 +356,22 @@ func _on_scan_pressed() -> void:
 		c.queue_free()
 
 	if hosts.is_empty():
-		_set_status("Không thấy phòng nào. Kiểm tra: cùng Wi-Fi, máy chủ đã bấm Tạo phòng, tường lửa máy chủ đã mở.", C_WARN)
+		if NetworkManager.has_vpn_adapter():
+			_set_status("Không thấy phòng. Radmin VPN thường không chuyển gói dò — hãy nhập IP Radmin (26.x.x.x) của máy chủ vào ô bên dưới.", C_WARN)
+		else:
+			_set_status("Không thấy phòng nào. Kiểm tra: cùng Wi-Fi, máy chủ đã bấm Tạo phòng, tường lửa máy chủ đã mở.", C_WARN)
 		return
 
 	for h in hosts:
-		var btn := _button("%s  —  %s:%d" % [String(h["name"]), String(h["ip"]), int(h["port"])], 420, 44, 17)
+		var kind := String(h["kind"])
+		var txt := "%s  ·  %s  —  %s:%d" % [String(h["name"]), NetworkManager.kind_label(kind), String(h["ip"]), int(h["port"])]
+		var btn := _button(txt, 440, 42, 15)
 		var hip := String(h["ip"])
 		var hport := int(h["port"])
 		btn.pressed.connect(func() -> void: _join_room(hip, hport))
 		_room_list.add_child(btn)
 
-	_set_status("Thấy %d phòng — bấm vào tên phòng để vào ngay." % hosts.size(), C_OK)
+	_set_status("Thấy %d địa chỉ — bấm dòng nào vào được thì dùng." % hosts.size(), C_OK)
 
 
 func _join_room(ip: String, port: int) -> void:
@@ -336,7 +393,7 @@ func _start_join() -> void:
 		_set_status("Nhập IP máy chủ, hoặc bấm Tìm phòng trong LAN.", C_WARN)
 		return
 	if not _looks_like_ip(ip):
-		_set_status("'%s' không phải địa chỉ IP hợp lệ (ví dụ đúng: 192.168.1.10)." % ip, C_WARN)
+		_set_status("'%s' không phải địa chỉ IP hợp lệ (ví dụ: 192.168.1.10 hoặc 26.83.44.221)." % ip, C_WARN)
 		return
 
 	var port := _read_port(_join_port)
@@ -347,7 +404,7 @@ func _start_join() -> void:
 
 	_pending_ip = ip
 	_pending_port = port
-	_pending_public = not NetworkManager.is_lan_ip(ip) and ip != "127.0.0.1"
+	_pending_public = not NetworkManager.is_reachable_ip(ip)
 	_connect_timer = CONNECT_TIMEOUT
 	_busy = true
 	_set_controls_enabled(false)
@@ -355,9 +412,12 @@ func _start_join() -> void:
 
 
 func _timeout_message() -> String:
-	if _pending_public:
-		return "Không tới được %s:%d. Đây là IP Internet — máy cùng Wi-Fi phải dùng IP LAN (192.168.x.x). Chơi qua Internet thì máy chủ phải mở cổng %d UDP trên router." % [_pending_ip, _pending_port, _pending_port]
-	return "Không tới được %s:%d. Kiểm tra: (1) máy chủ đã bấm Tạo phòng, (2) hai máy cùng Wi-Fi, (3) tường lửa máy chủ đã mở cổng %d." % [_pending_ip, _pending_port, _pending_port]
+	var kind := NetworkManager.ip_kind(_pending_ip)
+	if kind == "radmin":
+		return "Không tới được %s:%d. Kiểm tra: (1) hai máy đã vào CÙNG một mạng Radmin, (2) máy chủ đã bấm Tạo phòng, (3) tường lửa máy chủ đã mở cổng %d UDP." % [_pending_ip, _pending_port, _pending_port]
+	if kind == "lan":
+		return "Không tới được %s:%d. Kiểm tra: (1) máy chủ đã bấm Tạo phòng, (2) hai máy cùng Wi-Fi, (3) tường lửa máy chủ đã mở cổng %d." % [_pending_ip, _pending_port, _pending_port]
+	return "Không tới được %s:%d. Đây là IP Internet — nếu chơi qua Radmin VPN hãy dùng IP 26.x.x.x của máy chủ; nếu chơi qua Internet thật thì phải mở cổng %d UDP trên router." % [_pending_ip, _pending_port, _pending_port]
 
 
 func _on_connected_to_server() -> void:
@@ -397,7 +457,7 @@ func _on_firewall_pressed() -> void:
 	var pid := OS.create_process("powershell", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
 	if pid <= 0:
 		DisplayServer.clipboard_set("netsh advfirewall firewall add rule name=%s dir=in action=allow protocol=UDP localport=%d" % [rule, port])
-		_set_status("Không mở được hộp thoại UAC. Lệnh đã được sao chép — dán vào PowerShell (Admin).", C_WARN)
+		_set_status("Không mở được hộp thoại UAC. Lệnh đã được chép — dán vào PowerShell (Admin).", C_WARN)
 		return
 	_set_status("Đã yêu cầu mở cổng %d/UDP — bấm Yes ở hộp thoại UAC của Windows." % port, C_OK)
 

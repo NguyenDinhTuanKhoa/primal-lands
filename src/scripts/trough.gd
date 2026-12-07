@@ -50,6 +50,7 @@ func take_feed(amount: int = 1) -> bool:
 		return false
 	feed -= amount
 	_refresh_visual()
+	_sync_state()
 	return true
 
 
@@ -58,7 +59,24 @@ func add_feed(amount: int = 1) -> int:
 	var added := mini(space, amount)
 	feed += added
 	_refresh_visual()
+	if added > 0:
+		_sync_state()
 	return added
+
+
+func _sync_state() -> void:
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("sync_structure_state"):
+		world.sync_structure_state(tile_pos, get_net_state())
+
+
+func get_net_state() -> Dictionary:
+	return {"feed": feed}
+
+
+func apply_net_state(data: Dictionary) -> void:
+	feed = clampi(int(data.get("feed", feed)), 0, MAX_FEED)
+	_refresh_visual()
 
 
 func _refresh_visual() -> void:

@@ -136,12 +136,10 @@ entity_types = Array[ExtResource("2_3ubp5")]([ExtResource("3_3f04b"), ExtResourc
 z_index = -2
 tile_set = SubResource("TileSet_0i8vi")
 script = ExtResource("4_3f04b")
-godot_4_3_compatibility = false
 metadata/_custom_type_script = "uid://cjk8nronimk5r"
 
 [node name="EntityContainer" type="Node2D" parent="." unique_id=1133998840]
 y_sort_enabled = true
 
 [node name="PlayerSpawner" type="MultiplayerSpawner" parent="." unique_id=628599924]
-_spawnable_scenes = PackedStringArray("uid://bu2qp8q7o4y04")
 spawn_path = NodePath("../EntityContainer")

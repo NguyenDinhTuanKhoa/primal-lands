@@ -7,6 +7,7 @@ const FUEL_PER_WOOD := 90.0     # mỗi củi thêm 90 giây
 const WARMTH_RADIUS := 190.0    # bán kính sưởi ấm (ánh sáng khớp theo hằng số này)
 
 var fuel := FUEL_TIME
+var tile_pos := Vector2i.ZERO
 var _light: PointLight2D
 var _sprite: Sprite2D
 var _audio: AudioStreamPlayer2D
@@ -117,6 +118,22 @@ func _extinguish() -> void:
 		_sprite.modulate = Color(0.45, 0.42, 0.40)
 	if is_inside_tree():
 		GameState.message_requested.emit("Một lửa trại đã tắt.", Color("ffb84d"))
+		var world := get_tree().get_first_node_in_group("world")
+		if world and world.has_method("sync_structure_state"):
+			world.sync_structure_state(tile_pos, get_net_state())
+
+
+func get_net_state() -> Dictionary:
+	return {"fuel": fuel, "dead": _dead}
+
+
+func apply_net_state(data: Dictionary) -> void:
+	if data.has("fuel"):
+		fuel = clampf(float(data["fuel"]), 0.0, FUEL_TIME)
+	if bool(data.get("dead", false)) and not _dead:
+		_extinguish()
+	elif fuel > 60.0:
+		_warned_low = false
 
 
 func add_fuel(seconds: float) -> void:
@@ -156,6 +173,9 @@ func interact(_player: Node2D) -> void:
 
 	GameState.remove_item("wood", 1)
 	add_fuel(FUEL_PER_WOOD)
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("sync_structure_state"):
+		world.sync_structure_state(tile_pos, get_net_state())
 	EventBus.play_sfx_2d.emit(load("res://assets/sfx_chop.wav"), global_position, 1.3, -4.0)
 	GameState.message_requested.emit("+%ds nhiên liệu" % int(FUEL_PER_WOOD), Color("8ee88e"))
 

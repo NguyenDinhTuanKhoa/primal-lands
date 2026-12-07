@@ -35,6 +35,24 @@ const CONFIGS := {
 		"ripple": Vector2(24, 10),
 		"catch_item": "",
 	},
+	"mudskipper": {
+		"name": "Cá Thòi Lòi Ngập Mặn",
+		"speed": 22.0,
+		"ripple": Vector2(11, 5),
+		"catch_item": "fish",
+	},
+	"seal": {
+		"name": "Hải Cẩu Bắc Cực",
+		"speed": 20.0,
+		"ripple": Vector2(16, 8),
+		"catch_item": "",
+	},
+	"narwhal": {
+		"name": "Cá Voi Kỳ Lân Narwhal",
+		"speed": 18.0,
+		"ripple": Vector2(22, 9),
+		"catch_item": "",
+	},
 }
 
 var item_id := "aquatic"
@@ -75,11 +93,13 @@ func _ready() -> void:
 	_sprite.texture = load("res://assets/%s.png" % species)
 	if species == "plesiosaur":
 		_sprite.offset = Vector2(0, -10)
+	elif species == "narwhal":
+		_sprite.offset = Vector2(0, -4)
 	add_child(_sprite)
 
 	var shape := CollisionShape2D.new()
 	var circle := CircleShape2D.new()
-	circle.radius = 22.0 if species == "plesiosaur" else 15.0
+	circle.radius = 22.0 if species in ["plesiosaur", "narwhal"] else 15.0
 	shape.shape = circle
 	add_child(shape)
 
@@ -147,8 +167,14 @@ func get_prompt() -> String:
 			if _fed_cooldown > 0.0:
 				return "%s đang bơi bình yên" % display_name
 			return "E — Cho %s ăn Cá tươi / Quả mọng (nhận Trứng khủng long)" % display_name
+		"narwhal":
+			if _fed_cooldown > 0.0:
+				return "%s đang lượn dưới làn băng" % display_name
+			return "E — Cho %s ăn Cá tươi / Quả mọng (nhận Quặng sắt & Ấm áp)" % display_name
 		"sea_turtle":
 			return "E — Chạm nhẹ %s (chúc phúc biển khơi)" % display_name
+		"seal":
+			return "E — Vuốt ve %s (hồi máu & ấm áp)" % display_name
 		"glow_jelly":
 			return "E — Thu thập tinh thể %s (+1 Nấm rừng & ấm áp)" % display_name
 		_:
@@ -176,6 +202,30 @@ func interact(_player: Node2D) -> void:
 			GameState.message_requested.emit("Cần 1 Cá tươi hoặc Quả mọng để cho Plesiosaur ăn.", Color("ffb84d"))
 		return
 
+	if species == "narwhal":
+		if _fed_cooldown > 0.0:
+			return
+		if GameState.remove_item("fish", 1) or GameState.remove_item("berry", 1):
+			_fed_cooldown = 35.0
+			GameState.add_item("iron_ore", 2)
+			GameState.warmth = minf(GameState.MAX_WARMTH, GameState.warmth + 15.0)
+			GameState.stats_changed.emit()
+			VFX.spawn_floating_text(get_parent(), global_position, "+2 Quặng sắt băng!", Color("90e0ef"))
+			GameState.message_requested.emit("Cá Voi Kỳ Lân lặn xuống đáy băng và tặng bạn 2 Quặng sắt!", Color("90e0ef"))
+		else:
+			GameState.message_requested.emit("Cần 1 Cá tươi hoặc Quả mọng để cho Narwhal ăn.", Color("ffb84d"))
+		return
+
+	if species == "seal":
+		if _fed_cooldown <= 0.0:
+			_fed_cooldown = 28.0
+			GameState.health = minf(GameState.MAX_HEALTH, GameState.health + 10.0)
+			GameState.warmth = minf(GameState.MAX_WARMTH, GameState.warmth + 12.0)
+			GameState.stats_changed.emit()
+			VFX.spawn_floating_text(get_parent(), global_position, "+10 Máu · +12 Ấm", Color("90e0ef"))
+			GameState.message_requested.emit("Hải Cẩu Bắc Cực vỗ vây thích thú! (+10 máu, +12 ấm)", Color("90e0ef"))
+		return
+
 	if species == "sea_turtle":
 		if _fed_cooldown <= 0.0:
 			_fed_cooldown = 30.0
@@ -189,9 +239,15 @@ func interact(_player: Node2D) -> void:
 		GameState.warmth = minf(GameState.MAX_WARMTH, GameState.warmth + 12.0)
 		GameState.stats_changed.emit()
 		VFX.spawn_floating_text(get_parent(), global_position, "+1 Nấm phát sáng", Color("80ffdb"))
+		var wj := get_tree().get_first_node_in_group("world")
+		if wj and wj.has_method("notify_depleted"):
+			wj.notify_depleted(tile_pos)
 		queue_free()
 		return
 
 	GameState.add_item("fish", 1)
 	VFX.spawn_floating_text(get_parent(), global_position, "+1 Cá tươi", Color("78c8f5"))
+	var wf := get_tree().get_first_node_in_group("world")
+	if wf and wf.has_method("notify_depleted"):
+		wf.notify_depleted(tile_pos)
 	queue_free()

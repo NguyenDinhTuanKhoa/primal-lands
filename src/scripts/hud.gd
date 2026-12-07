@@ -146,7 +146,9 @@ func _process(delta: float) -> void:
 				tags.append("Trong nhà ấm áp")
 			if GameState.count("iron_armor") > 0:
 				tags.append("Giáp sắt (-40% sát thương)")
-			if GameState.is_raining:
+			if GameState.in_cold_biome:
+				tags.append("❄️ Tuyết rơi lạnh buốt (Kỷ Băng Hà)")
+			if GameState.is_raining and not GameState.in_cold_biome:
 				tags.append("Trời đang mưa (cây lớn nhanh)")
 			if GameState.low_spec:
 				tags.append("Chế độ Máy yếu (F3)")
@@ -282,6 +284,8 @@ func _update_vignette() -> void:
 	elif GameState.warmth < 25.0:
 		var sev := clampf(1.0 - GameState.warmth / 25.0, 0.25, 1.0)
 		_vignette.modulate = Color(0.28, 0.68, 0.98, (0.24 + 0.20 * pulse) * sev)
+	elif GameState.in_cold_biome:
+		_vignette.modulate = Color(0.58, 0.86, 1.0, 0.13 + 0.04 * pulse)
 	else:
 		_vignette.modulate.a = lerpf(_vignette.modulate.a, 0.0, 0.15)
 
@@ -735,7 +739,7 @@ func _refresh_zone_banner() -> void:
 		return
 	var p: Node2D = raw_p
 	var zid := ZoneDB.zone_at_world_pos(p.global_position)
-	var txt := "📍 %s  ·  [G] Bản đồ 5 Vùng" % ZoneDB.zone_name(zid)
+	var txt := "📍 %s  ·  [G] Bản đồ 7 Vùng" % ZoneDB.zone_name(zid)
 	if _zone_label.text != txt:
 		_zone_label.text = txt
 		_zone_label.add_theme_color_override("font_color", ZoneDB.zone_color(zid))
@@ -745,8 +749,8 @@ func _build_world_map_panel() -> void:
 	_world_map_panel = PanelContainer.new()
 	_world_map_panel.name = "WorldMapPanel"
 	_world_map_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_world_map_panel.position = Vector2(-280, -215)
-	_world_map_panel.custom_minimum_size = Vector2(560, 430)
+	_world_map_panel.position = Vector2(-295, -260)
+	_world_map_panel.custom_minimum_size = Vector2(590, 520)
 	_world_map_panel.add_theme_stylebox_override("panel", _panel_style())
 	_world_map_panel.visible = false
 	_root.add_child(_world_map_panel)
@@ -755,13 +759,24 @@ func _build_world_map_panel() -> void:
 	vbox.add_theme_constant_override("separation", 10)
 	_world_map_panel.add_child(vbox)
 
-	var title := _label("BẢN ĐỒ 5 VÙNG ĐẤT (DỊCH CHUYỂN NHANH)", 20, C_GOLD)
+	var title := _label("BẢN ĐỒ 7 VÙNG ĐẤT (DỊCH CHUYỂN NHANH)", 20, C_GOLD)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
 
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(552, 405)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(scroll)
+
+	var margin := MarginContainer.new()
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.add_theme_constant_override("margin_right", 10)
+	scroll.add_child(margin)
+
 	_world_map_list = VBoxContainer.new()
+	_world_map_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_world_map_list.add_theme_constant_override("separation", 8)
-	vbox.add_child(_world_map_list)
+	margin.add_child(_world_map_list)
 
 	var close_btn := Button.new()
 	close_btn.text = "Đóng (G)"

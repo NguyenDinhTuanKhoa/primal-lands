@@ -1,0 +1,31 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/resource_node.gd" id="1_res"]
+[ext_resource type="Texture2D" path="res://assets/snow_pine.png" id="2_tex"]
+[ext_resource type="Texture2D" path="res://assets/stump.png" id="3_stump"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_snowpine"]
+radius = 11.0
+
+[node name="SnowPine" type="StaticBody2D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("1_res")
+item_id = "wood"
+max_hits = 4
+drop_amount = 3
+display_name = "Cây thông tuyết"
+hit_sound = "res://assets/sfx_chop.wav"
+stump_texture = ExtResource("3_stump")
+leafy = true
+bonus_item = "berry"
+bonus_chance = 0.45
+bonus_amount = 1
+
+[node name="Sprite2D" type="Sprite2D" parent="."]
+texture = ExtResource("2_tex")
+offset = Vector2(0, -38)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+position = Vector2(0, -6)
+shape = SubResource("CircleShape2D_snowpine")

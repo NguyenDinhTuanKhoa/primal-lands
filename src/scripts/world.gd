@@ -23,6 +23,8 @@ const POND_SCRIPT := preload("res://scripts/fish_pond.gd")
 const SPIKE_TRAP_SCRIPT := preload("res://scripts/spike_trap.gd")
 const RAPTOR_SCRIPT := preload("res://scripts/raptor.gd")
 const CAVE_BAT_SCRIPT := preload("res://scripts/cave_bat.gd")
+const CROCODILE_SCRIPT := preload("res://scripts/crocodile.gd")
+const POLAR_BEAR_SCRIPT := preload("res://scripts/polar_bear.gd")
 const BOSS_REX_SCRIPT := preload("res://scripts/boss_rex.gd")
 
 ## Năm loài thú hoang dã sinh sống theo vùng (kết hợp Ong mật ở Tổ ong -> 6 loài):
@@ -107,6 +109,31 @@ const ANIMAL_SPECIES := {
 		"product": "dino_egg",
 		"produce_time": 60.0,
 	},
+	"heron": {
+		"name": "Chim cò trắng",
+		"product": "fish",
+		"produce_time": 44.0,
+	},
+	"monkey": {
+		"name": "Khỉ rừng",
+		"product": "coconut",
+		"produce_time": 48.0,
+	},
+	"mammoth": {
+		"name": "Voi Ma Mút",
+		"product": "wool",
+		"produce_time": 58.0,
+	},
+	"penguin": {
+		"name": "Chim cánh cụt",
+		"product": "fish",
+		"produce_time": 42.0,
+	},
+	"arctic_fox": {
+		"name": "Cáo tuyết Bắc Cực",
+		"product": "wool",
+		"produce_time": 50.0,
+	},
 }
 
 @export var player_scene: PackedScene
@@ -125,6 +152,7 @@ var _hud: CanvasLayer
 var _wind: AudioStreamPlayer
 var _rain_audio: AudioStreamPlayer
 var _rain: CPUParticles2D
+var _snow: CPUParticles2D
 var _fireflies: CPUParticles2D
 var _save_timer := 0.0
 var _time_sync_timer := 0.0
@@ -138,7 +166,11 @@ var _raptor_timer := 26.0
 var _boss_spawned := false
 var _occupied := {}          # Vector2i (ô tile) -> công trình đang chiếm chỗ
 var _floor_occupied := {}    # Vector2i (ô tile) -> sàn gỗ (cho phép đặt tường/cửa lên trên)
-var _peer_appearances := {}  # peer_id (int) -> [hair_hex, shirt_hex, pants_hex]
+var _peer_appearances := {}  # peer_id (int) -> [hair_hex, shirt_hex, pants_hex, name]
+var _pickups_by_id := {}     # pickup_id (String) -> Pickup node
+var _pickup_seq := 0
+var _client_world_synced := false
+var _ready_peers := {}       # peer_id (int) -> true (các Client đã load xong World.tscn)
 var _build_ghost: Node2D
 var _ghost_rect: ColorRect
 var _ghost_icon: Sprite2D
@@ -146,7 +178,7 @@ var _ghost_icon: Sprite2D
 const AUTOSAVE_INTERVAL := 30.0
 const ENEMY_MAX := 4
 const ENEMY_SPAWN_INTERVAL := 5.5
-const ANIMAL_MAX := 14
+const ANIMAL_MAX := 18
 const ANIMAL_SPAWN_INTERVAL := 4.2
 const RAPTOR_MAX := 2
 const RAPTOR_SPAWN_INTERVAL := 32.0
@@ -245,6 +277,35 @@ func _setup_environment() -> void:
 	_rain.color = Color(0.68, 0.84, 1.0, 0.48)
 	add_child(_rain)
 
+	# Hiệu ứng tuyết rơi mềm mại dành riêng cho Map Kỷ Băng Hà
+	var snow_img := Image.create(5, 5, false, Image.FORMAT_RGBA8)
+	snow_img.fill(Color(0, 0, 0, 0))
+	for sx in 5:
+		for sy in 5:
+			var d := Vector2(sx - 2, sy - 2).length()
+			if d <= 1.2:
+				snow_img.set_pixel(sx, sy, Color(1.0, 1.0, 1.0, 1.0))
+			elif d <= 2.1:
+				snow_img.set_pixel(sx, sy, Color(0.86, 0.95, 1.0, 0.72))
+	_snow = CPUParticles2D.new()
+	_snow.name = "SnowParticles"
+	_snow.texture = ImageTexture.create_from_image(snow_img)
+	_snow.z_index = 19
+	_snow.emitting = false
+	_snow.amount = 90
+	_snow.lifetime = 3.8
+	_snow.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	_snow.emission_rect_extents = Vector2(520, 300)
+	_snow.direction = Vector2(-0.28, 1.0).normalized()
+	_snow.spread = 24.0
+	_snow.gravity = Vector2(-6, 12)
+	_snow.initial_velocity_min = 38.0
+	_snow.initial_velocity_max = 78.0
+	_snow.scale_amount_min = 0.65
+	_snow.scale_amount_max = 1.25
+	_snow.color = Color(0.95, 0.99, 1.0, 0.90)
+	add_child(_snow)
+
 	_rain_audio = AudioStreamPlayer.new()
 	_rain_audio.bus = "Music"
 	_rain_audio.stream = ProceduralAudio.sfx_rain_loop()
@@ -276,24 +337,70 @@ func _setup_ambience() -> void:
 		_wind.play()
 
 
+func _has_net_peer() -> bool:
+	if not multiplayer.has_multiplayer_peer():
+		return false
+	var mp := multiplayer.multiplayer_peer
+	if mp is OfflineMultiplayerPeer:
+		return false
+	return mp.get_connection_status() != MultiplayerPeer.CONNECTION_DISCONNECTED
+
+
 func _is_online() -> bool:
-	return multiplayer.has_multiplayer_peer() and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer)
+	if not multiplayer.has_multiplayer_peer():
+		return false
+	var mp := multiplayer.multiplayer_peer
+	if mp is OfflineMultiplayerPeer:
+		return false
+	return mp.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+
+
+func _relay_to_other_peers(method: String, args: Array) -> void:
+	if not _is_online() or not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	for pid in _ready_peers.keys():
+		if int(pid) != sender:
+			callv("rpc_id", [int(pid), method] + args)
+
+
+func _rpc_to_ready_peers(method: String, args: Array) -> void:
+	if not _is_online():
+		return
+	if multiplayer.is_server():
+		for pid in _ready_peers.keys():
+			callv("rpc_id", [int(pid), method] + args)
+	else:
+		callv("rpc_id", [1, method] + args)
 
 
 func _process(delta: float) -> void:
 	_update_build_ghost()
 	var is_sim_authority := (not _is_online()) or multiplayer.is_server()
 
+	if is_instance_valid(local_player):
+		var local_zid := ZoneDB.zone_at_world_pos(local_player.global_position)
+		GameState.in_cold_biome = (local_zid == "ice_age_map")
+	else:
+		GameState.in_cold_biome = false
+
 	if _fireflies and is_instance_valid(local_player):
 		_fireflies.global_position = local_player.global_position
-		_fireflies.emitting = (not GameState.low_spec) and TimeManager.is_night and GameState.active and not GameState.is_raining
+		_fireflies.emitting = (not GameState.low_spec) and TimeManager.is_night and GameState.active and not GameState.is_raining and not GameState.in_cold_biome
 
 	if _rain and is_instance_valid(local_player):
 		_rain.global_position = local_player.global_position + Vector2(60, -120)
 		var want_rain_amt := 24 if GameState.low_spec else 75
 		if _rain.amount != want_rain_amt:
 			_rain.amount = want_rain_amt
-		_rain.emitting = GameState.is_raining and GameState.active
+		_rain.emitting = GameState.is_raining and GameState.active and not GameState.in_cold_biome
+
+	if _snow and is_instance_valid(local_player):
+		_snow.global_position = local_player.global_position + Vector2(60, -140)
+		var want_snow_amt := 32 if GameState.low_spec else 90
+		if _snow.amount != want_snow_amt:
+			_snow.amount = want_snow_amt
+		_snow.emitting = GameState.in_cold_biome and GameState.active
 
 	if GameState.active and not _music_started:
 		_music_started = true
@@ -318,7 +425,7 @@ func _process(delta: float) -> void:
 					_weather_timer = randf_range(85.0, 130.0)
 					GameState.message_requested.emit("Cơn mưa đã tạnh.", Color("ffd166"))
 				if _is_online():
-					rpc("_rpc_sync_weather", GameState.is_raining)
+					_rpc_to_ready_peers("_rpc_sync_weather", [GameState.is_raining])
 
 	if _rain_audio:
 		var target_rain_db := -50.0
@@ -329,16 +436,16 @@ func _process(delta: float) -> void:
 			_rain_audio.stop()
 
 	if _wind and _wind.stream:
-		var strength := TimeManager.get_night_strength()
+		var strength := maxf(TimeManager.get_night_strength(), 0.52 if GameState.in_cold_biome else 0.0)
 		_wind.volume_db = lerpf(-38.0, -15.0, strength)
 
-	# đồng bộ thời gian ngày/đêm, thời tiết & danh sách quái/thú từ Host sang Client khi chơi LAN
-	if _is_online() and multiplayer.is_server():
+	# đồng bộ thời gian ngày/đêm, thời tiết & danh sách quái/thú từ Host sang các Client đã vào World
+	if _is_online() and multiplayer.is_server() and not _ready_peers.is_empty():
 		if TimeManager.active:
 			_time_sync_timer += delta
 			if _time_sync_timer >= 1.0:
 				_time_sync_timer = 0.0
-				rpc("_sync_environment", TimeManager.day, TimeManager.time_in_day, TimeManager.is_night, GameState.is_raining, GameState.difficulty)
+				_rpc_to_ready_peers("_sync_environment", [TimeManager.day, TimeManager.time_in_day, TimeManager.is_night, GameState.is_raining, GameState.difficulty])
 		_net_mob_timer += delta
 		if _net_mob_timer >= 0.10:
 			_net_mob_timer = 0.0
@@ -393,6 +500,10 @@ func _species_pool_for_zone(zid: String) -> Array[String]:
 			return ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "pterosaur"]
 		"ruins_map":
 			return ["tortoise", "tortoise", "boar", "fowl"]
+		"mangrove_map":
+			return ["heron", "heron", "monkey", "monkey", "duck", "boar"]
+		"ice_age_map":
+			return ["mammoth", "mammoth", "penguin", "penguin", "arctic_fox", "arctic_fox"]
 		_:
 			return ["fowl", "goat", "sheep", "boar", "rabbit", "deer"]
 
@@ -420,14 +531,14 @@ func _try_spawn_animal() -> void:
 		return
 
 
-func _spawn_animal(pos: Vector2, species: String) -> Animal:
+func _spawn_animal(pos: Vector2, species: String, forced_name: String = "") -> Animal:
 	var cfg: Dictionary = ANIMAL_SPECIES.get(species, ANIMAL_SPECIES["fowl"])
 	var a := Animal.new()
 	a.species = species
 	a.display_name = String(cfg["name"])
 	a.product_id = String(cfg["product"])
 	a.produce_time = float(cfg["produce_time"])
-	a.name = "%s_%d" % [species.capitalize(), randi() % 100000]
+	a.name = forced_name if forced_name != "" else ("%s_%d" % [species.capitalize(), randi() % 100000])
 	entity_container.add_child(a)
 	a.global_position = pos
 	# _ready() chạy lúc add_child khi node còn ở (0,0) nên phải đặt lại "nhà"
@@ -449,13 +560,44 @@ func _try_spawn_raptor() -> void:
 		# Trong Map Mỏ: sinh Dơi Hang Đá canh giữ mỏ sắt
 		if get_tree().get_nodes_in_group("cave_bat").size() < 4:
 			var bat := CAVE_BAT_SCRIPT.new()
+			bat.name = "CaveBat_%d" % (randi() % 100000)
 			_enemies.add_child(bat)
 			var ang := randf() * TAU
 			bat.global_position = anchor.global_position + Vector2(cos(ang), sin(ang)) * 310.0
 		return
+	if zid == "mangrove_map":
+		# Trong Rừng Ngập Mặn: sinh Cá Sấu rình mồi dọc các con rạch bùn
+		if get_tree().get_nodes_in_group("crocodile").size() < 3:
+			var tilemap_m: TileMapLayer = world_generation.tilemap_layer
+			for _attempt in range(6):
+				var angle := randf() * TAU
+				var pos := anchor.global_position + Vector2(cos(angle), sin(angle)) * randf_range(260.0, 440.0)
+				if tilemap_m and not is_tile_free(tilemap_m.local_to_map(pos)):
+					continue
+				var croc := CROCODILE_SCRIPT.new()
+				croc.name = "Crocodile_%d" % (randi() % 100000)
+				_enemies.add_child(croc)
+				croc.global_position = pos
+				return
+		return
+	if zid == "ice_age_map":
+		# Trong Kỷ Băng Hà: sinh Gấu Bắc Cực tuần tra trên đồng tuyết
+		if get_tree().get_nodes_in_group("polar_bear").size() < 3:
+			var tilemap_i: TileMapLayer = world_generation.tilemap_layer
+			for _attempt in range(6):
+				var angle := randf() * TAU
+				var pos := anchor.global_position + Vector2(cos(angle), sin(angle)) * randf_range(260.0, 440.0)
+				if tilemap_i and not is_tile_free(tilemap_i.local_to_map(pos)):
+					continue
+				var bear := POLAR_BEAR_SCRIPT.new()
+				bear.name = "PolarBear_%d" % (randi() % 100000)
+				_enemies.add_child(bear)
+				bear.global_position = pos
+				return
+		return
 
 	var cap := 4 if zid == "dino_map" else RAPTOR_MAX
-	var raptors_only := get_tree().get_nodes_in_group("raptor").size() - get_tree().get_nodes_in_group("boss").size()
+	var raptors_only := get_tree().get_nodes_in_group("raptor").size() - get_tree().get_nodes_in_group("boss").size() - get_tree().get_nodes_in_group("crocodile").size() - get_tree().get_nodes_in_group("polar_bear").size() - get_tree().get_nodes_in_group("cave_bat").size()
 	if raptors_only >= cap:
 		return
 	var tilemap: TileMapLayer = world_generation.tilemap_layer
@@ -466,6 +608,7 @@ func _try_spawn_raptor() -> void:
 		if tilemap and not is_tile_free(tilemap.local_to_map(pos)):
 			continue
 		var r := RAPTOR_SCRIPT.new()
+		r.name = "Raptor_%d" % (randi() % 100000)
 		_enemies.add_child(r)
 		r.global_position = pos
 		return
@@ -510,6 +653,8 @@ func teleport_player_to_zone(player: Node2D, target_zone: String) -> void:
 		if is_instance_valid(dino):
 			dino.global_position = dest + Vector2(0, -1)
 			dino.home = dest
+			if _is_online() and not multiplayer.is_server():
+				sync_mounted_animal(String(dino.name), true, dino.global_position, bool(dino._sprite.flip_h) if dino._sprite else false)
 
 	# Nếu đang cầm thức ăn dẫn thú đã thuần -> mang thú đi theo qua Cổng về Làng Bồ Câu!
 	var carried := 0
@@ -526,7 +671,17 @@ func teleport_player_to_zone(player: Node2D, target_zone: String) -> void:
 			a.home = dest + off
 
 	if player == local_player:
-		world_generation.last_player_chunk = Vector2i(999999, 999999)
+		GameState.in_cold_biome = (target_zone == "ice_age_map")
+		if _snow:
+			_snow.global_position = dest + Vector2(60, -140)
+			_snow.emitting = GameState.in_cold_biome and GameState.active
+		if target_zone in ["dino_map", "mangrove_map", "ice_age_map", "mine_map"]:
+			_raptor_timer = minf(_raptor_timer, 6.0)
+			_animal_timer = minf(_animal_timer, 1.8)
+		if world_generation.has_method("force_refresh_chunks"):
+			world_generation.force_refresh_chunks()
+		else:
+			world_generation.last_player_chunk = Vector2i(999999, 999999)
 		VFX.spawn_burst(entity_container, dest + Vector2(0, -12), ZoneDB.zone_color(target_zone), 14, 120.0, 1.0, 120.0)
 		EventBus.play_sfx.emit(load("res://assets/sfx_craft.wav"), 1.35, -3.0)
 		var zcfg: Dictionary = ZoneDB.ZONES[target_zone]
@@ -568,7 +723,7 @@ func _on_phase_changed(is_night: bool) -> void:
 		EventBus.play_music.emit(ProceduralAudio.music_night(), 1.8)
 		GameState.message_requested.emit("Mặt trời lặn. Bóng đêm xuất hiện.", Color("ff6b6b"))
 		if TimeManager.day >= 3 and not _boss_spawned and GameState.difficulty > 0:
-			if (not multiplayer.has_multiplayer_peer()) or multiplayer.is_server():
+			if (not _is_online()) or multiplayer.is_server():
 				spawn_boss_rex()
 	else:
 		EventBus.play_music.emit(ProceduralAudio.music_day(), 1.8)
@@ -794,11 +949,14 @@ func _load_from_disk() -> void:
 
 
 func _spawn_campfire(pos: Vector2, fuel: float) -> void:
+	var tile: Vector2i = world_generation.tilemap_layer.local_to_map(pos)
 	var node = CAMPFIRE_SCRIPT.new()
-	node.name = "Campfire"
+	node.name = "Campfire_%d_%d" % [tile.x, tile.y]
 	entity_container.add_child(node)
 	_structures.append(node)
 	node.global_position = pos
+	node.set("tile_pos", tile)
+	_occupied[tile] = node
 	node.fuel = clampf(fuel, 1.0, 300.0)
 
 
@@ -825,8 +983,9 @@ func _on_run_ended() -> void:
 
 
 func _spawn_initial_players() -> void:
-	if multiplayer.has_multiplayer_peer():
-		multiplayer.peer_connected.connect(_spawn_player)
+	_client_world_synced = false
+	_ready_peers.clear()
+	if _has_net_peer():
 		multiplayer.peer_disconnected.connect(_despawn_player)
 		multiplayer.server_disconnected.connect(_on_server_disconnected)
 
@@ -834,8 +993,9 @@ func _spawn_initial_players() -> void:
 			current_world_seed = randi_range(1, 9999999)
 			_spawn_player(1)
 		else:
-			# Chống trượt RPC: khi World của Client load xong mới báo Host gửi seed & công trình
-			rpc_id(1, "_rpc_client_world_ready")
+			# Chống trượt RPC: khi World của Client load xong mới báo Host spawn nhân vật & gửi toàn bộ snapshot
+			if _is_online():
+				rpc_id(1, "_rpc_client_world_ready")
 			_client_sync_watchdog()
 	else:
 		current_world_seed = randi_range(1, 9999999)
@@ -850,6 +1010,7 @@ func _spawn_initial_players() -> void:
 ## nên phải bỏ tham chiếu ngay — nếu không HUD/minimap sẽ chạy tiếp với con trỏ chết.
 func _on_server_disconnected() -> void:
 	local_player = null
+	_client_world_synced = false
 	# WorldGeneration cũng giữ tham chiếu tới node vừa bị giải phóng -> phải xoá,
 	# nếu không update_chunks() sẽ truy cập .global_position trên con trỏ chết.
 	world_generation.player_node = null
@@ -857,15 +1018,17 @@ func _on_server_disconnected() -> void:
 	EventBus.request_back_to_menu.emit()
 
 
-## Client kết nối được nhưng không nhận snapshot (bị chặn UDP, host thoát...)
-## thì đừng treo ở màn hình đen — báo lỗi và quay về menu.
+## Client kết nối được nhưng chưa nhận snapshot -> tự động gửi lại yêu cầu mỗi giây,
+## nếu quá 12 giây vẫn mất kết nối thì báo lỗi và quay về menu.
 func _client_sync_watchdog() -> void:
 	for i in 12:
 		await get_tree().create_timer(1.0).timeout
 		if not is_inside_tree():
 			return
-		if is_instance_valid(local_player):
+		if _client_world_synced and is_instance_valid(local_player):
 			return
+		if _is_online() and not multiplayer.is_server():
+			rpc_id(1, "_rpc_client_world_ready")
 	GameState.message_requested.emit(
 		"Không nhận được dữ liệu thế giới từ máy chủ. Kiểm tra tường lửa / kết nối mạng.",
 		Color("ff6b6b")
@@ -874,14 +1037,24 @@ func _client_sync_watchdog() -> void:
 
 
 func _spawn_player(peer_id: int) -> void:
-	if not multiplayer.is_server() and multiplayer.has_multiplayer_peer():
+	if _is_online() and not multiplayer.is_server():
+		return
+	if entity_container.get_node_or_null(str(peer_id)) != null:
 		return
 
 	var player_instance = player_scene.instantiate()
 	player_instance.name = str(peer_id)
 	entity_container.add_child(player_instance)
 
-	if (not multiplayer.has_multiplayer_peer()) or peer_id == multiplayer.get_unique_id():
+	# Đặt vị trí khởi đầu sạch sẽ giữa quảng trường Làng Bồ Câu, tránh chồng vào tượng hoặc chồng lên nhau
+	var sp_tile := ZoneDB.spawn_tile_for("pigeon_village")
+	var base_pos := Vector2(sp_tile.x * 64.0 + 32.0, sp_tile.y * 64.0 + 32.0)
+	if world_generation and world_generation.tilemap_layer:
+		base_pos = world_generation.tilemap_layer.map_to_local(sp_tile)
+	var peer_offset := Vector2.ZERO if peer_id == 1 else Vector2(44.0 * float((peer_id % 3) - 1) + 32.0, 12.0)
+	player_instance.global_position = base_pos + peer_offset
+
+	if (not _is_online()) or peer_id == multiplayer.get_unique_id():
 		local_player = player_instance
 		world_generation.setup_world_data(current_world_seed, player_instance)
 		_peer_appearances[peer_id] = [
@@ -890,14 +1063,51 @@ func _spawn_player(peer_id: int) -> void:
 			GameState.pants_color.to_html(false),
 			GameState.player_name,
 		]
-	elif multiplayer.has_multiplayer_peer():
-		_send_world_snapshot_to_peer(peer_id)
+	# Lưu ý: không bắn snapshot ngay tại peer_connected vì Client lúc đó thường chưa load xong World.tscn;
+	# snapshot sẽ được gửi ngay khi Client báo _rpc_client_world_ready().
+
+
+func _get_structure_net_state(node: Node) -> Dictionary:
+	if not is_instance_valid(node):
+		return {}
+	if node.has_method("get_net_state"):
+		return node.get_net_state()
+	if node.is_in_group("door") or node.is_in_group("fence_gate"):
+		return {"is_open": bool(node.get("is_open"))}
+	if node.is_in_group("chest"):
+		return {"items": (node.get("items") as Dictionary).duplicate()}
+	if node.is_in_group("wall") or node.is_in_group("house_wall"):
+		return {"hp": float(node.get("hp"))}
+	if node.is_in_group("spike_trap"):
+		return {"uses": int(node.get("uses_left"))}
+	return {}
+
+
+func _apply_structure_net_state(node: Node, state: Dictionary) -> void:
+	if not is_instance_valid(node) or state.is_empty():
+		return
+	if node.has_method("apply_net_state"):
+		node.apply_net_state(state)
+	elif (node.is_in_group("door") or node.is_in_group("fence_gate")) and state.has("is_open"):
+		if node.has_method("set_open_remote"):
+			node.set_open_remote(bool(state["is_open"]))
+	elif node.is_in_group("chest") and state.has("items"):
+		if node.has_method("set_items_remote"):
+			node.set_items_remote(state["items"])
+	elif (node.is_in_group("wall") or node.is_in_group("house_wall")) and state.has("hp"):
+		node.set("hp", float(state["hp"]))
+	elif node.is_in_group("spike_trap") and state.has("uses"):
+		node.set("uses_left", int(state["uses"]))
 
 
 func _send_world_snapshot_to_peer(peer_id: int) -> void:
+	if not _is_online() or not multiplayer.is_server():
+		return
 	rpc_id(peer_id, "sync_world_to_client", current_world_seed)
 	rpc_id(peer_id, "_sync_environment", TimeManager.day, TimeManager.time_in_day, TimeManager.is_night, GameState.is_raining, GameState.difficulty)
 	rpc_id(peer_id, "_sync_depleted_tiles", world_generation.depleted_tiles.keys())
+	if not world_generation.picked_fruit_tiles.is_empty():
+		rpc_id(peer_id, "_sync_picked_fruits", world_generation.picked_fruit_tiles.keys())
 	for pid in _peer_appearances.keys():
 		var arr: Array = _peer_appearances[pid]
 		if arr.size() >= 3:
@@ -912,27 +1122,83 @@ func _send_world_snapshot_to_peer(peer_id: int) -> void:
 		var st: Vector2i = world_generation.tilemap_layer.local_to_map(node.global_position)
 		if "tile_pos" in node:
 			st = node.get("tile_pos")
-		rpc_id(peer_id, "_rpc_place_structure", sid, st.x, st.y, node.global_position.x, node.global_position.y)
-		if (node.is_in_group("door") or node.is_in_group("fence_gate")) and bool(node.get("is_open")):
-			rpc_id(peer_id, "_rpc_set_door_state", st.x, st.y, true)
-		elif node.is_in_group("chest"):
-			var c_items: Dictionary = node.get("items")
-			if not c_items.is_empty():
-				rpc_id(peer_id, "_rpc_set_chest_items", st.x, st.y, c_items)
+		var net_state := _get_structure_net_state(node)
+		rpc_id(peer_id, "_rpc_place_structure", sid, st.x, st.y, node.global_position.x, node.global_position.y, net_state)
+	for pk_id in _pickups_by_id.keys():
+		var pk = _pickups_by_id[pk_id]
+		if is_instance_valid(pk):
+			rpc_id(peer_id, "_rpc_spawn_pickup", String(pk_id), String(pk.item_id), int(pk.amount), pk.global_position.x, pk.global_position.y)
+	_broadcast_mob_snapshot(peer_id)
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_client_world_ready() -> void:
-	if not multiplayer.is_server():
+	if not _is_online() or not multiplayer.is_server():
 		return
 	var peer_id := multiplayer.get_remote_sender_id()
-	if peer_id > 1:
-		_send_world_snapshot_to_peer(peer_id)
+	if peer_id <= 1:
+		return
+	_ready_peers[peer_id] = true
+	if entity_container.get_node_or_null(str(peer_id)) == null:
+		_spawn_player(peer_id)
+
+	# 1. Đảm bảo Client mới nhận đầy đủ node nhân vật của mọi người chơi (Host + các Client khác + chính nó)
+	for child in entity_container.get_children():
+		if not is_instance_valid(child) or not child.is_in_group("player"):
+			continue
+		var cpid := child.name.to_int()
+		if cpid > 0:
+			rpc_id(peer_id, "_rpc_ensure_player", cpid, child.global_position.x, child.global_position.y)
+
+	# 2. Báo các Client khác (đã vào World) tạo node nhân vật cho người mới vào
+	var new_p := entity_container.get_node_or_null(str(peer_id)) as Node2D
+	if is_instance_valid(new_p):
+		for opid in _ready_peers.keys():
+			if int(opid) != peer_id:
+				rpc_id(int(opid), "_rpc_ensure_player", peer_id, new_p.global_position.x, new_p.global_position.y)
+
+	# 3. Bật đồng bộ vị trí MultiplayerSynchronizer của Host tới Client vừa sẵn sàng
+	if is_instance_valid(local_player):
+		var hsync := local_player.get_node_or_null("MultiplayerSynchronizer") as MultiplayerSynchronizer
+		if hsync:
+			hsync.set_visibility_for(peer_id, true)
+
+	# 4. Gửi toàn bộ snapshot thế giới (seed, môi trường, cây đã chặt, công trình, vật phẩm rơi, quái/thú)
+	_send_world_snapshot_to_peer(peer_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_ensure_player(peer_id: int, wx: float, wy: float) -> void:
+	var existing := entity_container.get_node_or_null(str(peer_id))
+	if existing == null:
+		var p_inst = player_scene.instantiate()
+		p_inst.name = str(peer_id)
+		entity_container.add_child(p_inst)
+		p_inst.global_position = Vector2(wx, wy)
+		existing = p_inst
+	if _peer_appearances.has(peer_id) and existing.has_method("apply_appearance"):
+		var arr: Array = _peer_appearances[peer_id]
+		if arr.size() >= 3:
+			var pname := String(arr[3]) if arr.size() >= 4 else ""
+			existing.apply_appearance(Color(String(arr[0])), Color(String(arr[1])), Color(String(arr[2])), pname)
 
 
 func _despawn_player(peer_id: int) -> void:
-	if not multiplayer.is_server():
+	if not _is_online() or not multiplayer.is_server():
 		return
+	_ready_peers.erase(peer_id)
+	if is_instance_valid(local_player):
+		var hsync := local_player.get_node_or_null("MultiplayerSynchronizer") as MultiplayerSynchronizer
+		if hsync:
+			hsync.set_visibility_for(peer_id, false)
+	var p_node = entity_container.get_node_or_null(str(peer_id))
+	if p_node:
+		p_node.queue_free()
+	_rpc_to_ready_peers("_rpc_despawn_player", [peer_id])
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_despawn_player(peer_id: int) -> void:
 	var p_node = entity_container.get_node_or_null(str(peer_id))
 	if p_node:
 		p_node.queue_free()
@@ -940,11 +1206,49 @@ func _despawn_player(peer_id: int) -> void:
 
 # --- Vật phẩm rơi ------------------------------------------------------------
 
-func spawn_pickup(item_id: String, amount: int, world_pos: Vector2) -> void:
+func spawn_pickup(item_id: String, amount: int, world_pos: Vector2, net_id: String = "", broadcast: bool = true) -> void:
+	var pid := net_id
+	if pid == "":
+		_pickup_seq += 1
+		var uid := multiplayer.get_unique_id() if _is_online() else 1
+		pid = "pk_%d_%d" % [uid, _pickup_seq]
+	if _pickups_by_id.has(pid) and is_instance_valid(_pickups_by_id[pid]):
+		return
 	var p := Pickup.new()
+	p.pickup_id = pid
 	p.setup(item_id, amount)
 	p.global_position = world_pos
 	add_child(p)
+	_pickups_by_id[pid] = p
+	p.tree_exiting.connect(func() -> void:
+		if _pickups_by_id.get(pid) == p:
+			_pickups_by_id.erase(pid)
+	)
+	if broadcast and _is_online():
+		_rpc_to_ready_peers("_rpc_spawn_pickup", [pid, item_id, amount, world_pos.x, world_pos.y])
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_spawn_pickup(pid: String, item_id: String, amount: int, wx: float, wy: float) -> void:
+	if _pickups_by_id.has(pid) and is_instance_valid(_pickups_by_id[pid]):
+		return
+	spawn_pickup(item_id, amount, Vector2(wx, wy), pid, false)
+	_relay_to_other_peers("_rpc_spawn_pickup", [pid, item_id, amount, wx, wy])
+
+
+func notify_pickup_collected(pid: String) -> void:
+	_pickups_by_id.erase(pid)
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_collect_pickup", [pid])
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_collect_pickup(pid: String) -> void:
+	var pk = _pickups_by_id.get(pid)
+	_pickups_by_id.erase(pid)
+	if is_instance_valid(pk):
+		pk.queue_free()
+	_relay_to_other_peers("_rpc_collect_pickup", [pid])
 
 
 # --- Công trình --------------------------------------------------------------
@@ -985,7 +1289,7 @@ func _on_crafted(id: String) -> void:
 			_place_in_front(SPIKE_TRAP_SCRIPT, "spike_trap")
 		"boss_horn":
 			GameState.remove_item("boss_horn", 1)
-			if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+			if _is_online() and not multiplayer.is_server():
 				rpc_id(1, "_rpc_request_boss_rex")
 			else:
 				spawn_boss_rex()
@@ -1014,13 +1318,23 @@ func is_tile_free(tile: Vector2i, item_id: String = "") -> bool:
 	return true
 
 
-func release_tile(tile: Vector2i) -> void:
+func release_tile(tile: Vector2i, broadcast: bool = true) -> void:
+	var old = _occupied.get(tile)
 	_occupied.erase(tile)
+	if is_instance_valid(old):
+		_structures.erase(old)
 	refresh_neighbors(tile)
+	if broadcast and _is_online():
+		_rpc_to_ready_peers("_rpc_break_structure", [tile.x, tile.y, false])
 
 
-func release_floor_tile(tile: Vector2i) -> void:
+func release_floor_tile(tile: Vector2i, broadcast: bool = true) -> void:
+	var old = _floor_occupied.get(tile)
 	_floor_occupied.erase(tile)
+	if is_instance_valid(old):
+		_structures.erase(old)
+	if broadcast and _is_online():
+		_rpc_to_ready_peers("_rpc_break_structure", [tile.x, tile.y, true])
 
 
 func has_fence_at(tile: Vector2i) -> bool:
@@ -1215,8 +1529,8 @@ func try_break_at_mouse() -> bool:
 
 	GameState.add_item(item_id, 1)
 	VFX.spawn_floating_text(entity_container, node.global_position, "+1 %s" % ItemDB.item_name(item_id), Color("ffe8a3"))
-	if multiplayer.has_multiplayer_peer():
-		rpc("_rpc_break_structure", target.x, target.y)
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_break_structure", [target.x, target.y, not was_occupied])
 	return true
 
 
@@ -1242,7 +1556,7 @@ func try_place_build_at_mouse() -> bool:
 	entity_container.add_child(node)
 	_structures.append(node)
 	node.global_position = tilemap.map_to_local(target)
-	if item_id != "campfire" and item_id != "beacon":
+	if "tile_pos" in node:
 		node.set("tile_pos", target)
 	if item_id == "wood_floor":
 		_floor_occupied[target] = node
@@ -1256,8 +1570,8 @@ func try_place_build_at_mouse() -> bool:
 	elif item_id == "farm":
 		GameState.has_farm = true
 	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_place_wood(), node.global_position, randf_range(0.95, 1.08), -3.0)
-	if multiplayer.has_multiplayer_peer():
-		rpc("_rpc_place_structure", item_id, target.x, target.y, node.global_position.x, node.global_position.y)
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_place_structure", [item_id, target.x, target.y, node.global_position.x, node.global_position.y, _get_structure_net_state(node)])
 	return true
 
 
@@ -1286,7 +1600,7 @@ func _place_in_front(script_res: Script, item_id: String) -> void:
 
 	var target := Vector2i(2147483647, 2147483647)
 	for c in candidates:
-		if is_tile_free(c):
+		if is_tile_free(c, item_id):
 			target = c
 			break
 
@@ -1299,7 +1613,8 @@ func _place_in_front(script_res: Script, item_id: String) -> void:
 	entity_container.add_child(node)
 	_structures.append(node)
 	node.global_position = tilemap.map_to_local(target)
-	node.set("tile_pos", target)
+	if "tile_pos" in node:
+		node.set("tile_pos", target)
 	if item_id == "wood_floor":
 		_floor_occupied[target] = node
 	else:
@@ -1308,8 +1623,8 @@ func _place_in_front(script_res: Script, item_id: String) -> void:
 
 	GameState.remove_item(item_id, 1)
 	EventBus.play_sfx.emit(load("res://assets/sfx_craft.wav"), 0.9, -8.0)
-	if multiplayer.has_multiplayer_peer():
-		rpc("_rpc_place_structure", item_id, target.x, target.y, node.global_position.x, node.global_position.y)
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_place_structure", [item_id, target.x, target.y, node.global_position.x, node.global_position.y, _get_structure_net_state(node)])
 
 	match item_id:
 		"farm":
@@ -1333,12 +1648,25 @@ func _place_at_player(script_res: Script, item_id: String) -> void:
 	if not is_instance_valid(local_player):
 		GameState.refund(item_id)
 		return
+	var tilemap: TileMapLayer = world_generation.tilemap_layer
 	var pos := local_player.global_position + Vector2(0, 18)
+	var pt: Vector2i = tilemap.local_to_map(pos)
+	# Tránh đặt đè 2 lửa trại lên đúng cùng 1 ô lưới
+	if _occupied.has(pt):
+		for off in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			if not _occupied.has(pt + off) and not world_generation.is_water_tile(pt + off):
+				pt = pt + off
+				pos = tilemap.map_to_local(pt)
+				break
+
 	var node = script_res.new()
-	node.name = item_id.capitalize()
+	node.name = "%s_%d_%d" % [item_id.capitalize(), pt.x, pt.y]
 	entity_container.add_child(node)
 	_structures.append(node)
 	node.global_position = pos
+	if "tile_pos" in node:
+		node.set("tile_pos", pt)
+	_occupied[pt] = node
 
 	if item_id == "campfire":
 		GameState.has_built_fire = true
@@ -1346,9 +1674,8 @@ func _place_at_player(script_res: Script, item_id: String) -> void:
 		GameState.message_requested.emit("Lửa trại đã được dựng. Đứng gần để sưởi ấm.", Color("8ee88e"))
 	elif item_id == "beacon":
 		GameState.remove_item("beacon", 1)
-	if multiplayer.has_multiplayer_peer():
-		var pt: Vector2i = world_generation.tilemap_layer.local_to_map(pos)
-		rpc("_rpc_place_structure", item_id, pt.x, pt.y, pos.x, pos.y)
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_place_structure", [item_id, pt.x, pt.y, pos.x, pos.y, _get_structure_net_state(node)])
 
 
 # --- Vòng đời màn chơi -------------------------------------------------------
@@ -1366,26 +1693,46 @@ func _on_new_day(day: int) -> void:
 
 func notify_depleted(tile: Vector2i) -> void:
 	# Offline: chỉ cần đánh dấu local
-	if not multiplayer.has_multiplayer_peer():
+	if not _is_online():
 		world_generation.mark_depleted(tile)
 		return
 
-	# Host: áp dụng rồi phát cho mọi client
+	# Host: áp dụng rồi phát cho mọi client đã vào World
 	if multiplayer.is_server():
 		world_generation.mark_depleted(tile)
-		rpc("_apply_depletion", tile)
+		_rpc_to_ready_peers("_apply_depletion", [tile])
 		return
 
-	# Client: báo lên host, host sẽ quyết định và phát lại
+	# Client: đánh dấu cạn local ngay và báo lên host để host xoá trên Host & phát cho mọi client khác
+	world_generation.mark_depleted(tile)
 	rpc_id(1, "_request_depletion", tile)
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _request_depletion(tile: Vector2i) -> void:
-	if not multiplayer.is_server():
+	if not _is_online() or not multiplayer.is_server():
 		return
-	world_generation.mark_depleted(tile)
-	rpc("_apply_depletion", tile)
+	# QUAN TRỌNG: remove_node = true để cây/đá/rương/cá do Client chặt/nhặt biến mất ngay trên máy Host!
+	world_generation.mark_depleted(tile, true)
+	_rpc_to_ready_peers("_apply_depletion", [tile])
+
+
+func notify_fruit_picked(tile: Vector2i) -> void:
+	world_generation.mark_fruit_picked(tile, false)
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_fruit_picked", [tile.x, tile.y])
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_fruit_picked(tx: int, ty: int) -> void:
+	world_generation.mark_fruit_picked(Vector2i(tx, ty), true)
+	_relay_to_other_peers("_rpc_fruit_picked", [tx, ty])
+
+
+@rpc("authority", "call_remote", "reliable")
+func _sync_picked_fruits(tiles: Array) -> void:
+	for t in tiles:
+		world_generation.mark_fruit_picked(t, true)
 
 
 @rpc("authority", "call_remote", "unreliable")
@@ -1417,8 +1764,8 @@ func _apply_depletion(tile: Vector2i) -> void:
 
 
 func sync_door_state(tile: Vector2i, open_st: bool) -> void:
-	if multiplayer.has_multiplayer_peer():
-		rpc("_rpc_set_door_state", tile.x, tile.y, open_st)
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_set_door_state", [tile.x, tile.y, open_st])
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -1426,11 +1773,12 @@ func _rpc_set_door_state(tx: int, ty: int, open_st: bool) -> void:
 	var n = _occupied.get(Vector2i(tx, ty))
 	if is_instance_valid(n) and n.has_method("set_open_remote"):
 		n.set_open_remote(open_st)
+	_relay_to_other_peers("_rpc_set_door_state", [tx, ty, open_st])
 
 
 func sync_chest_items(tile: Vector2i, items: Dictionary) -> void:
-	if multiplayer.has_multiplayer_peer():
-		rpc("_rpc_set_chest_items", tile.x, tile.y, items)
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_set_chest_items", [tile.x, tile.y, items])
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -1438,10 +1786,72 @@ func _rpc_set_chest_items(tx: int, ty: int, new_items: Dictionary) -> void:
 	var n = _occupied.get(Vector2i(tx, ty))
 	if is_instance_valid(n) and n.has_method("set_items_remote"):
 		n.set_items_remote(new_items)
+	_relay_to_other_peers("_rpc_set_chest_items", [tx, ty, new_items])
+
+
+func sync_structure_state(tile: Vector2i, state: Dictionary) -> void:
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_sync_structure_state", [tile.x, tile.y, state])
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_sync_structure_state(tx: int, ty: int, state: Dictionary) -> void:
+	var n = _occupied.get(Vector2i(tx, ty))
+	if is_instance_valid(n):
+		_apply_structure_net_state(n, state)
+	_relay_to_other_peers("_rpc_sync_structure_state", [tx, ty, state])
+
+
+func request_animal_action(animal_name: String, action: String) -> void:
+	if _is_online() and not multiplayer.is_server():
+		rpc_id(1, "_rpc_animal_action", animal_name, action)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_animal_action(animal_name: String, action: String) -> void:
+	if not _is_online() or not multiplayer.is_server():
+		return
+	var node := entity_container.get_node_or_null(animal_name)
+	if not is_instance_valid(node) or not (node is Animal):
+		return
+	var a := node as Animal
+	if a.is_dead():
+		return
+	if action == "tame" and a.state == Animal.State.WILD:
+		a.state = Animal.State.TAMED
+		a.home = a.global_position
+		a.hunger = Animal.HUNGER_MAX
+		a.produce_timer = 0.0
+		a._tame_pop()
+	elif action == "feed" and a.state == Animal.State.TAMED:
+		var was_well_fed := a.hunger >= 75.0
+		a.hunger = minf(Animal.HUNGER_MAX, a.hunger + Animal.FEED_VALUE)
+		if not a.is_baby and was_well_fed and a._breed_cooldown <= 0.0 and a._love_timer <= 0.0:
+			a._love_timer = 24.0
+
+
+func sync_mounted_animal(animal_name: String, mounted: bool, pos: Vector2, flip_h: bool) -> void:
+	if _is_online() and not multiplayer.is_server():
+		rpc_id(1, "_rpc_animal_mount", animal_name, mounted, pos.x, pos.y, flip_h)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_animal_mount(animal_name: String, mounted: bool, wx: float, wy: float, flip_h: bool) -> void:
+	if not _is_online() or not multiplayer.is_server():
+		return
+	var node := entity_container.get_node_or_null(animal_name)
+	if not is_instance_valid(node) or not (node is Animal):
+		return
+	var a := node as Animal
+	a.is_mounted = mounted
+	a.global_position = Vector2(wx, wy)
+	a.home = Vector2(wx, wy)
+	if a._sprite:
+		a._sprite.flip_h = flip_h
 
 
 func hurt_player_node(target: Node2D, dmg: float, reason: String) -> void:
-	if not multiplayer.has_multiplayer_peer() or target.is_multiplayer_authority():
+	if not _is_online() or target.is_multiplayer_authority():
 		GameState.hurt(dmg, reason)
 		return
 	var peer_id := target.name.to_int()
@@ -1456,7 +1866,7 @@ func _rpc_hurt_local_player(dmg: float, reason: String) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_damage_enemy(enemy_name: String, dmg: float, fx: float, fy: float) -> void:
-	if not multiplayer.is_server():
+	if not _is_online() or not multiplayer.is_server():
 		return
 	var node := _enemies.get_node_or_null(enemy_name)
 	if is_instance_valid(node) and node.has_method("hurt"):
@@ -1465,17 +1875,27 @@ func _rpc_damage_enemy(enemy_name: String, dmg: float, fx: float, fy: float) -> 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_request_boss_rex() -> void:
-	if not multiplayer.is_server():
+	if not _is_online() or not multiplayer.is_server():
 		return
 	spawn_boss_rex()
 
 
-func _broadcast_mob_snapshot() -> void:
+func _broadcast_mob_snapshot(target_peer: int = -1) -> void:
 	var enemies_arr: Array = []
 	for e in get_tree().get_nodes_in_group("enemy"):
 		if not is_instance_valid(e) or not (e is Enemy) or e.is_dead():
 			continue
-		var kind := "boss" if e.is_in_group("boss") else ("cave_bat" if e.is_in_group("cave_bat") else ("raptor" if e.is_in_group("raptor") else "enemy"))
+		var kind := "enemy"
+		if e.is_in_group("boss"):
+			kind = "boss"
+		elif e.is_in_group("cave_bat"):
+			kind = "cave_bat"
+		elif e.is_in_group("crocodile"):
+			kind = "crocodile"
+		elif e.is_in_group("polar_bear"):
+			kind = "polar_bear"
+		elif e.is_in_group("raptor"):
+			kind = "raptor"
 		var flip := bool(e._sprite.flip_h) if e._sprite else false
 		enemies_arr.append([String(e.name), kind, e.global_position.x, e.global_position.y, e.hp, flip])
 
@@ -1484,12 +1904,15 @@ func _broadcast_mob_snapshot() -> void:
 		if not is_instance_valid(a) or not (a is Animal) or a.is_dead():
 			continue
 		var flip := bool(a._sprite.flip_h) if a._sprite else false
-		animals_arr.append([String(a.name), a.species, a.global_position.x, a.global_position.y, int(a.state), a.is_baby, flip])
+		animals_arr.append([String(a.name), a.species, a.global_position.x, a.global_position.y, int(a.state), a.is_baby, flip, a.is_mounted])
 
-	rpc("_rpc_sync_mobs", enemies_arr, animals_arr)
+	if target_peer > 1:
+		rpc_id(target_peer, "_rpc_sync_mobs", enemies_arr, animals_arr)
+	else:
+		_rpc_to_ready_peers("_rpc_sync_mobs", [enemies_arr, animals_arr])
 
 
-@rpc("authority", "call_remote", "unreliable")
+@rpc("authority", "call_remote", "unreliable_ordered")
 func _rpc_sync_mobs(enemies_arr: Array, animals_arr: Array) -> void:
 	var seen_e := {}
 	for row in enemies_arr:
@@ -1502,6 +1925,10 @@ func _rpc_sync_mobs(enemies_arr: Array, animals_arr: Array) -> void:
 				node = BOSS_REX_SCRIPT.new()
 			elif kind == "cave_bat":
 				node = CAVE_BAT_SCRIPT.new()
+			elif kind == "crocodile":
+				node = CROCODILE_SCRIPT.new()
+			elif kind == "polar_bear":
+				node = POLAR_BEAR_SCRIPT.new()
 			elif kind == "raptor":
 				node = RAPTOR_SCRIPT.new()
 			else:
@@ -1522,11 +1949,10 @@ func _rpc_sync_mobs(enemies_arr: Array, animals_arr: Array) -> void:
 		seen_a[aname] = true
 		var node := entity_container.get_node_or_null(aname)
 		if node == null:
-			var a := _spawn_animal(Vector2(float(row[2]), float(row[3])), String(row[1]))
-			a.name = aname
-			node = a
+			node = _spawn_animal(Vector2(float(row[2]), float(row[3])), String(row[1]), aname)
 		if node.has_method("apply_net_state"):
-			node.apply_net_state(Vector2(float(row[2]), float(row[3])), int(row[4]), bool(row[5]), bool(row[6]))
+			var net_m := bool(row[7]) if row.size() >= 8 else false
+			node.apply_net_state(Vector2(float(row[2]), float(row[3])), int(row[4]), bool(row[5]), bool(row[6]), net_m)
 
 	for a in get_tree().get_nodes_in_group("animal"):
 		if is_instance_valid(a) and not seen_a.has(String(a.name)):
@@ -1540,36 +1966,56 @@ func _sync_depleted_tiles(tiles: Array) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_place_structure(item_id: String, tx: int, ty: int, wx: float, wy: float) -> void:
+func _rpc_place_structure(item_id: String, tx: int, ty: int, wx: float, wy: float, state: Dictionary = {}) -> void:
 	var script_res := _script_for_item(item_id)
 	if script_res == null:
 		return
 	var target := Vector2i(tx, ty)
-	if item_id == "wood_floor" and _floor_occupied.has(target):
-		return
-	if item_id != "wood_floor" and item_id != "campfire" and item_id != "beacon" and _occupied.has(target):
-		return
+	if item_id == "wood_floor":
+		if _floor_occupied.has(target) and is_instance_valid(_floor_occupied[target]):
+			return
+	else:
+		if _occupied.has(target) and is_instance_valid(_occupied[target]):
+			var existing = _occupied[target]
+			if _item_id_for_structure(existing) == item_id:
+				_apply_structure_net_state(existing, state)
+			return
 	var node = script_res.new()
 	node.name = "%s_%d_%d_net" % [item_id.capitalize(), tx, ty]
 	entity_container.add_child(node)
 	_structures.append(node)
 	node.global_position = Vector2(wx, wy)
-	if item_id != "campfire" and item_id != "beacon":
+	if "tile_pos" in node:
 		node.set("tile_pos", target)
 	if item_id == "wood_floor":
 		_floor_occupied[target] = node
-	elif item_id != "campfire" and item_id != "beacon":
+	else:
 		_occupied[target] = node
 		refresh_neighbors(target)
+	_apply_structure_net_state(node, state)
+	_relay_to_other_peers("_rpc_place_structure", [item_id, tx, ty, wx, wy, state])
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_break_structure(tx: int, ty: int) -> void:
+func _rpc_break_structure(tx: int, ty: int, is_floor: bool = false) -> void:
 	var target := Vector2i(tx, ty)
-	var node := _structure_at(target)
+	var node: Node2D = null
+	var was_occupied := false
+	if is_floor:
+		var fn = _floor_occupied.get(target)
+		if is_instance_valid(fn):
+			node = fn
+	else:
+		var on = _occupied.get(target)
+		if is_instance_valid(on):
+			node = on
+			was_occupied = true
+		else:
+			var fn2 = _floor_occupied.get(target)
+			if is_instance_valid(fn2):
+				node = fn2
 	if node == null:
 		return
-	var was_occupied: bool = (_occupied.get(target) == node)
 	if was_occupied:
 		_occupied.erase(target)
 	else:
@@ -1578,6 +2024,7 @@ func _rpc_break_structure(tx: int, ty: int) -> void:
 	if was_occupied:
 		refresh_neighbors(target)
 	node.queue_free()
+	_relay_to_other_peers("_rpc_break_structure", [tx, ty, is_floor])
 
 
 func broadcast_my_appearance() -> void:
@@ -1588,7 +2035,7 @@ func broadcast_my_appearance() -> void:
 	var my_id := multiplayer.get_unique_id() if _is_online() else 1
 	_peer_appearances[my_id] = [h, s, p, pn]
 	if _is_online():
-		rpc("_rpc_set_player_appearance", my_id, h, s, p, pn)
+		_rpc_to_ready_peers("_rpc_set_player_appearance", [my_id, h, s, p, pn])
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -1597,12 +2044,13 @@ func _rpc_set_player_appearance(peer_id: int, hair_hex: String, shirt_hex: Strin
 	var p_node := entity_container.get_node_or_null(str(peer_id))
 	if is_instance_valid(p_node) and p_node.has_method("apply_appearance"):
 		p_node.apply_appearance(Color(hair_hex), Color(shirt_hex), Color(pants_hex), p_name)
+	_relay_to_other_peers("_rpc_set_player_appearance", [peer_id, hair_hex, shirt_hex, pants_hex, p_name])
 
 
 func broadcast_downed_state(down: bool) -> void:
 	if not _is_online():
 		return
-	rpc("_rpc_set_player_downed", multiplayer.get_unique_id(), down)
+	_rpc_to_ready_peers("_rpc_set_player_downed", [multiplayer.get_unique_id(), down])
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -1613,6 +2061,7 @@ func _rpc_set_player_downed(peer_id: int, down: bool) -> void:
 	if down:
 		var pname := String(p_node.get("display_name")) if is_instance_valid(p_node) else "Đồng đội"
 		GameState.message_requested.emit("%s đã gục! Chạy lại chấm đỏ trên bản đồ bấm E để cứu!" % pname, Color("ff6b6b"))
+	_relay_to_other_peers("_rpc_set_player_downed", [peer_id, down])
 
 
 func request_revive_player(target: Node2D) -> void:
@@ -1642,12 +2091,13 @@ func send_chat_message(text: String) -> void:
 	var sender := GameState.player_name
 	GameState.chat_received.emit(sender, clean)
 	if _is_online():
-		rpc("_rpc_chat_message", sender, clean)
+		_rpc_to_ready_peers("_rpc_chat_message", [sender, clean])
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_chat_message(sender: String, text: String) -> void:
 	GameState.chat_received.emit(sender, text)
+	_relay_to_other_peers("_rpc_chat_message", [sender, text])
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1656,6 +2106,7 @@ func sync_world_to_client(p_seed: int) -> void:
 	var my_player = entity_container.get_node_or_null(str(my_id))
 
 	if my_player:
+		_client_world_synced = true
 		local_player = my_player
 		current_world_seed = p_seed
 		world_generation.setup_world_data(p_seed, my_player)

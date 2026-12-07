@@ -36,6 +36,10 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if uses_left <= 0:
 		return
+	if multiplayer.has_multiplayer_peer():
+		var mp := multiplayer.multiplayer_peer
+		if not (mp is OfflineMultiplayerPeer) and mp.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED and not multiplayer.is_server():
+			return
 	if _cd > 0.0:
 		_cd -= delta
 		return

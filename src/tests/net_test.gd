@@ -30,6 +30,7 @@ func _ready() -> void:
 				ip = parts[1]
 
 	print("[NET] role=%s port=%d ip=%s" % [role, port, ip])
+	print("[NET] endpoints=", NetworkManager.get_local_endpoints())
 
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(func() -> void: print("[NET] CONNECTION_FAILED"))

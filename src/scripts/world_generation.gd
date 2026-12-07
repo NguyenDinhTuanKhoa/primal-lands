@@ -17,6 +17,10 @@ const MUSHROOM_SCENE := preload("res://scenes/MushroomPatch.tscn")
 const FLOWER_SCENE := preload("res://scenes/WildflowerBush.tscn")
 const FERN_BUSH_SCENE := preload("res://scenes/FernBush.tscn")
 const GIANT_FERN_SCENE := preload("res://scenes/GiantFern.tscn")
+const MANGROVE_TREE_SCENE := preload("res://scenes/MangroveTree.tscn")
+const MANGROVE_BUSH_SCENE := preload("res://scenes/MangroveBush.tscn")
+const SNOW_PINE_SCENE := preload("res://scenes/SnowPine.tscn")
+const ICE_CRYSTAL_SCENE := preload("res://scenes/IceCrystal.tscn")
 const ANCIENT_CHEST_SCENE := preload("res://scenes/AncientChest.tscn")
 const SHIPWRECK_SCRIPT := preload("res://scripts/shipwreck.gd")
 const PORTAL_SCRIPT := preload("res://scripts/map_portal.gd")
@@ -27,11 +31,13 @@ const SHIPWRECK_TILE := Vector2i(6, 3) # Xác tàu đắm Rạng Đông nằm s�
 const SAFE_SPAWN_TILES := 6.0 # bán kính ô quanh (0,0) luôn là đất liền để test/spawn an toàn
 
 var _water_layer: TileMapLayer
+var _biome_overlay: TileMapLayer
 var _decor_layer: TileMapLayer
 
 var loaded_chunks := {} # Lưu trữ các Chunk đã được sinh ra, key là Vector2i(chunk_x, chunk_y), value là true
 var chunk_entities := {} # Lưu trữ các Node2D chứa thực thể tĩnh của từng Chunk, key là Vector2i(chunk_x, chunk_y), value là Node2D
 var depleted_tiles := {} # Các ô tài nguyên đã bị khai thác cạn (Vector2i -> true)
+var picked_fruit_tiles := {} # Các cây táo đã hái quả trong ngày (Vector2i -> true)
 var tile_nodes := {} # Ô tile -> node tài nguyên đang tồn tại (để xoá/highlight)
 
 var noise := FastNoiseLite.new() # Sử dụng FastNoiseLite để tạo ra các giá trị noise cho việc sinh địa hình
@@ -39,6 +45,7 @@ var entity_noise := FastNoiseLite.new() # Noise phụ dùng riêng cho thực th
 var biome_noise := FastNoiseLite.new() # Noise tần số thấp chia vùng sinh thái (Đồng cỏ / Rừng / Đá)
 var last_player_chunk := Vector2i(999999, 999999) # Biến này lưu trữ Chunk cuối cùng mà người chơi đứng, để tránh việc sinh lại các Chunk không cần thiết
 var is_updating := false # Biến này giúp tránh việc sinh nhiều Chunk cùng lúc, gây lag hoặc treo game
+var _gen_version := 0 # Tăng mỗi lần reset/đổi seed để huỷ coroutine update_chunks cũ đang chạy dở
 
 var player_node: Node2D
 var world_seed: int = 0
@@ -48,36 +55,155 @@ func _ready() -> void:
 	noise.frequency = 0.05 # Tần số của noise, giá trị này ảnh hưởng đến độ chi tiết của địa hình
 	entity_noise.frequency = 0.15 # Tần số cao hơn để tạo mật độ phân bổ ngẫu nhiên dày hơn
 	biome_noise.frequency = 0.018 # Chia cụm vùng sinh thái lớn
-	_setup_ground_shader()
 	_setup_water_layer()
+	_setup_biome_overlay()
 	_setup_decor_layer()
+	_apply_low_spec_visuals(GameState.low_spec)
 	GameState.low_spec_changed.connect(_on_low_spec_changed)
+	TimeManager.new_day_started.connect(_on_new_day_clear_picked)
+
+
+func _on_new_day_clear_picked(_day: int) -> void:
+	picked_fruit_tiles.clear()
 
 
 func _on_low_spec_changed(enabled: bool) -> void:
+	_apply_low_spec_visuals(enabled)
+	# Cho cập nhật lại bán kính chunk ngay (huỷ coroutine cũ nếu đang chạy dở)
+	_gen_version += 1
+	is_updating = false
+	last_player_chunk = Vector2i(999999, 999999)
+
+
+func _apply_low_spec_visuals(enabled: bool) -> void:
 	if tilemap_layer:
-		if enabled:
-			tilemap_layer.material = null
+		var mat: Material = null
+		if not enabled:
+			var sm := ShaderMaterial.new()
+			sm.shader = GROUND_SHADER
+			mat = sm
+		if tilemap_layer.has_method("apply_display_material"):
+			tilemap_layer.apply_display_material(mat)
 		else:
-			_setup_ground_shader()
+			tilemap_layer.material = mat
 	if _water_layer:
 		if enabled:
 			_water_layer.material = null
 		else:
-			var mat := ShaderMaterial.new()
-			mat.shader = WATER_SHADER
-			_water_layer.material = mat
+			var wmat := ShaderMaterial.new()
+			wmat.shader = WATER_SHADER
+			_water_layer.material = wmat
 	if _decor_layer:
 		_decor_layer.visible = not enabled
-	# Cho cập nhật lại bán kính chunk ngay
-	last_player_chunk = Vector2i(999999, 999999)
 
 
 func _setup_ground_shader() -> void:
-	if tilemap_layer and tilemap_layer.material == null:
-		var mat := ShaderMaterial.new()
-		mat.shader = GROUND_SHADER
-		tilemap_layer.material = mat
+	_apply_low_spec_visuals(GameState.low_spec)
+
+
+func _setup_biome_overlay() -> void:
+	# Lớp phủ nền sinh thái riêng cho Kỷ Băng Hà (tuyết trắng + băng trôi) và Rừng Ngập Mặn (bùn đước + lá súng).
+	# Luôn hiển thị kể cả ở Chế độ Máy yếu (F3) để nhận diện rõ từng Map.
+	var img := Image.create(256, 192, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 202612
+
+	var fill_tile := func(tx: int, ty: int, col: Color) -> void:
+		for dx in 64:
+			for dy in 64:
+				img.set_pixel(tx * 64 + dx, ty * 64 + dy, col)
+
+	var put := func(tx: int, ty: int, px: int, py: int, col: Color, sz: int = 2) -> void:
+		var ox := tx * 64 + px
+		var oy := ty * 64 + py
+		for dx in sz:
+			for dy in sz:
+				if ox + dx >= tx * 64 and ox + dx < (tx + 1) * 64 and oy + dy >= ty * 64 and oy + dy < (ty + 1) * 64:
+					img.set_pixel(ox + dx, oy + dy, col)
+
+	# Hàng 0 (y=0): 4 biến thể nền Tuyết & Băng Kỷ Băng Hà (64x64 pixel-art liền mạch)
+	var snow_bases := [Color("e6f4fc"), Color("ddeefb"), Color("e2f1fa"), Color("ebf7fe")]
+	for tx in 4:
+		fill_tile.call(tx, 0, snow_bases[tx])
+		for _i in 22:
+			var sx := rng.randi_range(0, 58)
+			var sy := rng.randi_range(0, 60)
+			put.call(tx, 0, sx, sy, Color("cbe4f6"), 4)
+			put.call(tx, 0, sx + 2, sy - 2, Color("f6fbff"), 3)
+		for _i in 10:
+			put.call(tx, 0, rng.randi_range(2, 60), rng.randi_range(2, 60), Color("ffffff"), 2)
+		if tx == 1 or tx == 3:
+			# Vệt băng xanh lấp lánh dưới tuyết
+			for _i in 7:
+				var ix := rng.randi_range(6, 52)
+				var iy := rng.randi_range(6, 54)
+				put.call(tx, 0, ix, iy, Color("a9dcf5"), 5)
+				put.call(tx, 0, ix + 1, iy + 1, Color("d8f3ff"), 2)
+
+	# Hàng 1 (y=1): 4 biến thể nền Bùn Đước & Rêu Ẩm Rừng Ngập Mặn
+	var mud_bases := [Color("374a38"), Color("314436"), Color("2f523d"), Color("3e4432")]
+	for tx in 4:
+		fill_tile.call(tx, 1, mud_bases[tx])
+		for _i in 26:
+			var mx := rng.randi_range(0, 58)
+			var my := rng.randi_range(0, 58)
+			var col := Color("283829") if rng.randf() < 0.5 else Color("455e42")
+			put.call(tx, 1, mx, my, col, 4)
+		if tx == 1:
+			# Vũng nước đọng nông óng ánh trên nền bùn
+			for _i in 5:
+				var px := rng.randi_range(8, 48)
+				var py := rng.randi_range(8, 48)
+				put.call(tx, 1, px, py, Color("29595c"), 8)
+				put.call(tx, 1, px + 2, py + 2, Color("3c7b7e"), 4)
+		elif tx == 2:
+			# Thảm rêu xanh đước mướt
+			for _i in 14:
+				put.call(tx, 1, rng.randi_range(4, 56), rng.randi_range(4, 56), Color("3c7d55"), 3)
+		else:
+			# Nhánh rễ nhỏ & lá đước rụng
+			for _i in 10:
+				put.call(tx, 1, rng.randi_range(4, 56), rng.randi_range(4, 56), Color("5c3e26"), 3)
+
+	# Hàng 2 (y=2): Điểm xuyết mặt nước (không va chạm) — lá súng đầm lầy & tảng băng trôi Bắc Cực
+	# (0,2): Cụm lá súng nổi Rừng Ngập Mặn
+	for pad in [Vector2i(18, 22), Vector2i(42, 38), Vector2i(26, 46)]:
+		put.call(0, 2, pad.x, pad.y, Color("266e46"), 10)
+		put.call(0, 2, pad.x + 2, pad.y + 2, Color("44a366"), 6)
+		put.call(0, 2, pad.x + 7, pad.y + 4, Color(0, 0, 0, 0), 3)
+	put.call(0, 2, 22, 24, Color("ff9ebb"), 3)  # nụ hoa súng hồng
+	# (1,2): Tảng băng trôi nổi trên mặt biển Bắc Cực
+	put.call(1, 2, 12, 16, Color("b8e2f8"), 24)
+	put.call(1, 2, 15, 18, Color("eaf7ff"), 18)
+	put.call(1, 2, 42, 40, Color("c4e8fb"), 12)
+	put.call(1, 2, 44, 41, Color("ffffff"), 7)
+	# (2,2): Bèo tấm & gợn nước ngập mặn
+	for _i in 10:
+		put.call(2, 2, rng.randi_range(8, 52), rng.randi_range(8, 52), Color(0.24, 0.56, 0.36, 0.85), 4)
+	# (3,2): Mảnh băng nhỏ trôi lấp lánh
+	for _i in 5:
+		var fx := rng.randi_range(8, 48)
+		var fy := rng.randi_range(8, 48)
+		put.call(3, 2, fx, fy, Color("ccebf9"), 7)
+		put.call(3, 2, fx + 2, fy + 1, Color("ffffff"), 3)
+
+	var tex := ImageTexture.create_from_image(img)
+	var ts := TileSet.new()
+	ts.tile_size = Vector2i(64, 64)
+	var src := TileSetAtlasSource.new()
+	src.texture = tex
+	src.texture_region_size = Vector2i(64, 64)
+	ts.add_source(src, 0)
+	for gx in 4:
+		for gy in 3:
+			src.create_tile(Vector2i(gx, gy))
+
+	_biome_overlay = TileMapLayer.new()
+	_biome_overlay.name = "BiomeOverlay"
+	_biome_overlay.z_index = -1
+	_biome_overlay.tile_set = ts
+	add_child(_biome_overlay)
 
 
 func _setup_decor_layer() -> void:
@@ -212,11 +338,14 @@ func _process(_delta: float) -> void:
 
 func update_chunks(center: Vector2i) -> void:
 	is_updating = true
+	var my_ver := _gen_version
 	var op_count := 0
 	var r_dist := 1 if GameState.low_spec else RENDER_DIST
 
 	# Unload các Chunk ở quá xa (Rút gọn logic lọc bằng phép trừ Vector)
 	for chunk in loaded_chunks.keys():
+		if my_ver != _gen_version:
+			return
 		if abs(chunk.x - center.x) > r_dist or abs(chunk.y - center.y) > r_dist:
 			process_chunk_tiles(chunk, -1) # Xóa tile
 			clear_chunk_entities(chunk) # xóa thực thể tĩnh của chunk
@@ -225,13 +354,16 @@ func update_chunks(center: Vector2i) -> void:
 			op_count += 1
 			if op_count >= MAX_GEN_PER_FRAME:
 				op_count = 0
-				if not await _pause_frame():
-					is_updating = false
+				if not await _pause_frame() or my_ver != _gen_version:
+					if my_ver == _gen_version:
+						is_updating = false
 					return
 
 	# Sinh các Chunk mới trong tầm r_dist
 	for x in range(center.x - r_dist, center.x + r_dist + 1):
 		for y in range(center.y - r_dist, center.y + r_dist + 1):
+			if my_ver != _gen_version:
+				return
 			var chunk := Vector2i(x, y)
 
 			# Nếu Chunk chưa được sinh ra, tiến hành sinh tile cho Chunk đó
@@ -245,11 +377,13 @@ func update_chunks(center: Vector2i) -> void:
 				# Nếu số lượng thao tác sinh tile vượt quá MAX_GEN_PER_FRAME, tạm dừng để tránh lag
 				if op_count >= MAX_GEN_PER_FRAME:
 					op_count = 0
-					if not await _pause_frame():
-						is_updating = false
+					if not await _pause_frame() or my_ver != _gen_version:
+						if my_ver == _gen_version:
+							is_updating = false
 						return
 
-	is_updating = false
+	if my_ver == _gen_version:
+		is_updating = false
 
 ## Nhường 1 frame nhưng KHÔNG chết nếu node đã bị gỡ khỏi cây scene
 ## (đổi scene / quay về menu giữa lúc chunk đang stream).
@@ -263,15 +397,22 @@ func _pause_frame() -> bool:
 
 # Hàm này xử lý việc sinh hoặc xóa các tile trong một Chunk cụ thể dựa trên source_id
 func process_chunk_tiles(chunk_pos: Vector2i, source_id: int) -> void:
+	var changed_cells: Array[Vector2i] = []
+	changed_cells.resize(CHUNK_SIZE * CHUNK_SIZE)
+	var ci := 0
 	for x in CHUNK_SIZE:
 		for y in CHUNK_SIZE:
 			var global_tile := chunk_pos * CHUNK_SIZE + Vector2i(x, y)
+			changed_cells[ci] = global_tile
+			ci += 1
 
 			# Nếu source_id là -1, xóa tile tại vị trí global_tile, ngược lại, sinh tile dựa trên giá trị noise
 			if source_id == -1:
 				tilemap_layer.set_cell(global_tile, -1)
 				if _water_layer:
 					_water_layer.set_cell(global_tile, -1)
+				if _biome_overlay:
+					_biome_overlay.set_cell(global_tile, -1)
 				if _decor_layer:
 					_decor_layer.set_cell(global_tile, -1)
 			else:
@@ -296,7 +437,9 @@ func process_chunk_tiles(chunk_pos: Vector2i, source_id: int) -> void:
 					var mine_pool := (zid == "mine_map" and Vector2(global_tile).distance_to(Vector2(-5.0, -302.0)) <= 2.5)
 					var dino_oasis := (zid == "dino_map" and Vector2(global_tile).distance_to(Vector2(306.0, -304.0)) <= 3.6)
 					var ruins_lagoon := (zid == "ruins_map" and Vector2(global_tile).distance_to(Vector2(600.0, -302.0)) <= 2.6)
-					is_water = (not near_portal) and (starter_lake or forest_spring or mine_pool or dino_oasis or ruins_lagoon or dist_c > zrad)
+					var mangrove_creek := (zid == "mangrove_map" and dist_c < zrad - 1.8 and (absf(val) < 0.085 or Vector2(global_tile).distance_to(Vector2(-300.0, 300.0)) <= 2.8))
+					var ice_lagoon := (zid == "ice_age_map" and (Vector2(global_tile).distance_to(Vector2(294.0, 299.0)) <= 3.1 or Vector2(global_tile).distance_to(Vector2(307.0, 303.0)) <= 2.4))
+					is_water = (not near_portal) and (starter_lake or forest_spring or mine_pool or dino_oasis or ruins_lagoon or mangrove_creek or ice_lagoon or dist_c > zrad)
 
 					if not is_water:
 						match zid:
@@ -311,8 +454,12 @@ func process_chunk_tiles(chunk_pos: Vector2i, source_id: int) -> void:
 								is_grass = dist_c <= zrad - 1.5 and v > -0.28
 							"ruins_map":
 								is_grass = dist_c <= 6.2   # ốc đảo xanh quanh vịnh san hô, ngoài là bãi cát vàng
+							"mangrove_map":
+								is_grass = v > -0.10
+							"ice_age_map":
+								is_grass = false
 				else:
-					# Vùng hoang dã xa ngoài 5 Map nhỏ (giữ tương thích cho các bài test tọa độ lớn)
+					# Vùng hoang dã xa ngoài 7 Map nhỏ (giữ tương thích cho các bài test tọa độ lớn)
 					is_water = (v <= -0.32 and Vector2(global_tile).length() > SAFE_SPAWN_TILES)
 					var near_home := Vector2(global_tile).length() <= SAFE_SPAWN_TILES
 					is_grass = near_home or (v > -0.2 and v <= 0.42)
@@ -322,33 +469,78 @@ func process_chunk_tiles(chunk_pos: Vector2i, source_id: int) -> void:
 					tilemap_layer.set_cell(global_tile, -1)
 					if _decor_layer:
 						_decor_layer.set_cell(global_tile, -1)
+					_place_biome_overlay(global_tile, zid, true)
 				else:
 					if _water_layer:
 						_water_layer.set_cell(global_tile, -1)
 					var tile := Vector2i(2, 1) if is_grass else Vector2i(0, 3)
 					tilemap_layer.set_cell(global_tile, 0, tile)
-					_place_decor(global_tile, v, is_grass)
+					_place_biome_overlay(global_tile, zid, false)
+					_place_decor(global_tile, v, is_grass, zid)
+
+	# Đồng bộ tức thì TileMapDual DisplayLayer (tránh lỗi nền xám trống trên mọi máy & mọi phiên bản Godot 4.x)
+	if tilemap_layer and tilemap_layer.has_method("force_sync_cells"):
+		tilemap_layer.force_sync_cells(changed_cells)
 
 
 func _is_near_portal_or_spawn(tile: Vector2i, zspawn: Vector2i) -> bool:
-	if Vector2(tile - zspawn).length() <= 2.2:
+	if Vector2(tile - zspawn).length() <= 2.4:
 		return true
 	for pt in ZoneDB.PORTALS.keys():
-		if Vector2(tile - (pt as Vector2i)).length() <= 2.4:
+		if Vector2(tile - (pt as Vector2i)).length() <= 2.5:
+			return true
+	for ct in ZoneDB.FIXED_CHEST_TILES:
+		if Vector2(tile - ct).length() <= 1.8:
 			return true
 	return false
 
 
+func _place_biome_overlay(global_tile: Vector2i, zid: String, is_water: bool) -> void:
+	if not _biome_overlay:
+		return
+	var h := fmod(abs(sin(global_tile.x * 19.73 + global_tile.y * 67.31) * 43758.5453), 1.0)
+	if zid == "ice_age_map":
+		if is_water:
+			if h < 0.11:
+				_biome_overlay.set_cell(global_tile, 0, Vector2i(1 if h < 0.045 else 3, 2))
+			else:
+				_biome_overlay.set_cell(global_tile, -1)
+		else:
+			var variant := posmod(global_tile.x * 3 + global_tile.y * 5 + int(h * 4.0), 4)
+			_biome_overlay.set_cell(global_tile, 0, Vector2i(variant, 0))
+	elif zid == "mangrove_map":
+		if is_water:
+			if h < 0.16:
+				_biome_overlay.set_cell(global_tile, 0, Vector2i(0 if h < 0.08 else 2, 2))
+			else:
+				_biome_overlay.set_cell(global_tile, -1)
+		else:
+			var variant := posmod(global_tile.x * 7 + global_tile.y * 3 + int(h * 4.0), 4)
+			_biome_overlay.set_cell(global_tile, 0, Vector2i(variant, 1))
+	else:
+		_biome_overlay.set_cell(global_tile, -1)
+
+
 func _is_village_road_tile(tile: Vector2i) -> bool:
-	# Sân thềm đá tôn nghiêm dưới chân Quần thể Tượng Đài TVU
+	# Sân thềm đá tôn nghiêm dưới chân Quần thể 12 Tượng Đài Kỷ Niệm Làng Bồ Câu
 	if tile.y == -2 and absi(tile.x) <= 2:
 		return true
-	if tile == Vector2i(-3, -1) or tile == Vector2i(3, -1):
+	if tile.y == -2 and ((tile.x >= -8 and tile.x <= -4) or (tile.x >= 5 and tile.x <= 7)):
 		return true
-	# Con đường lát sạch sẽ dẫn từ trung tâm Làng Bồ Câu ra 4 Cổng Dịch Chuyển
+	if tile.y == -5 and tile.x >= -4 and tile.x <= -2:
+		return true
+	if tile.y == 5 and tile.x >= -4 and tile.x <= -2:
+		return true
+	if tile.y == 6 and tile.x >= 2 and tile.x <= 4:
+		return true
+	if tile in [Vector2i(-3, -1), Vector2i(3, -1), Vector2i(-6, 2), Vector2i(5, 2), Vector2i(3, 3), Vector2i(3, -5)]:
+		return true
+	# Con đường lát sạch sẽ dẫn từ trung tâm Làng Bồ Câu ra các Cổng Dịch Chuyển
 	if tile.y == 0 and absi(tile.x) >= 5 and absi(tile.x) <= 14:
 		return true
 	if tile.x == 0 and absi(tile.y) >= 5 and absi(tile.y) <= 14:
+		return true
+	if Vector2(tile - Vector2i(-11, 10)).length() <= 1.3 or Vector2(tile - Vector2i(11, 10)).length() <= 1.3:
 		return true
 	return false
 
@@ -356,6 +548,13 @@ func _is_village_road_tile(tile: Vector2i) -> bool:
 func _is_reserved_landmark_tile(tile: Vector2i) -> bool:
 	if tile.x >= -4 and tile.x <= 4 and tile.y >= -4 and tile.y <= 2:
 		return true
+	for st_t in ZoneDB.STATUE_TILES.keys():
+		var st_pos: Vector2i = st_t
+		var kind := String(ZoneDB.STATUE_TILES[st_t])
+		if kind in ["tvu_group7", "tvu_group8", "trio", "classroom_group", "yellow_polo_duo", "xiangqi_chess"] and absi(tile.x - st_pos.x) <= 2 and absi(tile.y - st_pos.y) <= 1:
+			return true
+		if Vector2(tile - st_pos).length() <= 1.8:
+			return true
 	if _is_village_road_tile(tile):
 		return true
 	if Vector2(tile - ZoneDB.FOUNTAIN_TILE).length() <= 1.6:
@@ -375,12 +574,18 @@ func _is_reserved_landmark_tile(tile: Vector2i) -> bool:
 	return false
 
 
-func _place_decor(global_tile: Vector2i, v: float, is_grass: bool) -> void:
+func _place_decor(global_tile: Vector2i, v: float, is_grass: bool, zid: String = "") -> void:
 	if not _decor_layer:
+		return
+	if zid == "ice_age_map":
+		_decor_layer.set_cell(global_tile, -1)
 		return
 	var h := fmod(abs(sin(global_tile.x * 37.13 + global_tile.y * 91.7) * 43758.5453), 1.0)
 	if h > 0.28:
 		_decor_layer.set_cell(global_tile, -1)
+		return
+	if zid == "mangrove_map":
+		_decor_layer.set_cell(global_tile, 0, Vector2i(2, 0) if h < 0.16 else Vector2i(3, 0))
 		return
 	var b := biome_noise.get_noise_2d(global_tile.x, global_tile.y)
 	var coord := Vector2i(0, 0)
@@ -549,9 +754,31 @@ func _spawn_zone_resource(zid: String, tile: Vector2i, pr: float, sr: float, par
 				_spawn_entity(FLOWER_SCENE, tile, parent)
 			elif pr < 0.21 and rock_sc:
 				_spawn_entity(rock_sc, tile, parent)
+		"mangrove_map":
+			# Map Rừng Ngập Mặn: dày đặc Cây Đước rễ chống, Bụi Lác ngập mặn, Dương Xỉ & Nấm ẩm
+			if pr < 0.23:
+				_spawn_entity(MANGROVE_TREE_SCENE, tile, parent)
+			elif pr < 0.32:
+				_spawn_entity(MANGROVE_BUSH_SCENE if sr < 0.68 else FERN_BUSH_SCENE, tile, parent)
+			elif pr < 0.355:
+				_spawn_entity(MUSHROOM_SCENE, tile, parent)
+			elif pr < 0.375 and rock_sc:
+				_spawn_entity(rock_sc, tile, parent)
+		"ice_age_map":
+			# Map Kỷ Băng Hà: Cây Thông Tuyết, Tinh Thể Băng Vĩnh Cửu, Quặng Sắt & Đá băng
+			if pr < 0.18:
+				_spawn_entity(SNOW_PINE_SCENE, tile, parent)
+			elif pr < 0.28:
+				_spawn_entity(ICE_CRYSTAL_SCENE, tile, parent)
+			elif pr < 0.315:
+				_spawn_entity(IRON_SCENE, tile, parent)
+			elif pr < 0.345 and rock_sc:
+				_spawn_entity(rock_sc, tile, parent)
 
 
 func _try_spawn_aquatic(zid: String, tile: Vector2i, pr: float, sr: float, parent: Node2D) -> void:
+	if depleted_tiles.has(tile):
+		return
 	var zcfg: Dictionary = ZoneDB.ZONES[zid]
 	var zcenter: Vector2i = zcfg["center"]
 	var zrad := float(zcfg["radius"])
@@ -574,12 +801,17 @@ func _try_spawn_aquatic(zid: String, tile: Vector2i, pr: float, sr: float, paren
 			sp = "plesiosaur" if (is_inland_pond and sr < 0.55) or sr < 0.32 else ("crab" if sr < 0.65 else "koi_fish")
 		"ruins_map":
 			sp = "sea_turtle" if sr < 0.45 else ("crab" if sr < 0.82 else "koi_fish")
+		"mangrove_map":
+			sp = "mudskipper" if sr < 0.56 else ("crab" if sr < 0.86 else "koi_fish")
+		"ice_age_map":
+			sp = "narwhal" if (is_inland_pond and sr < 0.42) or sr < 0.28 else "seal"
 
 	var aq := AQUATIC_SCRIPT.new()
 	aq.name = "Aquatic_%s_%d_%d" % [sp, tile.x, tile.y]
 	aq.setup(sp, tile)
 	parent.add_child(aq)
 	aq.global_position = tilemap_layer.map_to_local(tile)
+	tile_nodes[tile] = aq
 
 func _spawn_entity(scene: PackedScene, tile_pos: Vector2i, parent: Node2D) -> void:
 	if not scene: return
@@ -592,6 +824,9 @@ func _spawn_entity(scene: PackedScene, tile_pos: Vector2i, parent: Node2D) -> vo
 	parent.add_child(instance)
 	# Chuyển đổi tọa độ Tile sang vị trí Global Pixel (sau khi vào cây để global_position đúng)
 	instance.global_position = tilemap_layer.map_to_local(tile_pos)
+
+	if picked_fruit_tiles.has(tile_pos) and instance.has_method("apply_fruit_picked_remote"):
+		instance.apply_fruit_picked_remote()
 
 	if "tile_pos" in instance:
 		tile_nodes[tile_pos] = instance
@@ -620,6 +855,20 @@ func mark_depleted(tile: Vector2i, remove_node: bool = false) -> void:
 			n.queue_free()
 	tile_nodes.erase(tile)
 
+
+func mark_fruit_picked(tile: Vector2i, apply_to_node: bool = false) -> void:
+	picked_fruit_tiles[tile] = true
+	if apply_to_node and tile_nodes.has(tile):
+		var n = tile_nodes[tile]
+		if is_instance_valid(n) and n.has_method("apply_fruit_picked_remote"):
+			n.apply_fruit_picked_remote()
+
+func force_refresh_chunks() -> void:
+	_gen_version += 1
+	is_updating = false
+	last_player_chunk = Vector2i(999999, 999999)
+
+
 func setup_world_data(p_seed: int, target_player: Node2D) -> void:
 	var clean_seed := absi(p_seed) % 2000000000
 	if clean_seed == 0:
@@ -627,13 +876,15 @@ func setup_world_data(p_seed: int, target_player: Node2D) -> void:
 	# Nếu đã khởi tạo đúng seed & player rồi (vd nhận RPC 2 lần) thì không sinh đè lại
 	if world_seed == clean_seed and player_node == target_player and not loaded_chunks.is_empty():
 		return
+	# Huỷ mọi coroutine update_chunks cũ đang chạy dở trước khi xoá/tải lại chunk!
+	_gen_version += 1
+	is_updating = false
 	# Nếu đổi sang seed mới (vd Client vừa nhận seed chuẩn từ Host) -> dọn sạch chunk cũ trước
 	if not loaded_chunks.is_empty():
 		for c in loaded_chunks.keys():
 			process_chunk_tiles(c, -1)
 			clear_chunk_entities(c)
 		loaded_chunks.clear()
-		is_updating = false
 
 	world_seed = clean_seed
 	noise.seed = world_seed
@@ -641,6 +892,7 @@ func setup_world_data(p_seed: int, target_player: Node2D) -> void:
 	biome_noise.seed = world_seed + 2500
 
 	player_node = target_player
+	_apply_low_spec_visuals(GameState.low_spec)
 
 	# Reset lại trạng thái để ép game load ngay Chunk xung quanh Player
 	last_player_chunk = Vector2i(999999, 999999)

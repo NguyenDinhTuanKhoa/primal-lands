@@ -158,6 +158,7 @@ func plant() -> bool:
 	state = State.GROWING
 	growth = 0.0
 	_refresh_visual()
+	_sync_state()
 	EventBus.play_sfx_2d.emit(load("res://assets/sfx_craft.wav"), global_position, 1.15, -6.0)
 	GameState.message_requested.emit("Đã gieo %s. Cây lớn nhanh vào ban ngày." % ItemDB.item_name(chosen_seed).to_lower(), Color("8ee88e"))
 	return true
@@ -180,6 +181,7 @@ func harvest() -> bool:
 		_pulse.kill()
 	_pulse = null
 	_refresh_visual()
+	_sync_state()
 
 	var world := get_tree().get_first_node_in_group("world")
 	if world and world.has_method("spawn_pickup"):
@@ -238,8 +240,25 @@ func get_save_data() -> Dictionary:
 	}
 
 
+func _sync_state() -> void:
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("sync_structure_state"):
+		world.sync_structure_state(tile_pos, get_net_state())
+
+
+func get_net_state() -> Dictionary:
+	return {"state": int(state), "growth": growth, "crop_type": crop_type}
+
+
+func apply_net_state(data: Dictionary) -> void:
+	restore(data)
+
+
 func restore(data: Dictionary) -> void:
 	state = int(data.get("state", State.EMPTY)) as State
 	growth = float(data.get("growth", 0.0))
 	crop_type = String(data.get("crop_type", "crop"))
+	if state != State.RIPE and _pulse and _pulse.is_valid():
+		_pulse.kill()
+		_pulse = null
 	_refresh_visual()

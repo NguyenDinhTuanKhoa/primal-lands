@@ -215,6 +215,55 @@ static func sfx_animal(species: String) -> AudioStreamWAV:
 			var t := float(i) / SR
 			var v := sin(TAU * (720.0 - t * 400.0) * t) * exp(-t / 0.06)
 			buf[i] = clampf(v * 0.5, -0.8, 0.8)
+	elif species == "mammoth":
+		# Tiếng rống kèn voi ma mút vang rền hùng vĩ
+		for i in n:
+			var t := float(i) / SR
+			var f := lerpf(165.0, 390.0, clampf(t / 0.11, 0.0, 1.0)) - maxf(0.0, t - 0.11) * 520.0
+			var vib := sin(TAU * 28.0 * t) * 14.0
+			var v := (sin(TAU * (f + vib) * t) * 0.65 + sin(TAU * (f + vib) * 2.0 * t) * 0.30) * exp(-t / 0.19)
+			buf[i] = clampf(v * 0.80, -0.9, 0.9)
+	elif species in ["crocodile", "polar_bear"]:
+		# Tiếng gầm trầm hung dữ của Cá Sấu / Gấu Bắc Cực
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 717 if species == "crocodile" else 818
+		var base_g := 88.0 if species == "polar_bear" else 110.0
+		for i in n:
+			var t := float(i) / SR
+			var f := base_g - t * 45.0 + sin(TAU * 24.0 * t) * 12.0
+			var grit := rng.randf_range(-0.28, 0.28)
+			var v := (sin(TAU * f * t) * 0.62 + sin(TAU * f * 1.5 * t) * 0.25 + grit) * exp(-t / 0.16)
+			buf[i] = clampf(v * 0.78, -0.9, 0.9)
+	elif species == "penguin":
+		# Chim cánh cụt kêu "quéc quéc" vui tai
+		for i in n:
+			var t := float(i) / SR
+			var e1 := exp(-t / 0.045)
+			var e2 := exp(-maxf(0.0, t - 0.10) / 0.05) if t >= 0.10 else 0.0
+			var s1 := sin(TAU * (460.0 + t * 240.0) * t) * e1
+			var s2 := sin(TAU * (520.0 + maxf(0.0, t - 0.10) * 180.0) * maxf(0.0, t - 0.10)) * e2
+			buf[i] = clampf((s1 + s2) * 0.55, -0.85, 0.85)
+	elif species == "heron":
+		# Tiếng chim cò kêu thanh trong miền sông nước
+		for i in n:
+			var t := float(i) / SR
+			var f := 640.0 - t * 620.0 + sin(TAU * 30.0 * t) * 20.0
+			buf[i] = clampf(sin(TAU * maxf(240.0, f) * t) * exp(-t / 0.12) * 0.55, -0.8, 0.8)
+	elif species == "monkey":
+		# Tiếng khỉ chí choé 2 nhịp nhanh tinh nghịch
+		for i in n:
+			var t := float(i) / SR
+			var e1 := exp(-t / 0.038)
+			var e2 := exp(-maxf(0.0, t - 0.095) / 0.045) if t >= 0.095 else 0.0
+			var s1 := sin(TAU * (760.0 + sin(TAU * 35.0 * t) * 90.0) * t) * e1
+			var s2 := sin(TAU * (880.0 + sin(TAU * 42.0 * t) * 110.0) * maxf(0.0, t - 0.095)) * e2
+			buf[i] = clampf((s1 + s2) * 0.58, -0.85, 0.85)
+	elif species == "arctic_fox":
+		# Cáo tuyết kêu yip cao thanh mảnh
+		for i in n:
+			var t := float(i) / SR
+			var f := 820.0 - t * 900.0
+			buf[i] = clampf(sin(TAU * maxf(260.0, f) * t) * exp(-t / 0.085) * 0.52, -0.8, 0.8)
 	else:
 		# Gà cục tác 2 nhịp ngắn
 		for i in n:

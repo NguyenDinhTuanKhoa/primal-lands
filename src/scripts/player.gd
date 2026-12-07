@@ -26,6 +26,7 @@ var _bleedout_timer := 0.0
 var _name_label: Label
 var _ram_timer := 0.0
 var _mount_walk_t := 0.0
+var _mount_net_t := 0.0
 
 var _interact_area: Area2D
 var _hit_timer := 0.0
@@ -68,6 +69,11 @@ func _ready() -> void:
 
 	if camera:
 		camera.enabled = true
+
+	var sync := get_node_or_null("MultiplayerSynchronizer") as MultiplayerSynchronizer
+	if sync and multiplayer.has_multiplayer_peer() and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer) and multiplayer.is_server():
+		# Chỉ bật đồng bộ vị trí tới từng Client sau khi Client đã load xong World.tscn
+		sync.public_visibility = false
 
 	apply_appearance(GameState.hair_color, GameState.shirt_color, GameState.pants_color, GameState.player_name)
 	GameState.appearance_changed.connect(_on_appearance_changed)
@@ -422,6 +428,7 @@ func handle_movement(delta: float) -> void:
 			"deer": raw_spd = 208.0
 			"stegosaurus": raw_spd = 168.0
 			"triceratops": raw_spd = 158.0
+			"mammoth": raw_spd = 152.0
 			"ankylosaurus": raw_spd = 146.0
 		var mount_spd := raw_spd * (1.10 if amulet_mult > 1.0 else 1.0)
 		var target_vel := input_direction * mount_spd
@@ -471,7 +478,7 @@ func toggle_mount() -> bool:
 			best_dino = a
 
 	if best_dino == null:
-		GameState.message_requested.emit("Đứng gần Khủng long hoặc Hươu Sao đã thuần hoá để cưỡi (R).", Color("ffb84d"))
+		GameState.message_requested.emit("Đứng gần Khủng long, Voi Ma Mút hoặc Hươu Sao đã thuần hoá để cưỡi (R).", Color("ffb84d"))
 		return false
 
 	if GameState.count("saddle") <= 0:
@@ -481,15 +488,20 @@ func toggle_mount() -> bool:
 	mounted_dino = best_dino
 	mounted_dino.is_mounted = true
 	_mount_walk_t = 0.0
+	_mount_net_t = 0.0
 	if sprite:
 		sprite.position = Vector2(0, -13)
 	_sync_mounted_dino(0.0)
+	var wm := get_tree().get_first_node_in_group("world")
+	if wm and wm.has_method("sync_mounted_animal"):
+		wm.sync_mounted_animal(String(mounted_dino.name), true, mounted_dino.global_position, bool(mounted_dino._sprite.flip_h) if mounted_dino._sprite else false)
 	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal(mounted_dino.species), global_position, 0.95, -2.0)
 	var perk := "Chạy siêu tốc không tốn sức!"
 	match mounted_dino.species:
 		"triceratops": perk = "Húc đổ cây, đá & quái khi chạy!"
 		"ankylosaurus": perk = "Chùy đá ủi vỡ CẢ Mỏ Quặng Sắt lẫn Đá tảng!"
 		"stegosaurus": perk = "Đuôi gai quật ngã mọi kẻ địch áp sát!"
+		"mammoth": perk = "Ngà voi khổng lồ húc đổ cây, băng tinh thể & quái!"
 		"deer": perk = "Phi nước đại xuyên rừng!"
 	GameState.message_requested.emit("Đang cưỡi %s — %s (R để xuống)" % [mounted_dino.display_name, perk], Color("8ee88e"))
 	return true
@@ -497,12 +509,17 @@ func toggle_mount() -> bool:
 
 func dismount() -> void:
 	if is_instance_valid(mounted_dino):
+		var dname := String(mounted_dino.name)
+		var dflip := bool(mounted_dino._sprite.flip_h) if mounted_dino._sprite else false
 		mounted_dino.is_mounted = false
 		mounted_dino.home = global_position
 		mounted_dino.velocity = Vector2.ZERO
 		if mounted_dino._sprite:
 			mounted_dino._sprite.position.y = 0.0
 			mounted_dino._sprite.rotation = 0.0
+		var wm := get_tree().get_first_node_in_group("world")
+		if wm and wm.has_method("sync_mounted_animal"):
+			wm.sync_mounted_animal(dname, false, mounted_dino.global_position, dflip)
 	mounted_dino = null
 	if sprite:
 		sprite.position = Vector2.ZERO
@@ -529,10 +546,17 @@ func _sync_mounted_dino(delta: float) -> void:
 			mounted_dino._sprite.position.y = 0.0
 			mounted_dino._sprite.rotation = 0.0
 
-	if mounted_dino.species in ["triceratops", "ankylosaurus", "stegosaurus"] and velocity.length() > 50.0:
+	if mounted_dino.species in ["triceratops", "ankylosaurus", "stegosaurus", "mammoth"] and velocity.length() > 50.0:
 		_ram_timer -= delta
 		if _ram_timer <= 0.0:
 			_try_triceratops_ram()
+
+	_mount_net_t += delta
+	if _mount_net_t >= 0.10:
+		_mount_net_t = 0.0
+		var wm := get_tree().get_first_node_in_group("world")
+		if wm and wm.has_method("sync_mounted_animal"):
+			wm.sync_mounted_animal(String(mounted_dino.name), true, mounted_dino.global_position, bool(mounted_dino._sprite.flip_h) if mounted_dino._sprite else false)
 
 
 func _try_triceratops_ram() -> void:
@@ -544,14 +568,14 @@ func _try_triceratops_ram() -> void:
 		if not is_instance_valid(body) or body == mounted_dino:
 			continue
 		if body is Enemy and not body.is_dead():
-			var edmg := 15.0 if sp == "ankylosaurus" else (14.0 if sp == "stegosaurus" else 12.0)
+			var edmg := 17.0 if sp == "mammoth" else (15.0 if sp == "ankylosaurus" else (14.0 if sp == "stegosaurus" else 12.0))
 			body.hurt(edmg, global_position)
 			hit_any = true
 		elif body is ResourceNode and not body.depleted:
-			if sp == "ankylosaurus" and body.item_id in ["stone", "iron_ore"]:
+			if sp in ["ankylosaurus", "mammoth"] and body.item_id in ["stone", "iron_ore"]:
 				body.hit(3, global_position)
 				hit_any = true
-			elif sp == "triceratops" and not body.requires_pickaxe and body.item_id in ["wood", "stone"]:
+			elif sp in ["triceratops", "mammoth"] and not body.requires_pickaxe and body.item_id in ["wood", "stone"]:
 				body.hit(2, global_position)
 				hit_any = true
 	if hit_any:

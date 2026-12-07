@@ -17,7 +17,9 @@ func _init() -> void:
 	_bake_prehistoric()
 	_bake_endgame()
 	_bake_aquatic_and_zone_fauna()
-	_bake_memorial_statues()
+	_bake_mangrove_and_ice_age()
+	# Lưu ý: 12 tượng kỷ niệm (statue_*.png) là sprite pixel-art HD dựng riêng từ ảnh gốc,
+	# không chạy _bake_memorial_statues() để tránh ghi đè bản HD.
 	print("=== DONE BAKING HD ASSETS ===")
 	quit(0)
 
@@ -1209,3 +1211,418 @@ func _bake_memorial_statues() -> void:
 	_px_person(b, 22, 4, {"top": Color("b9bbc6"), "collar": Color("d6d8e0"), "pose": "v_r", "smile": true})
 	_px_pedestal(b, 2, 34, 40, 28, false, true)
 	_save_asset(_outline(b), "statue_portrait.png")
+
+
+# --- 8. Hệ sinh thái Rừng Ngập Mặn & Kỷ Băng Hà ------------------------------
+
+func _bake_mangrove_and_ice_age() -> void:
+	# 1. Cây Đước Rừng Ngập Mặn (mangrove_tree.png 68x88) — rễ chống đặc trưng cắm xuống bùn nước
+	var mt := _new_img(68, 88)
+	# Vũng nước nông quanh gốc rễ
+	_ellipse(mt, 34, 79, 25.0, 5.5, Color("2b5b5e"))
+	_ellipse(mt, 34, 78, 20.0, 3.6, Color("3c7a7d"))
+	# Hệ rễ chống đan xen cong vòm từ thân cắm xuống bùn
+	var root_dark := Color("4f311c")
+	var root_mid := Color("6e4527")
+	var root_hi := Color("8a5a36")
+	_line(mt, 31, 56, 13, 77, root_dark, 4)
+	_line(mt, 31, 56, 14, 76, root_mid, 2)
+	_line(mt, 33, 58, 22, 80, root_dark, 4)
+	_line(mt, 33, 58, 23, 79, root_hi, 2)
+	_line(mt, 35, 58, 46, 80, root_dark, 4)
+	_line(mt, 35, 58, 45, 79, root_mid, 2)
+	_line(mt, 37, 56, 55, 77, root_dark, 4)
+	_line(mt, 37, 56, 54, 76, root_mid, 2)
+	_line(mt, 34, 59, 34, 81, root_dark, 4)
+	_line(mt, 34, 59, 34, 80, root_hi, 2)
+	# Rễ phụ nhánh ngang
+	_line(mt, 25, 66, 18, 79, root_mid, 2)
+	_line(mt, 43, 66, 50, 79, root_mid, 2)
+	# Thân chính uốn lượn
+	_rect(mt, 30, 38, 9, 22, root_dark)
+	_rect(mt, 31, 38, 6, 21, root_mid)
+	_rect(mt, 32, 40, 2, 17, root_hi)
+	_line(mt, 31, 44, 18, 33, root_mid, 4)
+	_line(mt, 37, 43, 50, 32, root_mid, 4)
+	# Tán lá đước xanh rậm rạp nhiều tầng
+	var lf_deep := Color("164234")
+	var lf_mid := Color("23634a")
+	var lf_hi := Color("3b8c66")
+	var lf_tip := Color("62b380")
+	_ellipse(mt, 34, 30, 25.0, 17.0, lf_deep)
+	_ellipse(mt, 19, 28, 13.0, 11.0, lf_deep)
+	_ellipse(mt, 49, 28, 13.0, 11.0, lf_deep)
+	_ellipse(mt, 34, 24, 21.0, 14.0, lf_mid)
+	_ellipse(mt, 21, 24, 11.0, 9.0, lf_mid)
+	_ellipse(mt, 47, 25, 11.0, 9.0, lf_mid)
+	_ellipse(mt, 33, 18, 15.0, 9.5, lf_hi)
+	_ellipse(mt, 24, 19, 8.0, 6.0, lf_hi)
+	_ellipse(mt, 43, 19, 8.0, 6.0, lf_hi)
+	for pt in [Vector2i(26, 13), Vector2i(35, 11), Vector2i(42, 14), Vector2i(20, 20), Vector2i(48, 21), Vector2i(32, 23)]:
+		_ellipse(mt, pt.x, pt.y, 4.0, 2.6, lf_tip)
+	# Rễ khí sinh buông từ cành xuống
+	_line(mt, 16, 40, 15, 53, root_dark, 1)
+	_line(mt, 52, 39, 53, 52, root_dark, 1)
+	_save_asset(_outline(mt), "mangrove_tree.png")
+
+	# 2. Gốc Cây Đước sau khi đốn (mangrove_stump.png 50x38)
+	var ms := _new_img(50, 38)
+	_line(ms, 23, 16, 8, 33, root_dark, 4)
+	_line(ms, 23, 16, 9, 32, root_mid, 2)
+	_line(ms, 25, 17, 17, 34, root_mid, 3)
+	_line(ms, 27, 17, 34, 34, root_mid, 3)
+	_line(ms, 27, 16, 42, 33, root_dark, 4)
+	_line(ms, 27, 16, 41, 32, root_mid, 2)
+	_rect(ms, 20, 10, 10, 10, root_mid)
+	_ellipse(ms, 25, 10, 5.5, 2.8, Color("d4a373"))
+	_ellipse(ms, 25, 10, 3.0, 1.4, Color("bc8a5f"))
+	_save_asset(_outline(ms), "mangrove_stump.png")
+
+	# 3. Bụi Lác & Dương Xỉ Ngập Mặn (mangrove_bush.png 46x36)
+	var mb := _new_img(46, 36)
+	_ellipse(mb, 23, 28, 17.0, 5.0, Color("2b5b5e"))
+	for stalk in [
+		[11, 29, 7, 11], [16, 29, 14, 7], [21, 29, 20, 9],
+		[25, 29, 27, 6], [30, 29, 33, 10], [35, 29, 39, 13]
+	]:
+		_line(mb, stalk[0], stalk[1], stalk[2], stalk[3], Color("23634a"), 3)
+		_line(mb, stalk[0], stalk[1] - 2, stalk[2], stalk[3], Color("4da167"), 1)
+	# Bông cỏ nến nâu (cattails)
+	_rect(mb, 13, 6, 3, 7, Color("6b3e26"))
+	_rect(mb, 26, 5, 3, 7, Color("6b3e26"))
+	_ellipse(mb, 23, 25, 12.0, 5.5, Color("2d7552"))
+	_ellipse(mb, 23, 23, 8.0, 3.5, Color("57b575"))
+	_save_asset(_outline(mb), "mangrove_bush.png")
+
+	# 4. Cá Sấu Rừng Ngập Mặn (crocodile.png 64x30) — quay mặt sang trái
+	var cr := _new_img(64, 30)
+	var cr_dark := Color("243d25")
+	var cr_mid := Color("385e36")
+	var cr_hi := Color("55854b")
+	var cr_belly := Color("a8b878")
+	# Đuôi dài có vây gai lưng
+	_line(cr, 39, 17, 60, 16, cr_dark, 6)
+	_line(cr, 40, 16, 59, 15, cr_mid, 4)
+	for tx in [43, 48, 53, 57]:
+		_rect(cr, tx, 11, 3, 3, cr_hi)
+	# Chân có móng bò sát
+	_rect(cr, 20, 21, 5, 6, cr_dark)
+	_rect(cr, 18, 25, 6, 2, cr_mid)
+	_rect(cr, 35, 21, 5, 6, cr_dark)
+	_rect(cr, 33, 25, 6, 2, cr_mid)
+	# Thân cá sấu dài dẹp bọc giáp vảy
+	_ellipse(cr, 31, 17, 14.0, 6.2, cr_dark)
+	_ellipse(cr, 31, 16, 12.5, 5.0, cr_mid)
+	_ellipse(cr, 30, 20, 10.0, 2.4, cr_belly)
+	for sx in [21, 25, 29, 33, 37]:
+		_rect(cr, sx, 10, 3, 3, cr_hi)
+		_pset(cr, sx + 1, 13, cr_dark)
+	# Đầu & mõm dài đầy răng sắc
+	_ellipse(cr, 17, 15, 6.0, 4.5, cr_mid)
+	_rect(cr, 3, 14, 15, 4, cr_mid)           # hàm trên
+	_rect(cr, 5, 19, 13, 3, cr_dark)          # hàm dưới
+	_rect(cr, 4, 13, 3, 2, cr_hi)             # chóp mũi nhô
+	for tooth_x in [5, 8, 11, 14]:
+		_rect(cr, tooth_x, 18, 2, 2, Color("f8f9fa"))  # răng trắng sắc nhọn
+	# Mắt vàng hung dữ nhô trên đỉnh đầu
+	_rect(cr, 15, 10, 4, 3, cr_hi)
+	_rect(cr, 16, 11, 2, 2, Color("ffbe0b"))
+	_pset(cr, 16, 11, Color("181425"))
+	_save_asset(_outline(cr), "crocodile.png")
+
+	# 5. Chim Cò Trắng (heron.png 40x48) — chân dài, cổ chữ S, mỏ vàng cam
+	var hr := _new_img(40, 48)
+	# Đôi chân lội nước dài mảnh màu cam nâu
+	_line(hr, 21, 30, 19, 44, Color("c97b32"), 2)
+	_line(hr, 26, 30, 28, 44, Color("a66124"), 2)
+	_line(hr, 16, 44, 21, 44, Color("c97b32"), 2)
+	_line(hr, 25, 44, 30, 44, Color("a66124"), 2)
+	# Thân trắng muốt thanh thoát + cánh ánh lam nhạt
+	_ellipse(hr, 24, 25, 9.5, 6.5, Color("dbe7f0"))
+	_ellipse(hr, 23, 23, 8.8, 5.5, Color("ffffff"))
+	_ellipse(hr, 27, 25, 6.0, 3.5, Color("c4d7e6"))     # viền cánh xếp
+	_line(hr, 32, 25, 36, 29, Color("dbe7f0"), 3)       # đuôi nhọn
+	# Cổ trắng uốn cong chữ S duyên dáng
+	_line(hr, 17, 23, 14, 15, Color("f1f5f9"), 4)
+	_line(hr, 14, 15, 16, 9, Color("ffffff"), 4)
+	# Đầu trắng + chỏm lông mảnh sau gáy
+	_ellipse(hr, 15, 9, 4.2, 3.5, Color("ffffff"))
+	_line(hr, 18, 7, 23, 6, Color("dbe7f0"), 2)
+	# Mỏ nhọn dài màu vàng cam
+	_line(hr, 11, 9, 3, 11, Color("f77f00"), 3)
+	_line(hr, 10, 9, 3, 10, Color("fcbf49"), 1)
+	_pset(hr, 13, 8, Color("181425"))
+	_save_asset(_outline(hr), "heron.png")
+
+	# 6. Khỉ Rừng Ngập Mặn (monkey.png 40x40) — tinh nghịch, đuôi cong xoắn
+	var mk := _new_img(40, 40)
+	var mk_dark := Color("59321b")
+	var mk_fur := Color("8c522d")
+	var mk_hi := Color("b06e3f")
+	var mk_skin := Color("f0c69d")
+	# Đuôi dài cong xoắn lên trên
+	_line(mk, 27, 25, 34, 19, mk_dark, 3)
+	_line(mk, 34, 19, 34, 11, mk_fur, 3)
+	_line(mk, 34, 11, 29, 9, mk_hi, 2)
+	# Chân & tay nâu
+	_rect(mk, 14, 29, 4, 7, mk_dark)
+	_rect(mk, 22, 29, 4, 7, mk_dark)
+	_rect(mk, 13, 34, 5, 3, mk_skin)
+	_rect(mk, 21, 34, 5, 3, mk_skin)
+	# Thân khỉ + bụng sáng
+	_ellipse(mk, 20, 24, 7.5, 7.2, mk_dark)
+	_ellipse(mk, 20, 23, 6.5, 6.2, mk_fur)
+	_ellipse(mk, 18, 25, 4.0, 4.2, mk_skin)
+	# Tay vươn về trước
+	_line(mk, 15, 22, 10, 26, mk_fur, 3)
+	_rect(mk, 8, 25, 3, 3, mk_skin)
+	# Tai to hai bên + đầu khỉ
+	_ellipse(mk, 11, 13, 2.8, 3.0, mk_fur)
+	_ellipse(mk, 11, 13, 1.5, 1.8, mk_skin)
+	_ellipse(mk, 23, 13, 2.8, 3.0, mk_fur)
+	_ellipse(mk, 23, 13, 1.5, 1.8, mk_skin)
+	_ellipse(mk, 17, 13, 6.2, 5.8, mk_fur)
+	_ellipse(mk, 15, 14, 4.5, 4.2, mk_skin)             # mặt khỉ sáng
+	_ellipse(mk, 17, 9, 4.5, 2.2, mk_hi)                # chỏm lông đỉnh đầu
+	_pset(mk, 13, 13, Color("181425"))
+	_pset(mk, 17, 13, Color("181425"))
+	_rect(mk, 14, 16, 3, 1, mk_dark)                    # nụ cười tinh nghịch
+	_save_asset(_outline(mk), "monkey.png")
+
+	# 7. Cá Thòi Lòi Rừng Ngập Mặn (mudskipper.png 34x24) — mắt lồi ngộ nghĩnh
+	var msf := _new_img(34, 24)
+	# Vây lưng giương cao có đốm ngọc lam
+	_ellipse(msf, 18, 9, 6.5, 4.5, Color("4a6b57"))
+	_pset(msf, 15, 8, Color("72efdd"))
+	_pset(msf, 19, 7, Color("72efdd"))
+	_pset(msf, 22, 9, Color("72efdd"))
+	# Đuôi quạt
+	_line(msf, 26, 15, 31, 12, Color("5a735e"), 3)
+	_line(msf, 26, 16, 31, 19, Color("5a735e"), 3)
+	# Thân cá bùn thuôn dài
+	_ellipse(msf, 17, 15, 10.5, 4.8, Color("5c6e58"))
+	_ellipse(msf, 16, 14, 8.8, 3.6, Color("7d9174"))
+	_ellipse(msf, 15, 17, 7.5, 2.0, Color("c4ccb0"))
+	# Vây ngực khoẻ để trườn trên bùn
+	_line(msf, 13, 17, 10, 21, Color("6b7f65"), 3)
+	# Đôi mắt lồi to trên đỉnh đầu
+	_ellipse(msf, 9, 9, 2.6, 2.8, Color("e9f5db"))
+	_ellipse(msf, 12, 9, 2.3, 2.6, Color("e9f5db"))
+	_pset(msf, 8, 9, Color("181425"))
+	_pset(msf, 11, 9, Color("181425"))
+	_save_asset(_outline(msf), "mudskipper.png")
+
+	# 8. Cây Thông Tuyết Kỷ Băng Hà (snow_pine.png 64x86)
+	var sp := _new_img(64, 86)
+	# Thân thông nâu trầm phủ sương
+	_rect(sp, 28, 60, 8, 22, Color("4a3222"))
+	_rect(sp, 30, 60, 3, 21, Color("6e4c36"))
+	_ellipse(sp, 32, 80, 14.0, 4.0, Color("d8eefc"))    # ụ tuyết dưới gốc
+	# 3 tầng tán lá thông xanh lạnh + mũ tuyết trắng dày từng tầng
+	var pine_d := Color("1a434e")
+	var pine_m := Color("27636e")
+	var snow_s := Color("b8dcf2")
+	var snow_w := Color("f2faff")
+	# Tầng đáy
+	for y in range(44, 67):
+		var hw := 8 + int((y - 44) * 0.85)
+		_rect(sp, 32 - hw, y, hw * 2, 1, pine_d if y > 56 else pine_m)
+	_ellipse(sp, 32, 48, 17.0, 4.5, snow_s)
+	_ellipse(sp, 32, 46, 15.0, 3.5, snow_w)
+	# Tầng giữa
+	for y in range(26, 48):
+		var hw := 5 + int((y - 26) * 0.78)
+		_rect(sp, 32 - hw, y, hw * 2, 1, pine_d if y > 38 else pine_m)
+	_ellipse(sp, 32, 30, 13.0, 4.0, snow_s)
+	_ellipse(sp, 32, 28, 11.5, 3.0, snow_w)
+	# Tầng ngọn
+	for y in range(8, 29):
+		var hw := 1 + int((y - 8) * 0.65)
+		_rect(sp, 32 - hw, y, hw * 2, 1, pine_m)
+	_ellipse(sp, 32, 14, 7.5, 4.2, snow_s)
+	_ellipse(sp, 32, 12, 6.0, 3.5, snow_w)
+	_rect(sp, 31, 6, 2, 4, snow_w)
+	_save_asset(_outline(sp), "snow_pine.png")
+
+	# 9. Tinh Thể Băng Vĩnh Cửu (ice_crystal.png 48x52) — khai thác Đá & Quặng Sắt
+	var ic := _new_img(48, 52)
+	_ellipse(ic, 24, 43, 17.0, 5.5, Color("c2e5fa"))
+	# 3 trụ pha lê băng lấp lánh
+	var ice_d := Color("3b82b8")
+	var ice_m := Color("69c2f0")
+	var ice_hi := Color("c2f0ff")
+	var ice_w := Color("ffffff")
+	# Trụ trái nghiêng
+	_line(ic, 16, 42, 9, 20, ice_d, 8)
+	_line(ic, 15, 40, 10, 21, ice_m, 4)
+	_line(ic, 13, 35, 10, 22, ice_hi, 2)
+	# Trụ phải nghiêng
+	_line(ic, 32, 42, 39, 23, ice_d, 8)
+	_line(ic, 33, 40, 38, 24, ice_m, 4)
+	_line(ic, 34, 34, 37, 25, ice_hi, 2)
+	# Trụ giữa cao vút sắc nét
+	_rect(ic, 18, 12, 12, 31, ice_d)
+	_rect(ic, 20, 10, 8, 32, ice_m)
+	_rect(ic, 22, 6, 4, 34, ice_hi)
+	_rect(ic, 23, 8, 2, 14, ice_w)
+	_pset(ic, 24, 4, ice_w)
+	_pset(ic, 12, 16, ice_w)
+	_pset(ic, 36, 18, ice_w)
+	_save_asset(_outline(ic), "ice_crystal.png")
+
+	# 10. Voi Ma Mút Khổng Lồ (mammoth.png 74x58) — lông xù nâu, ngà cong khổng lồ, cưỡi được!
+	var mm := _new_img(74, 58)
+	var mm_dark := Color("4a2c1a")
+	var mm_mid := Color("734428")
+	var mm_hi := Color("995f38")
+	var mm_shag := Color("5e361e")
+	# Đuôi ngắn có chùm lông
+	_line(mm, 57, 28, 66, 35, mm_dark, 3)
+	_ellipse(mm, 67, 37, 3.0, 2.5, mm_dark)
+	# 4 chân cột khổng lồ lông xù
+	for lx in [26, 35, 47, 55]:
+		_rect(mm, lx, 36, 7, 17, mm_dark)
+		_rect(mm, lx + 1, 36, 4, 15, mm_mid)
+		_rect(mm, lx, 51, 7, 3, Color("d9d2c5"))       # móng voi trắng ngà
+	# Thân khổng lồ gù lưng đặc trưng Voi Ma Mút
+	_ellipse(mm, 42, 27, 18.5, 13.5, mm_dark)
+	_ellipse(mm, 41, 25, 16.5, 11.8, mm_mid)
+	_ellipse(mm, 37, 20, 11.5, 7.5, mm_hi)
+	# Lớp lông bụng rậm rủ xuống chống tuyết
+	for fx in range(26, 58, 4):
+		_rect(mm, fx, 37, 3, 5, mm_shag)
+	# Đầu vòm cao phủ lông dày
+	_ellipse(mm, 24, 19, 10.5, 10.0, mm_dark)
+	_ellipse(mm, 24, 17, 9.2, 8.8, mm_mid)
+	_ellipse(mm, 24, 12, 6.8, 4.8, mm_hi)
+	# Tai nhỏ (đặc trưng voi ma mút xứ lạnh)
+	_ellipse(mm, 31, 20, 4.0, 5.2, mm_dark)
+	_ellipse(mm, 31, 20, 2.5, 3.8, mm_shag)
+	# Vòi dài rậm lông rủ xuống và hơi cong
+	_line(mm, 17, 24, 13, 38, mm_dark, 6)
+	_line(mm, 17, 24, 13, 37, mm_mid, 4)
+	_line(mm, 13, 38, 17, 43, mm_mid, 4)
+	# Đôi NGÀ VOI MA MÚT cong vút trắng ngà khổng lồ
+	_line(mm, 20, 27, 9, 34, Color("e6dec8"), 4)
+	_line(mm, 9, 34, 4, 24, Color("faf6eb"), 4)
+	_line(mm, 4, 24, 7, 15, Color("ffffff"), 3)
+	_line(mm, 22, 29, 12, 36, Color("cfc5ae"), 3)
+	_line(mm, 12, 36, 8, 28, Color("ede7d5"), 2)
+	# Mắt sáng ấm áp
+	_rect(mm, 19, 18, 2, 2, Color("181425"))
+	_pset(mm, 19, 18, Color("ffffff"))
+	_save_asset(_outline(mm), "mammoth.png")
+
+	# 11. Gấu Bắc Cực (polar_bear.png 58x44) — to lớn, hung dữ, lông trắng ánh băng
+	var pb := _new_img(58, 44)
+	var pb_sh := Color("b4cedf")
+	var pb_mid := Color("e4f1f8")
+	var pb_hi := Color("ffffff")
+	# Đuôi bông tròn
+	_ellipse(pb, 50, 22, 3.8, 3.5, pb_mid)
+	# 4 chân cơ bắp + móng đen sắc
+	for lx in [17, 25, 37, 45]:
+		_rect(pb, lx, 28, 7, 12, pb_sh)
+		_rect(pb, lx + 1, 28, 5, 10, pb_mid)
+		_rect(pb, lx - 1, 38, 4, 2, Color("2b2d42"))    # vuốt gấu đen
+	# Thân vai u thịt bắp
+	_ellipse(pb, 34, 22, 16.0, 10.8, pb_sh)
+	_ellipse(pb, 33, 20, 14.5, 9.5, pb_mid)
+	_ellipse(pb, 31, 16, 11.0, 5.5, pb_hi)
+	# Cổ to + đầu gấu Bắc Cực đặc trưng
+	_ellipse(pb, 16, 18, 8.5, 7.2, pb_mid)
+	_ellipse(pb, 15, 16, 7.2, 5.5, pb_hi)
+	_ellipse(pb, 18, 10, 2.8, 2.8, pb_sh)               # tai tròn
+	_ellipse(pb, 13, 11, 2.6, 2.6, pb_mid)
+	# Mõm vươn dài + mũi đen lớn
+	_ellipse(pb, 8, 20, 4.8, 3.5, pb_mid)
+	_ellipse(pb, 5, 19, 2.2, 1.8, Color("1b1d26"))
+	_rect(pb, 6, 22, 5, 1, Color("3b3e4f"))
+	# Mắt đen sắc lạnh
+	_rect(pb, 11, 16, 2, 2, Color("181425"))
+	_save_asset(_outline(pb), "polar_bear.png")
+
+	# 12. Chim Cánh Cụt Hoàng Đế (penguin.png 32x38) — đáng yêu, bụng trắng, cổ ánh vàng
+	var pg := _new_img(32, 38)
+	# Chân màng màu cam
+	_rect(pg, 10, 32, 6, 3, Color("f77f00"))
+	_rect(pg, 18, 32, 6, 3, Color("e85d04"))
+	# Thân đen xanh bóng + bụng tuyết trắng
+	_ellipse(pg, 17, 22, 8.5, 10.5, Color("1d2b3a"))
+	_ellipse(pg, 15, 23, 6.0, 8.5, Color("f8fafc"))
+	_ellipse(pg, 16, 15, 4.8, 3.2, Color("ffb703"))     # mảng cổ vàng Hoàng Đế
+	# Cánh vây hai bên
+	_ellipse(pg, 24, 23, 3.2, 7.2, Color("2b3e54"))
+	# Đầu tròn bóng + mỏ cam nhọn
+	_ellipse(pg, 15, 10, 5.8, 5.5, Color("1d2b3a"))
+	_ellipse(pg, 13, 10, 2.5, 2.8, Color("ffffff"))     # má sáng
+	_line(pg, 10, 10, 4, 12, Color("fb8500"), 3)        # mỏ cam
+	_pset(pg, 12, 9, Color("181425"))
+	_save_asset(_outline(pg), "penguin.png")
+
+	# 13. Cáo Tuyết Bắc Cực (arctic_fox.png 42x32) — đuôi bông tuyết trắng cực lớn
+	var af := _new_img(42, 32)
+	# Đuôi bông xù to trắng muốt ánh xanh băng
+	_ellipse(af, 33, 17, 7.5, 4.5, Color("cce6f4"))
+	_ellipse(af, 34, 16, 6.2, 3.4, Color("ffffff"))
+	# 4 chân trắng thanh mảnh
+	for lx in [13, 17, 24, 27]:
+		_rect(af, lx, 22, 2, 7, Color("b4d2e7"))
+		_rect(af, lx, 27, 2, 2, Color("7d9bb5"))
+	# Thân & cổ xù lông trắng
+	_ellipse(af, 21, 19, 8.5, 5.2, Color("d8edf8"))
+	_ellipse(af, 20, 18, 7.5, 4.4, Color("ffffff"))
+	# Đầu nhỏ + tai nhọn trắng
+	_ellipse(af, 11, 15, 5.0, 4.2, Color("ffffff"))
+	_rect(af, 9, 9, 2, 4, Color("cce6f4"))
+	_rect(af, 13, 9, 2, 4, Color("cce6f4"))
+	_ellipse(af, 6, 16, 2.5, 1.8, Color("f0f8ff"))
+	_pset(af, 4, 16, Color("181425"))                   # chóp mũi đen
+	_pset(af, 9, 14, Color("181425"))                   # mắt đen
+	_save_asset(_outline(af), "arctic_fox.png")
+
+	# 14. Hải Cẩu Bạc Bắc Cực (seal.png 44x28) — sinh vật nước Kỷ Băng Hà
+	var sl := _new_img(44, 28)
+	# Đuôi vây sau
+	_line(sl, 34, 18, 41, 14, Color("7c8f9e"), 4)
+	_line(sl, 34, 19, 41, 22, Color("7c8f9e"), 4)
+	# Thân tròn béo ánh bạc
+	_ellipse(sl, 23, 18, 12.5, 6.5, Color("8da1b2"))
+	_ellipse(sl, 22, 16, 11.0, 5.2, Color("cdd9e5"))
+	_ellipse(sl, 21, 15, 7.5, 3.0, Color("eef4f9"))
+	# Đốm bạc nhỏ trên lưng
+	for sp_pt in [Vector2i(21, 15), Vector2i(26, 14), Vector2i(29, 17)]:
+		_rect(sl, sp_pt.x, sp_pt.y, 2, 2, Color("768899"))
+	# Vây trước
+	_ellipse(sl, 18, 22, 4.5, 2.5, Color("8da1b2"))
+	# Đầu tròn dễ thương + ria mép
+	_ellipse(sl, 10, 14, 5.5, 4.8, Color("cdd9e5"))
+	_ellipse(sl, 9, 13, 4.2, 3.5, Color("eef4f9"))
+	_pset(sl, 6, 14, Color("181425"))                   # mũi đen
+	_rect(sl, 8, 12, 2, 2, Color("181425"))             # mắt to tròn
+	_pset(sl, 8, 12, Color("ffffff"))
+	_line(sl, 4, 16, 7, 15, Color("5c6b78"), 1)
+	_save_asset(_outline(sl), "seal.png")
+
+	# 15. Cá Voi Kỳ Lân Narwhal (narwhal.png 58x30) — sừng ngà xoắn đặc trưng Bắc Cực
+	var nw := _new_img(58, 30)
+	# Sừng ngà xoắn dài vươn về phía trước
+	_line(nw, 19, 15, 2, 12, Color("f5eedc"), 3)
+	_line(nw, 17, 15, 3, 12, Color("ffffff"), 1)
+	for stripe_x in [6, 10, 14]:
+		_pset(nw, stripe_x, 13, Color("c4b494"))
+	# Đuôi cá voi hình trăng khuyết
+	_line(nw, 48, 17, 55, 11, Color("3c5a78"), 4)
+	_line(nw, 48, 18, 55, 23, Color("3c5a78"), 4)
+	# Thân cá voi tròn mượt xám xanh đốm trắng
+	_ellipse(nw, 34, 17, 15.5, 7.5, Color("436485"))
+	_ellipse(nw, 33, 15, 13.5, 5.5, Color("638ab0"))
+	_ellipse(nw, 32, 20, 12.0, 3.2, Color("e6f2fa"))
+	for dt in [Vector2i(28, 13), Vector2i(34, 12), Vector2i(39, 14), Vector2i(43, 16)]:
+		_rect(nw, dt.x, dt.y, 2, 2, Color("b8d4ec"))
+	# Vây bơi
+	_ellipse(nw, 29, 22, 4.5, 2.5, Color("436485"))
+	# Mắt nhỏ hiền lành
+	_rect(nw, 23, 16, 2, 2, Color("181425"))
+	_pset(nw, 23, 16, Color("ffffff"))
+	_save_asset(_outline(nw), "narwhal.png")

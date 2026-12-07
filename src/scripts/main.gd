@@ -80,7 +80,7 @@ func _load_multiplayer_game(is_host: bool, ip: String, port: int) -> void:
 	_clear_current_scene()
 
 	# Khởi tạo cấu hình mạng ENet thông qua NetworkManager nếu MultiplayerMenu chưa mở sẵn
-	if not multiplayer.has_multiplayer_peer():
+	if (not multiplayer.has_multiplayer_peer()) or (multiplayer.multiplayer_peer is OfflineMultiplayerPeer):
 		if is_host:
 			NetworkManager.host_game(port)
 		else:
