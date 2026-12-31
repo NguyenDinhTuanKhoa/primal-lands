@@ -1099,11 +1099,18 @@ func _spawn_initial_players() -> void:
 	if _has_net_peer():
 		multiplayer.peer_disconnected.connect(_despawn_player)
 		multiplayer.server_disconnected.connect(_on_server_disconnected)
+		if not multiplayer.is_server() and not NetworkManager.version_mismatch.is_connected(_on_net_version_mismatch):
+			NetworkManager.version_mismatch.connect(_on_net_version_mismatch)
 
 		if multiplayer.is_server():
 			current_world_seed = randi_range(1, 9999999)
 			_spawn_player(1)
 		else:
+			# Lệch bản game với Host (đã phát hiện lúc bắt tay): báo rõ ràng rồi
+			# quay lại menu thay vì treo màn hình đen. Hoãn 1 nhịp để World _ready xong.
+			if NetworkManager.last_join_error != "":
+				_on_net_version_mismatch.call_deferred(NetworkManager.get_build_sig(), "")
+				return
 			# Chống trượt RPC: khi World của Client load xong mới báo Host spawn nhân vật & gửi toàn bộ snapshot
 			if _is_online():
 				rpc_id(1, "_rpc_client_world_ready")
@@ -1140,11 +1147,27 @@ func _client_sync_watchdog() -> void:
 			return
 		if _is_online() and not multiplayer.is_server():
 			rpc_id(1, "_rpc_client_world_ready")
-	GameState.message_requested.emit(
-		"Không nhận được dữ liệu thế giới từ máy chủ. Kiểm tra tường lửa / kết nối mạng.",
-		Color("ff6b6b")
-	)
-	EventBus.request_back_to_menu.emit()
+	# Quá 12 giây không có snapshot: nhiều khả năng hai máy lệch bản game (checksum
+	# RPC của node World khác nhau nên Godot loại mọi RPC tới World). Báo rõ ràng
+	# và trả người chơi về menu "Chơi chung" để thấy thông báo, thay vì treo đen.
+	NetworkManager.last_join_error = "Không nhận được dữ liệu thế giới từ máy chủ. Hai máy có thể đang dùng phiên bản game khác nhau — hãy dùng chung một bản mới nhất; nếu vẫn lỗi hãy kiểm tra tường lửa / kết nối mạng."
+	_on_net_version_mismatch()
+
+
+## Client lệch phiên bản so với Host (hoặc không nhận được snapshot): báo rõ,
+## đóng kết nối và quay lại menu "Chơi chung" — menu sẽ hiện lại last_join_error.
+func _on_net_version_mismatch(_local_sig: String = "", _host_sig: String = "") -> void:
+	if _client_world_synced:
+		return
+	_client_world_synced = true
+	var msg := NetworkManager.last_join_error
+	if msg == "":
+		msg = "Hai máy đang dùng phiên bản game khác nhau. Hãy dùng chung một bản game mới nhất rồi vào lại."
+		NetworkManager.last_join_error = msg
+	GameState.message_requested.emit(msg, Color("ff6b6b"))
+	print("[NET] ", msg)
+	NetworkManager.close_connection()
+	EventBus.request_start_multiplayer_menu.emit()
 
 
 func _spawn_player(peer_id: int) -> void:

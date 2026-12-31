@@ -10,6 +10,18 @@ const MAX_CLIENTS = 4
 const DISCOVERY_PORT = 7013
 const DISCOVERY_MAGIC = "PRIMAL_LANDS_DISC"
 
+## Các script có đồng bộ mạng: Godot băm danh sách hàm @rpc của node để kiểm tra
+## hai máy khớp nhau. Lệch bản -> "The rpc node checksum failed" -> Client đen
+## màn hình, nên hai bên đối chiếu dấu vân tay này ngay khi vừa kết nối.
+const SIG_SCRIPTS := ["res://scripts/world.gd", "res://scripts/player.gd"]
+
+## Phát ra ở Client khi phát hiện máy chủ chạy bản game khác.
+signal version_mismatch(local_sig: String, host_sig: String)
+
+## Thông báo lỗi vào phòng gần nhất (để menu "Chơi chung" hiện lại cho người chơi).
+var last_join_error := ""
+var _build_sig := ""
+
 ## Tên adapter ảo coi như mạng riêng (kết nối được như LAN).
 const VPN_HINTS := ["radmin", "tailscale", "zerotier", "hamachi", "vpn", "wireguard", "openvpn"]
 
@@ -18,12 +30,166 @@ var peer: ENetMultiplayerPeer
 var _beacon: PacketPeerUDP = null
 var _beacon_game_port: int = DEFAULT_PORT
 
+## Phòng đã từng vào (lưu ở user://lan_hosts.json). Radmin VPN không chuyển gói
+## broadcast nên "Tìm phòng" sẽ gửi thêm unicast thẳng tới các IP này để lần sau
+## vẫn tìm thấy phòng dù không cùng Wi-Fi.
+const KNOWN_HOSTS_PATH := "user://lan_hosts.json"
+const KNOWN_HOSTS_MAX := 6
+var _known_hosts: Array = []
+var _pending_ip := ""
+var _pending_port := DEFAULT_PORT
+
 
 func _ready() -> void:
 	set_process(true)
+	if not multiplayer.connected_to_server.is_connected(_on_connected_to_server):
+		multiplayer.connected_to_server.connect(_on_connected_to_server)
+	_load_known_hosts()
+
+
+# --- Phòng đã từng vào -------------------------------------------------------
+
+## Danh sách phòng đã lưu: [{name, ip, port, kind}] (mới nhất đứng đầu).
+func get_known_hosts() -> Array:
+	var out: Array = []
+	for h in _known_hosts:
+		var ip := String(h.get("ip", ""))
+		if ip == "":
+			continue
+		out.append({
+			"name": String(h.get("name", "")),
+			"ip": ip,
+			"port": int(h.get("port", DEFAULT_PORT)),
+			"kind": ip_kind(ip),
+		})
+	return out
+
+
+## Ghi nhớ phòng vừa vào / vừa dò thấy để lần sau dò được cả qua Radmin VPN.
+func remember_host(ip: String, port: int = DEFAULT_PORT, name: String = "") -> void:
+	ip = ip.strip_edges()
+	if ip == "" or ip == "127.0.0.1" or ip.begins_with("0."):
+		return
+	var kept: Array = []
+	var old_name := ""
+	for h in _known_hosts:
+		if String(h.get("ip", "")) == ip and int(h.get("port", DEFAULT_PORT)) == port:
+			old_name = String(h.get("name", ""))
+			continue
+		kept.append(h)
+	if name == "":
+		name = old_name
+	kept.push_front({"ip": ip, "port": port, "name": name})
+	if kept.size() > KNOWN_HOSTS_MAX:
+		kept.resize(KNOWN_HOSTS_MAX)
+	_known_hosts = kept
+	_save_known_hosts()
+
+
+func forget_host(ip: String, port: int = DEFAULT_PORT) -> void:
+	var kept: Array = []
+	for h in _known_hosts:
+		if String(h.get("ip", "")) == ip and int(h.get("port", DEFAULT_PORT)) == port:
+			continue
+		kept.append(h)
+	if kept.size() == _known_hosts.size():
+		return
+	_known_hosts = kept
+	_save_known_hosts()
+
+
+func _load_known_hosts() -> void:
+	_known_hosts = []
+	if not FileAccess.file_exists(KNOWN_HOSTS_PATH):
+		return
+	var data = JSON.parse_string(FileAccess.get_file_as_string(KNOWN_HOSTS_PATH))
+	if typeof(data) != TYPE_DICTIONARY:
+		return
+	var arr = data.get("hosts", [])
+	if typeof(arr) != TYPE_ARRAY:
+		return
+	for h in arr:
+		if typeof(h) != TYPE_DICTIONARY:
+			continue
+		var ip := String(h.get("ip", "")).strip_edges()
+		if ip == "":
+			continue
+		_known_hosts.append({
+			"ip": ip,
+			"port": int(h.get("port", DEFAULT_PORT)),
+			"name": String(h.get("name", "")),
+		})
+	if _known_hosts.size() > KNOWN_HOSTS_MAX:
+		_known_hosts.resize(KNOWN_HOSTS_MAX)
+
+
+func _save_known_hosts() -> void:
+	var f := FileAccess.open(KNOWN_HOSTS_PATH, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(JSON.stringify({"hosts": _known_hosts}))
+	f.close()
+
+
+## Mã định danh ngắn (12 ký tự hex) của bản game đang chạy — tự đổi khi thêm/bớt
+## hàm trong world.gd hoặc player.gd, không cần nhớ tăng tay.
+func get_build_sig() -> String:
+	if _build_sig != "":
+		return _build_sig
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	for path in SIG_SCRIPTS:
+		var scr := load(path) as Script
+		var names: PackedStringArray = []
+		if scr != null:
+			for m in scr.get_script_method_list():
+				names.append(String(m.get("name", "")))
+		names.sort()
+		ctx.update((",".join(names) + ";").to_utf8_buffer())
+	_build_sig = ctx.finish().hex_encode().substr(0, 12)
+	return _build_sig
+
+
+func _on_connected_to_server() -> void:
+	if multiplayer.is_server():
+		return
+	remember_host(_pending_ip, _pending_port)
+	rpc_id(1, "_net_hello", get_build_sig())
+
+
+## Client gửi dấu bản game của mình ngay khi kết nối xong; Host so với dấu của
+## mình rồi trả lời. Lệch bản thì Client báo lỗi rõ ràng và quay lại menu thay
+## vì treo màn hình đen chờ snapshot mãi không tới.
+@rpc("any_peer", "call_remote", "reliable")
+func _net_hello(client_sig: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if sender <= 0:
+		return
+	var my_sig := get_build_sig()
+	var ok := client_sig == my_sig
+	if not ok:
+		print("[NET] LỆCH PHIÊN BẢN: máy chủ=%s, client #%d=%s" % [my_sig, sender, client_sig])
+		GameState.message_requested.emit(
+			"Có người vào phòng dùng bản game khác (%s) — hãy gửi họ bản mới nhất!" % client_sig,
+			Color("ff6b6b")
+		)
+	rpc_id(sender, "_net_hello_result", ok, my_sig)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _net_hello_result(ok: bool, host_sig: String) -> void:
+	if ok:
+		return
+	var my_sig := get_build_sig()
+	last_join_error = "Hai máy đang dùng phiên bản game khác nhau (máy bạn: %s · máy chủ: %s). Hãy dùng chung một bản game mới nhất rồi vào lại." % [my_sig, host_sig]
+	print("[NET] ", last_join_error)
+	version_mismatch.emit.call_deferred(my_sig, host_sig)
 
 
 func host_game(port: int = DEFAULT_PORT) -> Error:
+	last_join_error = ""
 	peer = ENetMultiplayerPeer.new()
 	var error = peer.create_server(port, MAX_CLIENTS)
 	if error != OK:
@@ -36,6 +202,9 @@ func host_game(port: int = DEFAULT_PORT) -> Error:
 
 
 func join_game(ip: String, port: int = DEFAULT_PORT) -> Error:
+	last_join_error = ""
+	_pending_ip = ip.strip_edges()
+	_pending_port = port
 	peer = ENetMultiplayerPeer.new()
 	var error = peer.create_client(ip, port)
 	if error != OK:
@@ -228,6 +397,13 @@ func scan_lan_hosts(duration: float = 1.8) -> Array:
 
 	sock.set_broadcast_enabled(true)
 	var targets := _broadcast_targets()
+	# Radmin VPN / VPN ảo thường không chuyển gói broadcast: dò thêm unicast tới
+	# các phòng đã từng vào (Wi-Fi vẫn dò broadcast như cũ).
+	var unicast: Array[String] = []
+	for kh in get_known_hosts():
+		var kip := String(kh["ip"])
+		if not unicast.has(kip):
+			unicast.append(kip)
 
 	var deadline := Time.get_ticks_msec() + int(duration * 1000.0)
 	var next_send := 0
@@ -237,6 +413,9 @@ func scan_lan_hosts(duration: float = 1.8) -> Array:
 			next_send = now + 300
 			for t in targets:
 				sock.set_dest_address(t, DISCOVERY_PORT)
+				sock.put_packet(DISCOVERY_MAGIC.to_utf8_buffer())
+			for uip in unicast:
+				sock.set_dest_address(uip, DISCOVERY_PORT)
 				sock.put_packet(DISCOVERY_MAGIC.to_utf8_buffer())
 		while sock.get_available_packet_count() > 0:
 			var raw := sock.get_packet().get_string_from_utf8()
@@ -252,6 +431,7 @@ func scan_lan_hosts(duration: float = 1.8) -> Array:
 					"port": int(parts[2]),
 					"kind": ip_kind(ip),
 				}
+				remember_host(ip, int(parts[2]), String(parts[1]))
 		await get_tree().process_frame
 
 	sock.close()

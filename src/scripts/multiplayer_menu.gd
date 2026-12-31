@@ -37,12 +37,21 @@ var _scan_btn: Button
 var _back_btn: Button
 var _fw_btn: Button
 var _room_list: VBoxContainer
+var _known_box: VBoxContainer
+
+## Số phòng đã từng vào hiển thị trong menu (đủ dùng, không làm menu dài quá).
+const KNOWN_SHOWN_MAX := 3
 
 
 func _ready() -> void:
 	_build_ui()
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
+	# Quay lại đây sau khi bị trả về vì lệch phiên bản / mất đồng bộ: hiện lại lỗi.
+	if NetworkManager.last_join_error != "":
+		_set_status(NetworkManager.last_join_error, C_WARN)
+		NetworkManager.last_join_error = ""
+	_refresh_known_rooms()
 
 
 func _exit_tree() -> void:
@@ -200,7 +209,7 @@ func _build_host_panel() -> PanelContainer:
 	_fw_btn.pressed.connect(_on_firewall_pressed)
 	box.add_child(_center(_fw_btn))
 
-	var note := _label("Máy kia không vào được thì bấm nút trên (UAC → Yes), hoặc tắt tạm tường lửa.", 12, C_DIM)
+	var note := _label("Máy kia không vào được hoặc không tìm thấy phòng thì bấm nút trên (UAC → Yes), hoặc tắt tạm tường lửa.", 12, C_DIM)
 	note.custom_minimum_size = Vector2(440, 0)
 	box.add_child(note)
 
@@ -221,6 +230,12 @@ func _build_join_panel() -> PanelContainer:
 	_room_list.add_theme_constant_override("separation", 6)
 	box.add_child(_room_list)
 
+	# Phòng đã từng vào: bấm là vào ngay. Quan trọng với Radmin VPN vì gói dò
+	# broadcast không đi qua mạng ảo, còn các phòng này được dò thẳng bằng unicast.
+	_known_box = VBoxContainer.new()
+	_known_box.add_theme_constant_override("separation", 6)
+	box.add_child(_known_box)
+
 	box.add_child(_label("hoặc nhập IP máy chủ", 13, C_DIM))
 	_ip_edit = _line_edit(420, "192.168.1.10 hoặc 26.x.x.x (Radmin)", "")
 	box.add_child(_center(_ip_edit))
@@ -239,6 +254,43 @@ func _set_status(text: String, color: Color) -> void:
 	if _status:
 		_status.text = text
 		_status.add_theme_color_override("font_color", color)
+
+
+## Vẽ lại danh sách phòng đã từng vào (lưu trong NetworkManager).
+func _refresh_known_rooms() -> void:
+	if _known_box == null:
+		return
+	for c in _known_box.get_children():
+		_known_box.remove_child(c)
+		c.queue_free()
+	var known := NetworkManager.get_known_hosts()
+	if known.is_empty():
+		return
+	_known_box.add_child(_label("hoặc phòng đã từng vào", 13, C_DIM))
+	var shown := 0
+	for h in known:
+		if shown >= KNOWN_SHOWN_MAX:
+			break
+		shown += 1
+		var ip := String(h["ip"])
+		var port := int(h["port"])
+		var nm := String(h["name"])
+		if nm == "":
+			nm = "Phòng LAN"
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		var btn := _button("%s  ·  %s  —  %s:%d" % [nm, NetworkManager.kind_label(String(h["kind"])), ip, port], 380, 36, 14)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.pressed.connect(func() -> void: _join_room(ip, port))
+		row.add_child(btn)
+		var del := _button("✕", 36, 36, 14)
+		del.tooltip_text = "Xoá phòng này khỏi danh sách"
+		del.pressed.connect(func() -> void:
+			NetworkManager.forget_host(ip, port)
+			_refresh_known_rooms()
+		)
+		row.add_child(del)
+		_known_box.add_child(row)
 
 
 func _set_controls_enabled(on: bool) -> void:
@@ -329,10 +381,14 @@ func _on_host_pressed() -> void:
 		_set_status("Không mở được cổng %d. Cổng có thể đang bận — thử 7001 hoặc 7100." % port, C_WARN)
 		return
 
-	NetworkManager.start_lan_beacon(port)
+	var beacon_ok := NetworkManager.start_lan_beacon(port)
 	_busy = true
 	_set_controls_enabled(false)
-	_set_status("Đã mở phòng ở cổng %d. Đang vào thế giới..." % port, C_OK)
+	if beacon_ok:
+		_set_status("Đã mở phòng ở cổng %d. Đang vào thế giới..." % port, C_OK)
+	else:
+		# Cổng dò phòng 7013 bận (thường do đang mở 2 bản game): bạn bè vẫn vào được nếu nhập IP.
+		_set_status("Đã mở phòng ở cổng %d nhưng không dò tự động được — bạn bè hãy nhập IP %s để vào." % [port, NetworkManager.get_primary_lan_ip()], C_WARN)
 	EventBus.request_start_multiplayer.emit(true, NetworkManager.get_primary_lan_ip(), port)
 
 
@@ -357,12 +413,13 @@ func _on_scan_pressed() -> void:
 
 	for c in _room_list.get_children():
 		c.queue_free()
+	_refresh_known_rooms()
 
 	if hosts.is_empty():
 		if NetworkManager.has_vpn_adapter():
-			_set_status("Không thấy phòng. Radmin VPN thường không chuyển gói dò — hãy nhập IP Radmin (26.x.x.x) của máy chủ vào ô bên dưới.", C_WARN)
+			_set_status("Không thấy phòng. Radmin VPN không chuyển gói dò broadcast — hãy nhập IP Radmin (26.x.x.x) của máy chủ vào ô bên dưới. Chỉ cần nhập 1 lần, lần sau phòng sẽ nằm trong 'Phòng đã từng vào'.", C_WARN)
 		else:
-			_set_status("Không thấy phòng nào. Kiểm tra: cùng Wi-Fi, máy chủ đã bấm Tạo phòng, tường lửa máy chủ đã mở.", C_WARN)
+			_set_status("Không thấy phòng nào. Kiểm tra: cùng Wi-Fi, máy chủ đã bấm Tạo phòng, tường lửa máy chủ đã mở (nút Mở tường lửa Windows).", C_WARN)
 		return
 
 	for h in hosts:
@@ -465,14 +522,19 @@ func _on_firewall_pressed() -> void:
 		_set_status("Chỉ áp dụng cho Windows. Trên hệ khác hãy mở cổng %d/UDP trong firewall." % port, C_DIM)
 		return
 
+	# Mở cả cổng chơi (ENet) lẫn cổng dò phòng UDP 7013 — thiếu 7013 thì máy khách
+	# không "Tìm phòng" thấy được (lúc thấy lúc không tuỳ tường lửa từng máy).
+	var ports := "%d" % port
+	if port != NetworkManager.DISCOVERY_PORT:
+		ports += ",%d" % NetworkManager.DISCOVERY_PORT
 	var rule := "PrimalLands%d" % port
-	var ps := "Start-Process -FilePath netsh -Verb RunAs -ArgumentList 'advfirewall','firewall','add','rule','name=%s','dir=in','action=allow','protocol=UDP','localport=%d'" % [rule, port]
+	var ps := "Start-Process -FilePath netsh -Verb RunAs -ArgumentList 'advfirewall','firewall','add','rule','name=%s','dir=in','action=allow','protocol=UDP','localport=%s'" % [rule, ports]
 	var pid := OS.create_process("powershell", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
 	if pid <= 0:
-		DisplayServer.clipboard_set("netsh advfirewall firewall add rule name=%s dir=in action=allow protocol=UDP localport=%d" % [rule, port])
+		DisplayServer.clipboard_set("netsh advfirewall firewall add rule name=%s dir=in action=allow protocol=UDP localport=%s" % [rule, ports])
 		_set_status("Không mở được hộp thoại UAC. Lệnh đã được chép — dán vào PowerShell (Admin).", C_WARN)
 		return
-	_set_status("Đã yêu cầu mở cổng %d/UDP — bấm Yes ở hộp thoại UAC của Windows." % port, C_OK)
+	_set_status("Đã yêu cầu mở cổng chơi %d + cổng dò phòng %d (UDP) — bấm Yes ở hộp thoại UAC của Windows." % [port, NetworkManager.DISCOVERY_PORT], C_OK)
 
 
 func _on_back_pressed() -> void:
