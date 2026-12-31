@@ -148,13 +148,15 @@ func _is_remote_client() -> bool:
 	return not multiplayer.is_server()
 
 
-func apply_net_state(pos: Vector2, st: int, baby: bool, flip: bool, net_mounted: bool = false) -> void:
+func apply_net_state(pos: Vector2, st: int, baby: bool, flip: bool, net_mounted: bool = false, net_hp: float = -1.0) -> void:
 	_net_puppet = true
 	_net_target_pos = pos
 	state = st as State
 	is_baby = baby
 	if not is_mounted:
 		is_mounted = net_mounted
+	if net_hp >= 0.0:
+		hp = net_hp
 	if _sprite:
 		_sprite.flip_h = flip
 
@@ -164,6 +166,9 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if _is_remote_client() and not is_mounted:
+		_hit_flash = maxf(0.0, _hit_flash - delta)
+		if _sprite:
+			_sprite.modulate = Color(2.0, 1.4, 1.4) if _hit_flash > 0.0 else Color.WHITE
 		var prev_pos := global_position
 		if _net_target_pos != Vector2.ZERO:
 			global_position = global_position.lerp(_net_target_pos, clampf(delta * 14.0, 0.0, 1.0))
@@ -596,6 +601,16 @@ func set_highlight(on: bool) -> void:
 func hurt(amount: float, from_position: Vector2) -> void:
 	if _dead:
 		return
+	# Máy khách KHÔNG tự trừ máu: Host là bên quyết định sống/chết. Trước đây
+	# Client tự giết cục bộ còn Host vẫn thấy sống -> snapshot sau gửi lại con vật
+	# còn nguyên máu nên nó "hồi sinh". Giờ Client chỉ báo sát thương lên Host.
+	if _is_remote_client():
+		_hit_flash = HIT_FLASH_TIME
+		EventBus.play_sfx_2d.emit(load("res://assets/sfx_hit.wav"), global_position, 1.1, -5.0)
+		var world_n := get_tree().get_first_node_in_group("world")
+		if world_n and multiplayer.has_multiplayer_peer():
+			world_n.rpc_id(1, "_rpc_damage_animal", String(name), amount, from_position.x, from_position.y)
+		return
 	hp -= amount
 	_hit_flash = HIT_FLASH_TIME
 	var away := (global_position - from_position).normalized()
@@ -603,6 +618,23 @@ func hurt(amount: float, from_position: Vector2) -> void:
 	EventBus.play_sfx_2d.emit(load("res://assets/sfx_hit.wav"), global_position, 1.1, -5.0)
 	if hp <= 0.0:
 		_die()
+
+
+## Client: Host báo con vật không còn trong snapshot (đã chết / bị dời đi) ->
+## mờ dần rồi xoá. Không tự thả thịt ở đây vì Host đã thả vật phẩm rơi và đồng bộ sang.
+func despawn_net() -> void:
+	if _dead:
+		return
+	_dead = true
+	is_mounted = false
+	remove_from_group("animal")
+	collision_layer = 0
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(self, "modulate:a", 0.0, 0.35)
+	if _sprite:
+		tw.tween_property(_sprite, "rotation_degrees", 70.0, 0.35)
+	tw.chain().tween_callback(queue_free)
 
 
 func _die() -> void:

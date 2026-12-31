@@ -68,6 +68,12 @@ var _muzzle_light: PointLight2D
 var _swinging := false
 var _swing_tween: Tween
 var _last_hint := ""
+var _remote_held := ""
+var _remote_aim := 0.0
+var _has_remote_aim := false
+var _last_held_sent := ""
+var _aim_net_t := 0.0
+var _last_aim_sent := 999.0
 
 
 func _enter_tree() -> void:
@@ -84,6 +90,9 @@ func _ready() -> void:
 		collision_mask = 0
 		if camera:
 			camera.enabled = false
+		# Dựng sẵn tay cầm để vẽ vũ khí/dụng cụ mà người chơi kia đang cầm
+		_build_tool()
+		_tool_pivot.visible = false
 		set_physics_process(false)
 		set_process(true)
 		return
@@ -311,52 +320,118 @@ func _refresh_tool_visibility() -> void:
 	if not _tool_pivot:
 		return
 
+	var key := _held_visual_key()
+	_apply_held_key(key)
+	# Báo máy khác vẽ đúng vũ khí/dụng cụ đang cầm trên nhân vật của mình
+	if key != _last_held_sent:
+		_last_held_sent = key
+		if is_inside_tree():
+			var w := get_tree().get_first_node_in_group("world")
+			if w and w.has_method("broadcast_held_item"):
+				w.broadcast_held_item(key)
+
+
+## Khoá hiển thị món đang cầm: "gun:<id>" | "tool:<res path>" | ""
+func _held_visual_key() -> String:
 	var sel := GameState.selected_item()
 	if GunDB.is_gun(sel) and GameState.count(sel) > 0:
-		_equip_gun_visual(sel)
-		_tool_pivot.visible = false
+		return "gun:" + sel
+	if sel == "torch" and GameState.count("torch") > 0:
+		return "tool:res://assets/item_torch.png"
+	if sel == "fishing_rod" and GameState.count("fishing_rod") > 0:
+		return "tool:res://assets/item_fishing_rod.png"
+	if sel == "bow" and GameState.count("bow") > 0:
+		return "tool:res://assets/item_bow.png"
+	if sel == "iron_sword" and GameState.count("iron_sword") > 0:
+		return "tool:res://assets/item_iron_sword.png"
+	if sel == "pickaxe" and GameState.count("pickaxe") > 0:
+		return "tool:res://assets/item_pickaxe.png"
+	if sel == "axe":
+		if GameState.count("iron_axe") > 0:
+			return "tool:res://assets/item_iron_axe.png"
+		if GameState.count("axe") > 0:
+			return "tool:res://assets/item_axe.png"
+	if sel == "spear":
+		if GameState.count("dino_spear") > 0:
+			return "tool:res://assets/item_dino_spear.png"
+		if GameState.count("spear") > 0:
+			return "tool:res://assets/item_spear.png"
+	if GameState.count("iron_sword") > 0:
+		return "tool:res://assets/item_iron_sword.png"
+	if GameState.count("dino_spear") > 0:
+		return "tool:res://assets/item_dino_spear.png"
+	if GameState.count("spear") > 0:
+		return "tool:res://assets/item_spear.png"
+	if GameState.count("iron_axe") > 0:
+		return "tool:res://assets/item_iron_axe.png"
+	if GameState.has_axe():
+		return "tool:res://assets/item_axe.png"
+	return ""
+
+
+## Vẽ vũ khí/dụng cụ theo khoá hiển thị (dùng chung cho cả nhân vật của mình
+## lẫn nhân vật của người khác).
+func _apply_held_key(key: String) -> void:
+	if not _tool_pivot:
+		return
+	var alive_local := (not GameState.is_dead) if is_multiplayer_authority() else true
+	if key.begins_with("gun:"):
+		if _equip_gun_visual(key.substr(4)):
+			_gun_pivot.visible = alive_local
+			_tool_pivot.visible = false
+		else:
+			_unequip_gun_visual()
+			_tool_pivot.visible = false
 		return
 	_unequip_gun_visual()
-	var path := ""
-	if sel == "torch" and GameState.count("torch") > 0:
-		path = "res://assets/item_torch.png"
-	elif sel == "fishing_rod" and GameState.count("fishing_rod") > 0:
-		_apply_tool_texture(ItemDB.item_icon("fishing_rod"))
-		_tool_pivot.visible = not GameState.is_dead
-		return
-	elif sel == "bow" and GameState.count("bow") > 0:
-		path = "res://assets/item_bow.png"
-	elif sel == "iron_sword" and GameState.count("iron_sword") > 0:
-		path = "res://assets/item_iron_sword.png"
-	elif sel == "pickaxe" and GameState.count("pickaxe") > 0:
-		path = "res://assets/item_pickaxe.png"
-	elif sel == "axe":
-		if GameState.count("iron_axe") > 0:
-			path = "res://assets/item_iron_axe.png"
-		elif GameState.count("axe") > 0:
-			path = "res://assets/item_axe.png"
-	elif sel == "spear":
-		if GameState.count("dino_spear") > 0:
-			path = "res://assets/item_dino_spear.png"
-		elif GameState.count("spear") > 0:
-			path = "res://assets/item_spear.png"
-	elif GameState.count("iron_sword") > 0:
-		path = "res://assets/item_iron_sword.png"
-	elif GameState.count("dino_spear") > 0:
-		path = "res://assets/item_dino_spear.png"
-	elif GameState.count("spear") > 0:
-		path = "res://assets/item_spear.png"
-	elif GameState.count("iron_axe") > 0:
-		path = "res://assets/item_iron_axe.png"
-	elif GameState.has_axe():
-		path = "res://assets/item_axe.png"
-
+	var path := key.substr(5) if key.begins_with("tool:") else ""
 	if path != "" and ResourceLoader.exists(path):
-		var tex := load(path) as Texture2D
-		_apply_tool_texture(tex)
-		_tool_pivot.visible = not GameState.is_dead
+		_apply_tool_texture(load(path) as Texture2D)
+		_tool_pivot.visible = alive_local
 	else:
 		_tool_pivot.visible = false
+
+
+## Máy khác báo món đang cầm -> vẽ đúng vũ khí/dụng cụ trên nhân vật từ xa.
+func set_remote_held(key: String) -> void:
+	if key == _remote_held:
+		return
+	_remote_held = key
+	if _tool_pivot == null:
+		_build_tool()
+	_apply_held_key(key)
+
+
+## Góc ngắm súng của người chơi kia (radian) do máy họ gửi sang.
+func set_remote_aim(ang: float) -> void:
+	_remote_aim = ang
+	_has_remote_aim = true
+
+
+func _remote_facing() -> Vector2:
+	var anim := ""
+	if anim_player:
+		anim = String(anim_player.current_animation)
+	if anim.contains("side"):
+		return Vector2(-1.0 if (sprite and sprite.flip_h) else 1.0, 0.0)
+	if anim.contains("up"):
+		return Vector2.UP
+	return Vector2.DOWN
+
+
+## Mỗi khung hình: xoay súng / đặt dụng cụ trên nhân vật từ xa theo góc ngắm
+## được đồng bộ, hoặc theo hướng nhìn hiện tại nếu chưa có góc ngắm.
+func _update_remote_held_pose(delta: float) -> void:
+	if _gun_pivot and _gun_pivot.visible and _gun_id != "":
+		var aim := _remote_aim if _has_remote_aim else _remote_facing().angle()
+		_gun_pivot.rotation = aim
+		_gun_sprite.flip_v = cos(aim) < 0.0
+		_gun_pivot.z_index = -1 if sin(aim) < -absf(cos(aim)) * 1.3 else 1
+		_gun_kick = lerpf(_gun_kick, 0.0, clampf(delta * 15.0, 0.0, 1.0))
+		_gun_sprite.position = Vector2(-_gun_kick, 0.0)
+	elif _tool_pivot and _tool_pivot.visible:
+		last_direction = _remote_facing()
+		_update_tool_pose()
 
 
 ## Đặt rìu vào đúng tay theo hướng nhìn
@@ -408,6 +483,8 @@ func _play_swing() -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_multiplayer_authority():
+		_update_remote_held_pose(delta)
 	_update_gun(delta)
 	_update_player_shadow(delta)
 	if sprite and not GameState.is_dead and not is_downed and not GameState.low_spec:
@@ -1151,20 +1228,21 @@ func _build_gun_nodes() -> void:
 	_gun_pivot.add_child(_gun_sprite)
 
 
-func _equip_gun_visual(gid: String) -> void:
+func _equip_gun_visual(gid: String) -> bool:
 	if not _gun_pivot:
-		return
+		return false
 	var path := "res://assets/gun_%s.png" % gid
-	if not ResourceLoader.exists(path):
-		return
+	if not ResourceLoader.exists(path) or not GunDB.GUNS.has(gid):
+		return false
 	var tex := load(path) as Texture2D
 	var g: Dictionary = GunDB.GUNS[gid]
 	_gun_sprite.texture = tex
 	_gun_sprite.scale = Vector2.ONE * float(g["scale"])
 	_gun_sprite.offset = Vector2(tex.get_width() * 0.5 - float(g["grip_x"]), 0.0)
 	_gun_id = gid
-	_gun_pivot.visible = not GameState.is_dead
+	_gun_pivot.visible = (not GameState.is_dead) if is_multiplayer_authority() else true
 	GameState.gun_changed.emit()
+	return true
 
 
 func _unequip_gun_visual() -> void:
@@ -1241,6 +1319,14 @@ func _update_gun(delta: float) -> void:
 		aim = Vector2.LEFT if (sprite and sprite.flip_h) else Vector2.RIGHT
 	var left := aim.x < 0.0
 	_gun_pivot.rotation = aim.angle()
+	# Gửi góc ngắm sang máy khác (~12 lần/giây, chỉ khi đổi hướng đáng kể)
+	_aim_net_t -= delta
+	if _aim_net_t <= 0.0 and absf(angle_difference(_last_aim_sent, _gun_pivot.rotation)) > 0.03:
+		_aim_net_t = 0.08
+		_last_aim_sent = _gun_pivot.rotation
+		var w_aim := get_tree().get_first_node_in_group("world")
+		if w_aim and w_aim.has_method("broadcast_aim"):
+			w_aim.broadcast_aim(_last_aim_sent)
 	_gun_sprite.flip_v = left
 	_gun_pivot.z_index = -1 if aim.y < -absf(aim.x) * 1.3 else 1
 	if sprite and not GameState.is_dead and not is_downed:

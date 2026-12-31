@@ -205,6 +205,8 @@ var _boss_spawned := false
 var _occupied := {}          # Vector2i (ô tile) -> công trình đang chiếm chỗ
 var _floor_occupied := {}    # Vector2i (ô tile) -> sàn gỗ (cho phép đặt tường/cửa lên trên)
 var _peer_appearances := {}  # peer_id (int) -> [hair_hex, shirt_hex, pants_hex, name]
+var _peer_held := {}         # peer_id (int) -> khoá hiển thị vũ khí/dụng cụ ("gun:pistol", "tool:res://...")
+var _peer_aim := {}          # peer_id (int) -> góc ngắm (radian)
 var _pickups_by_id := {}     # pickup_id (String) -> Pickup node
 var _pickup_seq := 0
 var _client_world_synced := false
@@ -719,6 +721,7 @@ func _try_spawn_enemy() -> void:
 	var pos := anchor.global_position + Vector2(cos(angle), sin(angle)) * dist
 
 	var e := Enemy.new()
+	e.name = "Shadow_%d" % (randi() % 100000)
 	_enemies.add_child(e)
 	e.global_position = pos
 
@@ -1247,6 +1250,10 @@ func _send_world_snapshot_to_peer(peer_id: int) -> void:
 		if arr.size() >= 3:
 			var pname := String(arr[3]) if arr.size() >= 4 else "Người chơi"
 			rpc_id(peer_id, "_rpc_set_player_appearance", int(pid), String(arr[0]), String(arr[1]), String(arr[2]), pname)
+	for pid in _peer_held.keys():
+		rpc_id(peer_id, "_rpc_set_player_held", int(pid), String(_peer_held[pid]))
+	for pid in _peer_aim.keys():
+		rpc_id(peer_id, "_rpc_set_player_aim", int(pid), float(_peer_aim[pid]))
 	for node in _structures:
 		if not is_instance_valid(node):
 			continue
@@ -1315,12 +1322,18 @@ func _rpc_ensure_player(peer_id: int, wx: float, wy: float) -> void:
 		if arr.size() >= 3:
 			var pname := String(arr[3]) if arr.size() >= 4 else ""
 			existing.apply_appearance(Color(String(arr[0])), Color(String(arr[1])), Color(String(arr[2])), pname)
+	if _peer_held.has(peer_id) and existing.has_method("set_remote_held"):
+		existing.set_remote_held(String(_peer_held[peer_id]))
+	if _peer_aim.has(peer_id) and existing.has_method("set_remote_aim"):
+		existing.set_remote_aim(float(_peer_aim[peer_id]))
 
 
 func _despawn_player(peer_id: int) -> void:
 	if not _is_online() or not multiplayer.is_server():
 		return
 	_ready_peers.erase(peer_id)
+	_peer_held.erase(peer_id)
+	_peer_aim.erase(peer_id)
 	if is_instance_valid(local_player):
 		var hsync := local_player.get_node_or_null("MultiplayerSynchronizer") as MultiplayerSynchronizer
 		if hsync:
@@ -2035,8 +2048,30 @@ func _rpc_damage_enemy(enemy_name: String, dmg: float, fx: float, fy: float) -> 
 	if not _is_online() or not multiplayer.is_server():
 		return
 	var node := _enemies.get_node_or_null(enemy_name)
+	if node == null:
+		# Tên đã chuẩn hoá (bỏ "@") — tìm theo tên chuẩn hoá của node trên Host.
+		for c in _enemies.get_children():
+			if String(c.name).validate_node_name() == enemy_name:
+				node = c
+				break
 	if is_instance_valid(node) and node.has_method("hurt"):
 		node.hurt(dmg, Vector2(fx, fy))
+
+
+## Client báo đã gây sát thương lên thú rừng (cung/giá/súng/tấn công).
+## Trước đây Client tự trừ máu cục bộ -> Host không biết -> snapshot sau
+## gửi lại con vật còn sống nên nó "hồi sinh". Giờ Host là bên trừ máu duy nhất.
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_damage_animal(animal_name: String, dmg: float, fx: float, fy: float) -> void:
+	if not _is_online() or not multiplayer.is_server():
+		return
+	var node := entity_container.get_node_or_null(animal_name)
+	if not is_instance_valid(node) or not (node is Animal):
+		return
+	var a := node as Animal
+	if a.is_dead():
+		return
+	a.hurt(dmg, Vector2(fx, fy))
 
 
 func broadcast_gun_shot(gun_id: String, from_pos: Vector2, end_pos: Vector2) -> void:
@@ -2089,6 +2124,23 @@ func _rpc_request_boss_rex() -> void:
 	spawn_boss_rex()
 
 
+## Số dòng thú tối đa trong 1 gói đồng bộ. Gói unreliable vượt MTU (~1392 byte)
+## dễ bị ENet cắt nhỏ rồi rơi mất cả gói -> Client không thấy bóng đêm / thú.
+const ANIMAL_SYNC_CHUNK := 8
+
+var _animal_snap_seq := 0
+var _animal_sync_id := -1
+var _animal_sync_seen := {}
+var _animal_sync_chunks := {}
+
+
+func _send_mob_rpc(target_peer: int, method: String, args: Array) -> void:
+	if target_peer > 1:
+		callv("rpc_id", [target_peer, method] + args)
+	else:
+		_rpc_to_ready_peers(method, args)
+
+
 func _broadcast_mob_snapshot(target_peer: int = -1) -> void:
 	var enemies_arr: Array = []
 	for e in get_tree().get_nodes_in_group("enemy"):
@@ -2106,26 +2158,36 @@ func _broadcast_mob_snapshot(target_peer: int = -1) -> void:
 		elif e.is_in_group("raptor"):
 			kind = "raptor"
 		var flip := bool(e._sprite.flip_h) if e._sprite else false
-		enemies_arr.append([String(e.name), kind, e.global_position.x, e.global_position.y, e.hp, flip])
+		# Chuẩn hoá tên node (bỏ ký tự "@" của tên tự động) để Client tạo được node cùng tên.
+		enemies_arr.append([String(e.name).validate_node_name(), kind, e.global_position.x, e.global_position.y, e.hp, flip])
 
 	var animals_arr: Array = []
 	for a in get_tree().get_nodes_in_group("animal"):
 		if not is_instance_valid(a) or not (a is Animal) or a.is_dead():
 			continue
 		var flip := bool(a._sprite.flip_h) if a._sprite else false
-		animals_arr.append([String(a.name), a.species, a.global_position.x, a.global_position.y, int(a.state), a.is_baby, flip, a.is_mounted])
+		animals_arr.append([String(a.name), a.species, a.global_position.x, a.global_position.y, int(a.state), a.is_baby, flip, a.is_mounted, a.hp])
 
-	if target_peer > 1:
-		rpc_id(target_peer, "_rpc_sync_mobs", enemies_arr, animals_arr)
-	else:
-		_rpc_to_ready_peers("_rpc_sync_mobs", [enemies_arr, animals_arr])
+	# Bóng đêm / quái: 1 gói riêng (nhỏ, luôn lọt MTU).
+	_send_mob_rpc(target_peer, "_rpc_sync_mobs", [enemies_arr])
+
+	# Thú rừng: chia gói nhỏ, mỗi gói kèm số hiệu snapshot + số thứ tự mảnh.
+	# Client ghép đủ mảnh mới xoá con vật không còn trong snapshot.
+	_animal_snap_seq += 1
+	var total := animals_arr.size()
+	var chunk_count := maxi(1, int(ceil(float(total) / float(ANIMAL_SYNC_CHUNK))))
+	for ci in chunk_count:
+		var rows: Array = animals_arr.slice(ci * ANIMAL_SYNC_CHUNK, mini(total, (ci + 1) * ANIMAL_SYNC_CHUNK))
+		_send_mob_rpc(target_peer, "_rpc_sync_animals", [_animal_snap_seq, ci, chunk_count, rows])
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")
-func _rpc_sync_mobs(enemies_arr: Array, animals_arr: Array) -> void:
+func _rpc_sync_mobs(enemies_arr: Array) -> void:
 	var seen_e := {}
 	for row in enemies_arr:
-		var ename := String(row[0])
+		var ename := String(row[0]).validate_node_name()
+		if ename == "":
+			continue
 		seen_e[ename] = true
 		var node := _enemies.get_node_or_null(ename)
 		if node == null:
@@ -2150,22 +2212,40 @@ func _rpc_sync_mobs(enemies_arr: Array, animals_arr: Array) -> void:
 
 	for e in get_tree().get_nodes_in_group("enemy"):
 		if is_instance_valid(e) and not seen_e.has(String(e.name)):
-			e.queue_free()
+			# Mờ dần rồi xoá (giống lúc chết trên Host) thay vì biến mất đột ngột.
+			if e.has_method("despawn_at_dawn"):
+				e.despawn_at_dawn()
+			else:
+				e.queue_free()
 
-	var seen_a := {}
-	for row in animals_arr:
-		var aname := String(row[0])
-		seen_a[aname] = true
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _rpc_sync_animals(snap_id: int, chunk_idx: int, chunk_count: int, rows: Array) -> void:
+	if snap_id != _animal_sync_id:
+		_animal_sync_id = snap_id
+		_animal_sync_seen.clear()
+		_animal_sync_chunks.clear()
+	_animal_sync_chunks[chunk_idx] = true
+	for row in rows:
+		var aname := String(row[0]).validate_node_name()
+		if aname == "":
+			continue
+		_animal_sync_seen[aname] = true
 		var node := entity_container.get_node_or_null(aname)
 		if node == null:
 			node = _spawn_animal(Vector2(float(row[2]), float(row[3])), String(row[1]), aname)
 		if node.has_method("apply_net_state"):
 			var net_m := bool(row[7]) if row.size() >= 8 else false
-			node.apply_net_state(Vector2(float(row[2]), float(row[3])), int(row[4]), bool(row[5]), bool(row[6]), net_m)
-
-	for a in get_tree().get_nodes_in_group("animal"):
-		if is_instance_valid(a) and not seen_a.has(String(a.name)):
-			a.queue_free()
+			var net_hp := float(row[8]) if row.size() >= 9 else -1.0
+			node.apply_net_state(Vector2(float(row[2]), float(row[3])), int(row[4]), bool(row[5]), bool(row[6]), net_m, net_hp)
+	# Đủ mọi mảnh của snapshot này -> con vật nào không còn trên Host thì mờ dần rồi xoá.
+	if _animal_sync_chunks.size() >= chunk_count:
+		for a in get_tree().get_nodes_in_group("animal"):
+			if is_instance_valid(a) and not _animal_sync_seen.has(String(a.name)):
+				if a.has_method("despawn_net"):
+					a.despawn_net()
+				else:
+					a.queue_free()
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -2254,6 +2334,44 @@ func _rpc_set_player_appearance(peer_id: int, hair_hex: String, shirt_hex: Strin
 	if is_instance_valid(p_node) and p_node.has_method("apply_appearance"):
 		p_node.apply_appearance(Color(hair_hex), Color(shirt_hex), Color(pants_hex), p_name)
 	_relay_to_other_peers("_rpc_set_player_appearance", [peer_id, hair_hex, shirt_hex, pants_hex, p_name])
+
+
+## Người chơi báo món đang cầm trên tay (súng / rìu / kiếm / cung / đuốc...)
+## để máy khác vẽ đúng vũ khí trên nhân vật của mình.
+func broadcast_held_item(key: String) -> void:
+	if not _is_online():
+		return
+	var my_id := multiplayer.get_unique_id()
+	_peer_held[my_id] = key
+	_rpc_to_ready_peers("_rpc_set_player_held", [my_id, key])
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_set_player_held(peer_id: int, key: String) -> void:
+	_peer_held[peer_id] = key
+	var p_node := entity_container.get_node_or_null(str(peer_id))
+	if is_instance_valid(p_node) and p_node.has_method("set_remote_held"):
+		p_node.set_remote_held(key)
+	_relay_to_other_peers("_rpc_set_player_held", [peer_id, key])
+
+
+## Góc ngắm của người đang cầm súng (radian) — gửi dạng unreliable ~10 lần/giây
+## để họng súng trên máy kia hướng đúng chỗ đang nhắm.
+func broadcast_aim(ang: float) -> void:
+	if not _is_online():
+		return
+	var my_id := multiplayer.get_unique_id()
+	_peer_aim[my_id] = ang
+	_rpc_to_ready_peers("_rpc_set_player_aim", [my_id, ang])
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _rpc_set_player_aim(peer_id: int, ang: float) -> void:
+	_peer_aim[peer_id] = ang
+	var p_node := entity_container.get_node_or_null(str(peer_id))
+	if is_instance_valid(p_node) and p_node.has_method("set_remote_aim"):
+		p_node.set_remote_aim(ang)
+	_relay_to_other_peers("_rpc_set_player_aim", [peer_id, ang])
 
 
 func broadcast_downed_state(down: bool) -> void:
