@@ -15,6 +15,7 @@ const HUNGER_DRAIN := 0.42        # mỗi giây
 const FEED_VALUE := 46.0          # một suất ăn hồi bao nhiêu đói
 const PRODUCE_HUNGER_MIN := 42.0  # phải no hơn mức này mới sinh sản phẩm
 const PRODUCE_HUNGER_COST := 12.0
+const PRODUCE_DECAY := 0.5        # đang đói thì tiến độ mất dần (mỗi giây)
 const TROUGH_RANGE := 132.0
 const TAME_COST := 2              # số suất ăn để thuần hoá
 const HIT_FLASH_TIME := 0.14
@@ -50,8 +51,17 @@ var _trough_timer := 0.0
 var _speed := WANDER_SPEED
 var _hit_flash := 0.0
 var _walk_t := 0.0
+var _idle_t := 0.0
+var _peck_timer := 0.0
+var _peck_phase := 0.0
+var _steer_dir := Vector2.ZERO
+var _wander_angle := 0.0
+var _call_timer := 0.0
+var _was_fleeing := false
+var _has_sheet := false
 
 var _sprite: Sprite2D
+var _sun_shadow: Sprite2D
 var _tex_normal: Texture2D
 
 
@@ -78,18 +88,35 @@ func _ready() -> void:
 	_build_collision()
 	_wander_point = home
 	_wander_timer = randf_range(0.5, 2.5)
+	_wander_angle = randf() * TAU
+	_idle_t = randf() * TAU
+	_peck_timer = randf_range(1.8, 5.2)
+	_call_timer = randf_range(2.5, 10.5)
 
 
 func _build_visual() -> void:
-	VFX.add_drop_shadow(self, Vector2(20, 9), Vector2(0, 2))
+	var sheet_path := "res://assets/%s_sheet.png" % species
+	if ResourceLoader.exists(sheet_path):
+		_tex_normal = load(sheet_path)
+		_has_sheet = true
+	else:
+		_tex_normal = load("res://assets/%s.png" % species)
+		_has_sheet = false
+	var frame_w := float(_tex_normal.get_width()) / (4.0 if _has_sheet else 1.0) if _tex_normal else 32.0
+	var sh_w := clampf(frame_w * 0.72, 18.0, 58.0)
+	var sh_h := clampf(sh_w * 0.36, 8.0, 20.0)
+	VFX.add_drop_shadow(self, Vector2(sh_w, sh_h), Vector2(0, 2))
 
-	_tex_normal = load("res://assets/%s.png" % species)
 	_sprite = Sprite2D.new()
 	_sprite.name = "Sprite2D"
 	_sprite.texture = _tex_normal
+	if _has_sheet:
+		_sprite.hframes = 4
+		_sprite.frame = 0
 	if _tex_normal:
 		_sprite.offset = Vector2(0, -_tex_normal.get_height() * 0.5 + 2.0)
 	add_child(_sprite)
+	_sun_shadow = VFX.attach_sun_shadow(self, _sprite, 2.0)
 
 
 func _build_collision() -> void:
@@ -130,11 +157,22 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if _is_remote_client() and not is_mounted:
+		var prev_pos := global_position
 		if _net_target_pos != Vector2.ZERO:
 			global_position = global_position.lerp(_net_target_pos, clampf(delta * 14.0, 0.0, 1.0))
 		if _sprite:
 			var target_sc_net := 0.62 if is_baby else 1.0
 			_sprite.scale = Vector2(target_sc_net, target_sc_net)
+			var net_spd := global_position.distance_to(prev_pos) / maxf(0.001, delta)
+			if _sprite.hframes > 1:
+				if net_spd > 8.0 or species == "pterosaur":
+					_walk_t += delta * 9.5
+					_sprite.frame = int(_walk_t * 0.95) % _sprite.hframes
+				else:
+					_sprite.frame = 0
+		if _sun_shadow and _sprite:
+			VFX.sync_sun_shadow(_sun_shadow, _sprite)
+			_sun_shadow.scale = _sprite.scale
 		return
 
 	_hit_flash = maxf(0.0, _hit_flash - delta)
@@ -173,6 +211,10 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector2.ZERO
 		return
 	_update_movement(delta)
+	_update_vocalizations(delta)
+	if _sun_shadow and _sprite:
+		VFX.sync_sun_shadow(_sun_shadow, _sprite)
+		_sun_shadow.scale = _sprite.scale
 
 
 func _player_holding_feed() -> bool:
@@ -243,10 +285,12 @@ func _update_movement(delta: float) -> void:
 	var player := _nearest_player()
 	var mate := _find_love_mate()
 
+	var fleeing_now := false
 	if state == State.WILD and species not in ["triceratops", "ankylosaurus", "stegosaurus", "tortoise", "mammoth"] and player != null \
 			and global_position.distance_to(player.global_position) < FLEE_RANGE:
 		dir = (global_position - player.global_position).normalized()
 		_speed = FLEE_SPEED
+		fleeing_now = true
 	elif mate != null:
 		dir = (mate.global_position - global_position).normalized()
 		_speed = WANDER_SPEED * 1.6
@@ -262,35 +306,118 @@ func _update_movement(delta: float) -> void:
 		_wander_timer -= delta
 		if _wander_timer <= 0.0:
 			_pick_wander_point()
-			_wander_timer = randf_range(2.2, 4.8)
-		if _wander_point.distance_to(global_position) > 8.0:
+			_wander_timer = randf_range(2.6, 5.4)
+		if _wander_point.distance_to(global_position) > 10.0:
 			dir = (_wander_point - global_position).normalized()
 			_speed = WANDER_SPEED
 
-	velocity = velocity.lerp(dir * _speed, clampf(delta * 10.0, 0.0, 1.0))
+	if fleeing_now and not _was_fleeing and GameState.active:
+		AudioManager.play_creature_call(species, global_position, randf_range(1.06, 1.18), -3.5)
+		_call_timer = randf_range(5.0, 9.0)
+	_was_fleeing = fleeing_now
+
+	# Rẽ hướng mượt mà thay vì quay ngoắt đột ngột
+	_steer_dir = _steer_dir.lerp(dir, clampf(delta * (9.0 if fleeing_now else 6.5), 0.0, 1.0))
+	var target_vel := _steer_dir * _speed if dir != Vector2.ZERO else Vector2.ZERO
+	velocity = velocity.lerp(target_vel, clampf(delta * (8.5 if dir != Vector2.ZERO else 6.5), 0.0, 1.0))
 	move_and_slide()
 
-	if absf(dir.x) > 0.05 and _sprite:
-		# Tất cả sprite thú quay đầu sang trái -> đi sang phải thì lật ngang
-		_sprite.flip_h = dir.x > 0
+	if absf(velocity.x) > 8.5 and _sprite:
+		# Tất cả sprite thú quay đầu sang trái -> đi sang phải thì lật ngang (có hysteresis chống nháy)
+		_sprite.flip_h = velocity.x > 0.0
 
 	if _sprite:
-		if velocity.length() > 6.0:
-			_walk_t += delta * (14.0 if _speed > WANDER_SPEED else 9.0)
-			_sprite.position.y = -absf(sin(_walk_t)) * 3.5
-			_sprite.rotation = sin(_walk_t) * 0.07
+		var base_s := 0.62 if is_baby else 1.0
+		var is_heavy := species in ["mammoth", "triceratops", "ankylosaurus", "stegosaurus", "tortoise"]
+		var is_bird := species in ["fowl", "pigeon", "duck", "heron", "penguin"]
+		var is_hopper := species in ["rabbit", "monkey", "fox", "arctic_fox"]
+		if velocity.length() > 5.5:
+			var cad := 5.8 if is_heavy else (11.5 if is_hopper else (10.5 if is_bird else 8.4))
+			if _speed > WANDER_SPEED:
+				cad *= 1.32
+			_walk_t += delta * cad
+			var amp := 1.4 if is_heavy else (3.4 if is_hopper else 2.2)
+			var hop := absf(sin(_walk_t))
+			_sprite.position.y = (-4.5 - sin(_walk_t * 0.7) * 2.4) if species == "pterosaur" else (-hop * amp)
+			_sprite.rotation = sin(_walk_t) * (0.032 if is_heavy else 0.06)
+			if _sprite.hframes > 1:
+				_sprite.frame = int(_walk_t * 0.95) % _sprite.hframes
+			if not GameState.low_spec:
+				var sq := (0.5 - hop) * (0.036 if is_heavy else 0.048)
+				_sprite.scale = Vector2(base_s * (1.0 + sq), base_s * (1.0 - sq))
 		else:
-			_sprite.position.y = lerpf(_sprite.position.y, 0.0, clampf(delta * 12.0, 0.0, 1.0))
-			_sprite.rotation = lerpf(_sprite.rotation, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+			_idle_t += delta
+			if species == "pterosaur":
+				_sprite.position.y = -5.0 + sin(_idle_t * 3.0) * 2.5
+				_sprite.rotation = sin(_idle_t * 2.2) * 0.06
+				_sprite.scale = Vector2(base_s, base_s)
+				if _sprite.hframes > 1:
+					_sprite.frame = int(_idle_t * 5.5) % _sprite.hframes
+			else:
+				_sprite.position.y = lerpf(_sprite.position.y, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+				var b := sin(_idle_t * (1.8 if is_heavy else 2.6))
+				if not GameState.low_spec:
+					_sprite.scale = Vector2(base_s * (1.0 - b * 0.014), base_s * (1.0 + b * 0.022))
+				# Cử động mổ thóc (gia cầm) / cúi gặm cỏ (thú ăn cỏ) tự nhiên khi đứng yên
+				if _peck_phase > 0.0:
+					_peck_phase = maxf(0.0, _peck_phase - delta * 4.2)
+					var dip := sin(_peck_phase * PI)
+					var face := 1.0 if _sprite.flip_h else -1.0
+					_sprite.rotation = face * dip * (0.22 if is_bird else 0.13)
+					if _sprite.hframes > 1:
+						_sprite.frame = 1 if dip > 0.55 else 0
+				else:
+					if _sprite.hframes > 1:
+						_sprite.frame = 0
+					_sprite.rotation = lerpf(_sprite.rotation, 0.0, clampf(delta * 10.0, 0.0, 1.0))
+					if is_bird or species in ["goat", "sheep", "deer", "parasaur", "triceratops", "mammoth"]:
+						_peck_timer -= delta
+						if _peck_timer <= 0.0:
+							_peck_phase = 1.0
+							_peck_timer = randf_range(3.2, 7.5)
+
+
+func _update_vocalizations(delta: float) -> void:
+	if not GameState.active or is_mounted:
+		return
+	_call_timer -= delta
+	if _call_timer > 0.0:
+		return
+	var is_diurnal := species in ["fowl", "pigeon", "duck", "heron", "goat", "sheep", "penguin"]
+	var excited := _love_timer > 0.0 or (state == State.TAMED and _player_holding_feed())
+	if excited:
+		_call_timer = randf_range(3.8, 7.5)
+	elif TimeManager.is_night and is_diurnal:
+		_call_timer = randf_range(12.0, 19.0)
+	else:
+		_call_timer = randf_range(5.5, 13.5)
+	var pitch := randf_range(1.22, 1.34) if is_baby else randf_range(0.91, 1.09)
+	var vol_db := -7.5 if (TimeManager.is_night and is_diurnal) else -4.5
+	if AudioManager.play_creature_call(species, global_position, pitch, vol_db):
+		if _sprite and _peck_phase <= 0.0 and velocity.length() < 6.0 and not GameState.low_spec:
+			var bs := 0.62 if is_baby else 1.0
+			var tw := create_tween()
+			tw.tween_property(_sprite, "scale", Vector2(bs * 1.05, bs * 1.06), 0.08)
+			tw.tween_property(_sprite, "scale", Vector2(bs, bs), 0.14)
 
 
 func _pick_wander_point() -> void:
-	var angle := randf() * TAU
-	_wander_point = home + Vector2(cos(angle), sin(angle)) * randf_range(12.0, LEASH_RADIUS)
+	var to_home := home - global_position
+	if to_home.length() > LEASH_RADIUS * 0.72:
+		_wander_angle = to_home.angle() + randf_range(-0.7, 0.7)
+	else:
+		_wander_angle += randf_range(-1.6, 1.6)
+	_wander_point = home + Vector2(cos(_wander_angle), sin(_wander_angle)) * randf_range(18.0, LEASH_RADIUS)
 
 
 func _update_production(delta: float) -> void:
-	if is_baby or state != State.TAMED or hunger < PRODUCE_HUNGER_MIN:
+	if is_baby or state != State.TAMED:
+		return
+	if hunger < PRODUCE_HUNGER_MIN:
+		# Đói thì tiến độ mất dần. Trước đây timer đứng yên vĩnh viễn nên có
+		# thể "tích" gần xong rồi cho ăn một quả là có sản phẩm ngay, còn
+		# thanh tiến độ vẫn hiển thị phần đã tích trong lúc thú đang đói.
+		produce_timer = maxf(0.0, produce_timer - delta * PRODUCE_DECAY)
 		return
 	produce_timer += delta
 	if produce_timer < produce_time:

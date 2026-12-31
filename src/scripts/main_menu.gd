@@ -408,8 +408,7 @@ func _make_settings_card() -> PanelContainer:
 	vol_box.add_theme_constant_override("separation", 4)
 	box.add_child(vol_box)
 
-	var cur_db := AudioServer.get_bus_volume_db(0)
-	var cur_pct := 0.0 if AudioServer.is_bus_mute(0) else clampf(db_to_linear(cur_db) * 100.0, 0.0, 100.0)
+	var cur_pct := GameState.master_volume
 
 	_vol_label = Label.new()
 	_vol_label.text = "Âm lượng tổng: %d%%" % int(round(cur_pct))
@@ -425,11 +424,7 @@ func _make_settings_card() -> PanelContainer:
 	slider.value = cur_pct
 	slider.value_changed.connect(func(val: float) -> void:
 		_vol_label.text = "Âm lượng tổng: %d%%" % int(round(val))
-		if val <= 0.5:
-			AudioServer.set_bus_mute(0, true)
-		else:
-			AudioServer.set_bus_mute(0, false)
-			AudioServer.set_bus_volume_db(0, linear_to_db(val / 100.0))
+		GameState.set_master_volume(val)
 	)
 	vol_box.add_child(slider)
 
@@ -456,7 +451,7 @@ func _make_settings_card() -> PanelContainer:
 	box.add_child(tips_panel)
 
 	var tips := Label.new()
-	tips.text = "Mẹo nhanh:\n• G: Bản đồ 5 Map   ·   C: Chế tạo\n• R: Cưỡi khủng long   ·   M: Minimap\n• F3: Bật/tắt Chế độ Máy yếu"
+	tips.text = "Mẹo nhanh:\n• G: Bản đồ 7 Vùng  ·  C: Chế tạo  ·  O: Mục tiêu\n• R: Cưỡi thú  ·  Tab: Túi (X vứt đồ)\n• F11: Toàn màn hình  ·  F3: Máy yếu"
 	tips.add_theme_font_size_override("font_size", 13)
 	tips.add_theme_color_override("font_color", Color("c9c2b4"))
 	tips_panel.add_child(tips)

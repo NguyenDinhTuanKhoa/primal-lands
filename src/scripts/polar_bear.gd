@@ -19,8 +19,7 @@ func _ready() -> void:
 	hp = BEAR_HP
 	collision_mask = 9
 	if _sprite:
-		_sprite.texture = load("res://assets/polar_bear.png")
-		_sprite.offset = Vector2(0, -18)
+		_apply_enemy_sheet("polar_bear", Vector2(0, -18))
 
 
 func _physics_process(delta: float) -> void:
@@ -31,6 +30,8 @@ func _physics_process(delta: float) -> void:
 	_hit_flash = maxf(0.0, _hit_flash - delta)
 	if _sprite:
 		_sprite.modulate = Color(2.2, 1.5, 1.5) if _hit_flash > 0.0 else Color.WHITE
+	if _sun_shadow and _sprite:
+		VFX.sync_sun_shadow(_sun_shadow, _sprite)
 
 	if _is_remote_client():
 		if _net_target_pos != Vector2.ZERO:
@@ -45,9 +46,11 @@ func _physics_process(delta: float) -> void:
 
 	var dir := Vector2.ZERO
 	var spd := BEAR_SPEED
+	var aggro_now := false
 	if fleeing:
 		dir = (global_position - fire.global_position).normalized()
 	elif target != null and global_position.distance_to(target.global_position) < BEAR_AGGRO:
+		aggro_now = true
 		var to_t := target.global_position - global_position
 		if to_t.length() > ATTACK_RANGE * 0.92:
 			dir = to_t.normalized()
@@ -63,22 +66,27 @@ func _physics_process(delta: float) -> void:
 		spd = 30.0
 
 	_knockback = _knockback.lerp(Vector2.ZERO, clampf(delta * 7.0, 0.0, 1.0))
-	velocity = dir * spd + _knockback
+	velocity = velocity.lerp(dir * spd + _knockback, clampf(delta * 9.5, 0.0, 1.0))
 	move_and_slide()
 
 	if dir != Vector2.ZERO:
 		_attack_blocking_wall()
-	if absf(dir.x) > 0.05 and _sprite:
-		_sprite.flip_h = dir.x > 0
+	if absf(velocity.x) > 8.0 and _sprite:
+		_sprite.flip_h = velocity.x > 0.0
 
 	if _sprite:
 		if velocity.length() > 7.0:
-			_walk_t += delta * 11.5
-			_sprite.position.y = -absf(sin(_walk_t)) * 3.0
-			_sprite.rotation = sin(_walk_t) * 0.07
+			_walk_t += delta * 10.5
+			_sprite.position.y = -absf(sin(_walk_t)) * 2.2
+			_sprite.rotation = sin(_walk_t) * 0.055
+			if _sprite.hframes > 1:
+				_sprite.frame = int(_walk_t * 0.95) % _sprite.hframes
 		else:
 			_sprite.position.y = lerpf(_sprite.position.y, 0.0, clampf(delta * 10.0, 0.0, 1.0))
 			_sprite.rotation = lerpf(_sprite.rotation, 0.0, clampf(delta * 10.0, 0.0, 1.0))
+			if _sprite.hframes > 1:
+				_sprite.frame = 0
+	_tick_enemy_voice(delta, aggro_now, 0.88, 1.04)
 
 
 func _update_bar() -> void:

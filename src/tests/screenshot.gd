@@ -10,6 +10,7 @@ var _hud: Node
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	DirAccess.make_dir_recursive_absolute(OUT_DIR)
 
 	_world = load("res://scenes/World.tscn").instantiate()
@@ -160,10 +161,27 @@ func _ready() -> void:
 	await get_tree().create_timer(1.2).timeout
 	await _shot("10_animals")
 
+	# bảng Tạm dừng (có cài đặt âm lượng & danh sách phím) và màn chết (cảnh báo mất file lưu + thống kê)
+	if not bool(_hud.get("_paused")):
+		_hud.call("_toggle_pause")
+	await get_tree().create_timer(0.35).timeout
+	await _shot("13_pause")
+	if bool(_hud.get("_paused")):
+		_hud.call("_toggle_pause")
+	await get_tree().process_frame
+
+	_hud.call("_show_death")
+	await get_tree().create_timer(0.35).timeout
+	await _shot("14_death")
+	get_tree().paused = false
+
 	get_tree().quit()
 
 
 func _shot(name: String) -> void:
+	if name != "13_pause" and name != "14_death" and is_instance_valid(_hud) and bool(_hud.get("_paused")):
+		_hud.call("_toggle_pause")
+		await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
 	var path := OUT_DIR + name + ".png"

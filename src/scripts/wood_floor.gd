@@ -21,19 +21,35 @@ func _ready() -> void:
 
 
 func _build_visual() -> void:
-	# Ván sàn gỗ nối liền mạch (không viền đen 4 cạnh) để ghép nhiều ô thành nền nhà phẳng
+	# Ván sàn gỗ nối liền mạch (không viền đen 4 cạnh) với 4 hàng ván so le, vân gỗ & chấm đinh
 	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	img.fill(Color("a37243"))
-	for x in 64:
-		for y in 64:
-			if y % 16 == 0:
-				img.set_pixel(x, y, Color("7d532c"))
-			elif y % 16 == 1:
-				img.set_pixel(x, y, Color("b88452"))
-			elif (x + (y / 16) * 24) % 32 == 0:
-				img.set_pixel(x, y, Color("855a32"))
-			elif (x * 7 + y * 13) % 37 == 0:
-				img.set_pixel(x, y, Color("96673b"))
+	var plank_tones := [Color("a67444"), Color("9e6d3f"), Color("ab7949"), Color("99683b")]
+	var c_groove := Color("6b4522")
+	var c_hi := Color("c28d59")
+	var c_grain := Color("8d5f35")
+	var c_nail := Color("4a3018")
+
+	for y in 64:
+		var row := y / 16
+		var ly := y % 16
+		var base_col: Color = plank_tones[row % 4]
+		var seam_x := (row * 24 + 12) % 32
+		for x in 64:
+			var col := base_col
+			if ly == 0:
+				col = c_groove
+			elif ly == 1:
+				col = c_hi
+			elif (x + seam_x) % 32 == 0:
+				col = c_groove
+			elif (x + seam_x) % 32 == 1:
+				col = c_hi
+			elif (ly == 6 or ly == 11) and ((x + row * 7) % 11 < 4):
+				col = c_grain
+			elif (ly == 4 or ly == 12) and ((x + seam_x) % 32 == 3 or (x + seam_x) % 32 == 29):
+				col = c_nail
+			img.set_pixel(x, y, col)
+
 	_sprite = Sprite2D.new()
 	_sprite.texture = ImageTexture.create_from_image(img)
 	add_child(_sprite)

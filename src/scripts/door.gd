@@ -12,6 +12,7 @@ var is_vertical := false
 var tile_pos := Vector2i.ZERO
 
 var _sprite: Sprite2D
+var _sun_shadow: Sprite2D
 var _broken := false
 
 static var _tex_cache := {}
@@ -31,45 +32,79 @@ static func _door_tex(open_st: bool, vert: bool) -> Texture2D:
 		return _tex_cache[key]
 	var img := Image.create(64, 68, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
+	var c_out := Color("181425")
 	var c_frame := Color("5c3b1e")
 	var c_leaf := Color("a37042")
+	var c_leaf_hi := Color("be8a58")
+	var c_seam := Color("754b27")
+	var c_iron := Color("3b414d")
 	var c_knob := Color("ffd166")
 
 	if not vert:
 		if not open_st:
 			for x in range(4, 60):
 				for y in range(10, 64):
-					var b := (x < 9 or x >= 55 or y < 15 or y >= 60 or x == 31 or x == 32)
-					img.set_pixel(x, y, c_frame if b else c_leaf)
-			for x in range(43, 48):
-				for y in range(35, 40):
-					img.set_pixel(x, y, c_knob)
+					if x == 4 or x == 59 or y == 10 or y == 63:
+						img.set_pixel(x, y, c_out)
+					elif x < 9 or x >= 55 or y < 15 or y >= 59:
+						img.set_pixel(x, y, c_frame)
+					elif x == 31 or x == 32 or x == 20 or x == 43 or y == 24 or y == 50:
+						img.set_pixel(x, y, c_seam)
+					elif y == 15 or x == 9 or x == 33:
+						img.set_pixel(x, y, c_leaf_hi)
+					else:
+						img.set_pixel(x, y, c_leaf)
+			# Bản lề sắt hai bên
+			for hy in [20, 48]:
+				for dx in 5:
+					for dy in 4:
+						img.set_pixel(8 + dx, hy + dy, c_iron)
+						img.set_pixel(51 + dx, hy + dy, c_iron)
+			# Tay nắm đồng vàng có viền
+			for x in range(42, 48):
+				for y in range(34, 40):
+					var b := (x == 42 or x == 47 or y == 34 or y == 39)
+					img.set_pixel(x, y, c_out if b else c_knob)
 		else:
 			for x in range(4, 15):
 				for y in range(10, 64):
-					img.set_pixel(x, y, c_leaf if x > 7 else c_frame)
+					var out := (x == 4 or x == 14 or y == 10 or y == 63)
+					img.set_pixel(x, y, c_out if out else (c_leaf if x > 8 else c_frame))
 			for x in range(54, 60):
 				for y in range(10, 64):
-					img.set_pixel(x, y, c_frame)
+					var out := (x == 54 or x == 59 or y == 10 or y == 63)
+					img.set_pixel(x, y, c_out if out else c_frame)
 	else:
 		# Cửa xoay dọc khớp vách Bắc-Nam
 		if not open_st:
 			for x in range(22, 42):
 				for y in range(0, 68):
-					var b := (x < 25 or x >= 39 or y < 4 or y >= 64)
-					img.set_pixel(x, y, c_frame if b else c_leaf)
-			for x in range(30, 35):
-				for y in range(32, 37):
-					img.set_pixel(x, y, c_knob)
+					if x == 22 or x == 41 or y == 0 or y == 67:
+						img.set_pixel(x, y, c_out)
+					elif x < 25 or x >= 39 or y < 4 or y >= 64:
+						img.set_pixel(x, y, c_frame)
+					elif y == 20 or y == 46 or x == 31:
+						img.set_pixel(x, y, c_seam)
+					elif x == 25:
+						img.set_pixel(x, y, c_leaf_hi)
+					else:
+						img.set_pixel(x, y, c_leaf)
+			for x in range(29, 35):
+				for y in range(31, 37):
+					var b := (x == 29 or x == 34 or y == 31 or y == 36)
+					img.set_pixel(x, y, c_out if b else c_knob)
 		else:
 			for x in range(22, 42):
 				for y in range(0, 12):
-					img.set_pixel(x, y, c_frame)
+					var out := (x == 22 or x == 41 or y == 0 or y == 11)
+					img.set_pixel(x, y, c_out if out else c_frame)
 				for y in range(56, 68):
-					img.set_pixel(x, y, c_frame)
+					var out := (x == 22 or x == 41 or y == 56 or y == 67)
+					img.set_pixel(x, y, c_out if out else c_frame)
 			for x in range(38, 56):
 				for y in range(8, 20):
-					img.set_pixel(x, y, c_leaf)
+					var out := (x == 38 or x == 55 or y == 8 or y == 19)
+					img.set_pixel(x, y, c_out if out else c_leaf)
 
 	var tex := ImageTexture.create_from_image(img)
 	_tex_cache[key] = tex
@@ -81,6 +116,7 @@ func _build_visual() -> void:
 	_sprite = Sprite2D.new()
 	_sprite.offset = Vector2(0, -10)
 	add_child(_sprite)
+	_sun_shadow = VFX.attach_sun_shadow(self, _sprite, 2.0)
 
 
 func _build_collision() -> void:
@@ -95,6 +131,7 @@ func _apply_state() -> void:
 	collision_layer = 2 if is_open else 8
 	if _sprite:
 		_sprite.texture = _door_tex(is_open, is_vertical)
+		VFX.sync_sun_shadow(_sun_shadow, _sprite)
 
 
 func update_connections(world: Node) -> void:

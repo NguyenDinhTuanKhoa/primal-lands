@@ -22,8 +22,12 @@ var _attack_timer := 0.0
 var _knockback := Vector2.ZERO
 var _hit_flash := 0.0
 var _walk_t := 0.0
+var _call_timer := 0.0
+var _was_aggro := false
+var _voice_species := "enemy_shadow"
 
 var _sprite: Sprite2D
+var _sun_shadow: Sprite2D
 var _bar_bg: ColorRect
 var _bar_fill: ColorRect
 
@@ -35,6 +39,7 @@ func _ready() -> void:
 	z_index = 3
 	_build_visual()
 	_build_collision()
+	_call_timer = randf_range(3.5, 9.5)
 
 
 ## Phải có hình va chạm thì Area2D của người chơi mới "thấy" được bóng đêm
@@ -54,9 +59,9 @@ func _build_visual() -> void:
 
 	_sprite = Sprite2D.new()
 	_sprite.name = "Sprite2D"
-	_sprite.texture = load("res://assets/enemy_shadow.png")
-	_sprite.offset = Vector2(0, -22)
 	add_child(_sprite)
+	_sun_shadow = VFX.attach_sun_shadow(self, _sprite, 2.0)
+	_apply_enemy_sheet("enemy_shadow", Vector2(0, -22))
 
 	_bar_bg = ColorRect.new()
 	_bar_bg.color = Color(0, 0, 0, 0.7)
@@ -71,6 +76,37 @@ func _build_visual() -> void:
 	_bar_fill.size = Vector2(32, 3)
 	_bar_fill.visible = false
 	add_child(_bar_fill)
+
+
+func _apply_enemy_sheet(species_key: String, spr_offset: Vector2) -> void:
+	_voice_species = species_key
+	if not _sprite:
+		return
+	var sheet_path := "res://assets/%s_sheet.png" % species_key
+	if ResourceLoader.exists(sheet_path):
+		_sprite.texture = load(sheet_path)
+		_sprite.hframes = 4
+		_sprite.frame = 0
+	else:
+		_sprite.texture = load("res://assets/%s.png" % species_key)
+		_sprite.hframes = 1
+		_sprite.frame = 0
+	_sprite.offset = spr_offset
+	if _sun_shadow:
+		VFX.sync_sun_shadow(_sun_shadow, _sprite)
+
+
+func _tick_enemy_voice(delta: float, is_aggro: bool, pitch_min: float = 0.92, pitch_max: float = 1.08) -> void:
+	if not GameState.active:
+		return
+	if is_aggro and not _was_aggro:
+		AudioManager.play_creature_call(_voice_species, global_position, randf_range(pitch_min, pitch_max), -2.5)
+		_call_timer = randf_range(5.5, 10.5)
+	_was_aggro = is_aggro
+	_call_timer -= delta
+	if _call_timer <= 0.0:
+		_call_timer = randf_range(5.0, 9.5) if is_aggro else randf_range(7.0, 14.0)
+		AudioManager.play_creature_call(_voice_species, global_position, randf_range(pitch_min, pitch_max), -3.5 if is_aggro else -5.0)
 
 
 func _is_remote_client() -> bool:
@@ -103,6 +139,8 @@ func _physics_process(delta: float) -> void:
 	_hit_flash = maxf(0.0, _hit_flash - delta)
 	if _sprite:
 		_sprite.modulate = Color(2.2, 1.5, 1.5) if _hit_flash > 0.0 else Color.WHITE
+	if _sun_shadow and _sprite:
+		VFX.sync_sun_shadow(_sun_shadow, _sprite)
 
 	if _is_remote_client():
 		if _net_target_pos != Vector2.ZERO:
@@ -124,29 +162,34 @@ func _physics_process(delta: float) -> void:
 		_burn(FIRE_BURN_DPS * delta)
 
 	var dir := Vector2.ZERO
+	var aggro_now := false
 	if fleeing:
 		dir = (global_position - fire.global_position).normalized()
 	elif dist < AGGRO_RANGE:
+		aggro_now = true
 		if dist > ATTACK_RANGE * 0.85:
 			dir = to_player.normalized()
 		elif _attack_timer <= 0.0:
 			_attack(player)
 
 	_knockback = _knockback.lerp(Vector2.ZERO, clampf(delta * 7.0, 0.0, 1.0))
-	velocity = dir * SPEED + _knockback
+	velocity = velocity.lerp(dir * SPEED + _knockback, clampf(delta * 9.0, 0.0, 1.0))
 	move_and_slide()
 
 	# bị hàng rào chặn thì đập rào thay vì đứng nhìn
 	if dir != Vector2.ZERO:
 		_attack_blocking_wall()
 
-	if absf(dir.x) > 0.05:
-		_sprite.flip_h = dir.x < 0
+	if absf(velocity.x) > 8.0:
+		_sprite.flip_h = velocity.x < 0.0
 
-	# Hiệu ứng bồng bềnh và nghiêng theo hướng lướt
-	_walk_t += delta * (7.5 if dir != Vector2.ZERO else 3.2)
+	# Hiệu ứng bồng bềnh, 4-frame khói hắc ám và nghiêng theo hướng lướt
+	_walk_t += delta * (7.5 if dir != Vector2.ZERO else 3.8)
 	_sprite.position.y = sin(_walk_t) * 2.5
 	_sprite.rotation = lerpf(_sprite.rotation, dir.x * 0.14, clampf(delta * 10.0, 0.0, 1.0))
+	if _sprite.hframes > 1:
+		_sprite.frame = int(_walk_t * 0.85) % _sprite.hframes
+	_tick_enemy_voice(delta, aggro_now, 0.90, 1.12)
 
 
 ## Đập rào theo nhịp (không phải mỗi khung hình) để hiệu ứng rung còn thấy được.
@@ -201,6 +244,7 @@ func hurt(amount: float, from_position: Vector2) -> void:
 	_knockback = (global_position - from_position).normalized() * KNOCKBACK
 	EventBus.play_sfx_2d.emit(load("res://assets/sfx_hit.wav"), global_position, 1.25, -3.0)
 	VFX.spawn_burst(get_parent(), global_position + Vector2(0, -14), Color(0.55, 0.35, 0.80, 0.9), 7, 90.0, 0.8, 120.0)
+	VFX.spawn_hit_ring(get_parent(), global_position + Vector2(0, -14))
 	_update_bar()
 	if hp <= 0.0:
 		_die()
@@ -220,6 +264,7 @@ func _die() -> void:
 	if _dead:
 		return
 	_dead = true
+	GameState.enemies_slain += 1
 	remove_from_group("enemy")
 	collision_layer = 0
 	EventBus.play_sfx_2d.emit(load("res://assets/sfx_hurt.wav"), global_position, 0.7, -6.0)

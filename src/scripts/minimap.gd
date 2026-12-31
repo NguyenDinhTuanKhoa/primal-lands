@@ -7,12 +7,15 @@ const VIEW_RADIUS := 680.0   # bán kính thế giới (px) hiển thị trên m
 const REFRESH_INTERVAL := 0.25
 
 var _accum := 0.0
+var _frame_tex: Texture2D
 
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(MAP_SIZE, MAP_SIZE)
 	size = Vector2(MAP_SIZE, MAP_SIZE)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists("res://assets/ui_minimap_frame.png"):
+		_frame_tex = load("res://assets/ui_minimap_frame.png") as Texture2D
 
 
 func _process(delta: float) -> void:
@@ -28,9 +31,8 @@ func _draw() -> void:
 	var half := MAP_SIZE * 0.5
 	var center := Vector2(half, half)
 
-	# Nền tối + viền tinh gọn
-	draw_rect(Rect2(Vector2.ZERO, Vector2(MAP_SIZE, MAP_SIZE)), Color(0.06, 0.08, 0.10, 0.82), true)
-	draw_rect(Rect2(Vector2.ZERO, Vector2(MAP_SIZE, MAP_SIZE)), Color(0.75, 0.72, 0.65, 0.45), false, 1.5)
+	# Nền tối (viền trang trí vẽ sau cùng bằng ui_minimap_frame.png)
+	draw_rect(Rect2(Vector2(2, 2), Vector2(MAP_SIZE - 4.0, MAP_SIZE - 4.0)), Color(0.06, 0.08, 0.10, 0.84), true)
 
 	var world := get_tree().get_first_node_in_group("world")
 	if world == null:
@@ -166,3 +168,9 @@ func _draw() -> void:
 	# Người chơi ở tâm
 	draw_circle(center, 3.5, Color.WHITE)
 	draw_circle(center, 2.0, Color("4ea8ff"))
+
+	# Khung trang trí gỗ-đồng pixel-art 136x136 (B7)
+	if _frame_tex:
+		draw_texture(_frame_tex, Vector2.ZERO)
+	else:
+		draw_rect(Rect2(Vector2.ZERO, Vector2(MAP_SIZE, MAP_SIZE)), Color(0.75, 0.72, 0.65, 0.45), false, 1.5)

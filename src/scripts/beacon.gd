@@ -10,10 +10,13 @@ var _sprite: Sprite2D
 func _ready() -> void:
 	z_index = 3
 
+	VFX.add_drop_shadow(self, Vector2(56, 20), Vector2(0, 4))
+
 	_sprite = Sprite2D.new()
 	_sprite.texture = load("res://assets/beacon.png")
 	_sprite.offset = Vector2(0, -48)
 	add_child(_sprite)
+	VFX.attach_sun_shadow(self, _sprite, 2.0)
 
 	_light = PointLight2D.new()
 	_light.texture = load("res://assets/light_soft.png")

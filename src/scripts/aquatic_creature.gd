@@ -61,8 +61,10 @@ var display_name := "Cá Chép Koi"
 var tile_pos := Vector2i.ZERO
 var _home_pos := Vector2.ZERO
 var _dir := Vector2.LEFT
+var _target_dir := Vector2.LEFT
 var _turn_t := 1.5
 var _swim_t := 0.0
+var _call_timer := 0.0
 var _speed := 22.0
 var _ripple_sz := Vector2(13, 6)
 var _fed_cooldown := 0.0
@@ -90,7 +92,13 @@ func _ready() -> void:
 	_ripple_sz = cfg["ripple"] as Vector2
 
 	_sprite = Sprite2D.new()
-	_sprite.texture = load("res://assets/%s.png" % species)
+	var sheet_path := "res://assets/%s_sheet.png" % species
+	if ResourceLoader.exists(sheet_path):
+		_sprite.texture = load(sheet_path)
+		_sprite.hframes = 4
+		_sprite.frame = 0
+	else:
+		_sprite.texture = load("res://assets/%s.png" % species)
 	if species == "plesiosaur":
 		_sprite.offset = Vector2(0, -10)
 	elif species == "narwhal":
@@ -106,7 +114,9 @@ func _ready() -> void:
 	_home_pos = global_position
 	var ang := fmod(abs(sin(tile_pos.x * 17.3 + tile_pos.y * 53.1) * 437.5), TAU)
 	_dir = Vector2(cos(ang), sin(ang))
+	_target_dir = _dir
 	_swim_t = ang
+	_call_timer = randf_range(4.0, 12.0)
 
 
 func _process(delta: float) -> void:
@@ -126,9 +136,15 @@ func _process(delta: float) -> void:
 	_swim_t += delta * 4.0
 	_turn_t -= delta
 	if _turn_t <= 0.0:
-		_turn_t = randf_range(2.0, 4.2)
-		var ang := randf() * TAU
-		_dir = Vector2(cos(ang), sin(ang))
+		_turn_t = randf_range(2.2, 4.6)
+		var ang := _dir.angle() + randf_range(-1.7, 1.7)
+		_target_dir = Vector2(cos(ang), sin(ang))
+
+	_dir = _dir.lerp(_target_dir, clampf(delta * 2.4, 0.0, 1.0))
+	if _dir.length_squared() < 0.001:
+		_dir = Vector2.LEFT
+	else:
+		_dir = _dir.normalized()
 
 	var next_pos := global_position + _dir * _speed * delta
 	var wg := get_tree().get_first_node_in_group("world_generation")
@@ -137,17 +153,27 @@ func _process(delta: float) -> void:
 		if wg.is_water_tile(ntile) and next_pos.distance_to(_home_pos) <= 180.0:
 			global_position = next_pos
 		else:
-			_dir = -_dir
+			var back_dir := (_home_pos - global_position).normalized() if global_position.distance_to(_home_pos) > 30.0 else -_dir
+			_target_dir = back_dir.rotated(randf_range(-0.45, 0.45))
+			_dir = _dir.lerp(_target_dir, 0.45).normalized()
 			_turn_t = 1.6
 
 	if _sprite:
-		if absf(_dir.x) > 0.08:
+		if absf(_dir.x) > 0.12:
 			_sprite.flip_h = _dir.x > 0
-		_sprite.position.y = sin(_swim_t) * 1.8
-		_sprite.rotation = sin(_swim_t * 1.3) * 0.06
+		_sprite.position.y = sin(_swim_t) * 1.6
+		_sprite.rotation = sin(_swim_t * 1.2) * 0.055
+		if _sprite.hframes > 1:
+			_sprite.frame = int(_swim_t * 1.45) % _sprite.hframes
 		if species == "glow_jelly":
 			var g := 1.05 + 0.18 * sin(_swim_t * 1.5)
 			_sprite.modulate = Color(0.85, g, 1.15, 0.92)
+
+	if GameState.active:
+		_call_timer -= delta
+		if _call_timer <= 0.0:
+			_call_timer = randf_range(6.5, 14.5)
+			AudioManager.play_creature_call(species, global_position, randf_range(0.92, 1.08), -5.5)
 
 	if not GameState.low_spec:
 		queue_redraw()

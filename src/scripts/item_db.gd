@@ -127,72 +127,72 @@ const ITEMS := {
 	},
 	"veg": {
 		"name": "Rau xanh",
-		"icon": "",
+		"icon": "res://assets/item_veg.png",
 		"color": Color("67c962"),
 	},
 	"veg_seed": {
 		"name": "Hạt rau",
-		"icon": "",
+		"icon": "res://assets/item_veg_seed.png",
 		"color": Color("7ed957"),
 	},
 	"fish": {
 		"name": "Cá tươi",
-		"icon": "",
+		"icon": "res://assets/item_fish.png",
 		"color": Color("58b4e6"),
 	},
 	"cooked_fish": {
 		"name": "Cá nướng",
-		"icon": "",
+		"icon": "res://assets/item_cooked_fish.png",
 		"color": Color("e88a3e"),
 	},
 	"warm_meal": {
 		"name": "Súp nóng",
-		"icon": "",
+		"icon": "res://assets/item_warm_meal.png",
 		"color": Color("f2a65a"),
 	},
 	"fishing_rod": {
 		"name": "Cần câu",
-		"icon": "",
+		"icon": "res://assets/item_fishing_rod.png",
 		"color": Color("c48f56"),
 	},
 	"fish_pond": {
 		"name": "Ao nuôi cá",
-		"icon": "",
+		"icon": "res://assets/item_fish_pond.png",
 		"color": Color("4295c9"),
 	},
 	"wood_floor": {
 		"name": "Sàn gỗ",
-		"icon": "",
+		"icon": "res://assets/item_wood_floor.png",
 		"color": Color("b58453"),
 	},
 	"house_wall": {
 		"name": "Tường nhà",
-		"icon": "",
+		"icon": "res://assets/item_house_wall.png",
 		"color": Color("8b5d33"),
 	},
 	"door": {
 		"name": "Cửa gỗ",
-		"icon": "",
+		"icon": "res://assets/item_door.png",
 		"color": Color("9a6b3e"),
 	},
 	"bed": {
 		"name": "Giường gỗ",
-		"icon": "",
+		"icon": "res://assets/item_bed.png",
 		"color": Color("c94a4a"),
 	},
 	"torch_post": {
 		"name": "Cột đuốc",
-		"icon": "",
+		"icon": "res://assets/item_torch_post.png",
 		"color": Color("f59634"),
 	},
 	"fence_gate": {
 		"name": "Cổng rào",
-		"icon": "",
+		"icon": "res://assets/item_fence_gate.png",
 		"color": Color("a87746"),
 	},
 	"chest": {
 		"name": "Rương gỗ",
-		"icon": "",
+		"icon": "res://assets/item_chest.png",
 		"color": Color("bd8650"),
 	},
 	"egg": {
@@ -207,17 +207,17 @@ const ITEMS := {
 	},
 	"trough": {
 		"name": "Máng ăn",
-		"icon": "res://assets/trough.png",
+		"icon": "res://assets/item_trough.png",
 		"color": Color("c8ae62"),
 	},
 	"wall": {
 		"name": "Hàng rào",
-		"icon": "res://assets/wall.png",
+		"icon": "res://assets/item_wall.png",
 		"color": Color("a87a52"),
 	},
 	"farm": {
 		"name": "Đất trồng",
-		"icon": "res://assets/farm_soil.png",
+		"icon": "res://assets/item_farm.png",
 		"color": Color("7a5638"),
 	},
 	"axe": {
@@ -267,12 +267,12 @@ const ITEMS := {
 	},
 	"furnace": {
 		"name": "Lò nung đá",
-		"icon": "res://assets/furnace.png",
+		"icon": "res://assets/item_furnace.png",
 		"color": Color("7d808f"),
 	},
 	"beehive": {
 		"name": "Tổ ong gỗ",
-		"icon": "res://assets/beehive.png",
+		"icon": "res://assets/item_beehive.png",
 		"color": Color("e09f3e"),
 	},
 	"spear": {
@@ -287,12 +287,12 @@ const ITEMS := {
 	},
 	"campfire": {
 		"name": "Lửa trại",
-		"icon": "res://assets/campfire.png",
+		"icon": "res://assets/item_campfire.png",
 		"color": Color("f59634"),
 	},
 	"beacon": {
 		"name": "Tín hiệu lửa",
-		"icon": "res://assets/beacon.png",
+		"icon": "res://assets/item_beacon.png",
 		"color": Color("ffd45e"),
 	},
 }

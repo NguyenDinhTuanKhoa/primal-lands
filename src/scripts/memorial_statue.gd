@@ -3,6 +3,12 @@ extends StaticBody2D
 
 ## Tượng Đài Kỷ Niệm tại Quảng Trường Làng Bồ Câu (Map Chính):
 ## Tái hiện sát mẫu bộ ảnh Tốt nghiệp Đại Học Trà Vinh (TVU) & Đôi Bạn Thân.
+##
+## ⚠️ ĐẶC TRƯNG NHẬN DIỆN CỦA GAME — KHÔNG THAY ĐỔI.
+## Bộ 14 ảnh chụp thật này là điểm riêng của Primal Lands (chủ dự án xác nhận
+## 08/12/2026). Không vẽ lại thành pixel-art, không pixel hoá, không cắt/thu nhỏ,
+## không dời khỏi quảng trường, không xoá file assets/statue_*.png.
+## Test bảo vệ: src/tests/qa_signature_test.tscn
 
 const STATUE_CONFIGS := {
 	"tvu_solo": {

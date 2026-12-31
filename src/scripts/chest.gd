@@ -20,27 +20,81 @@ func _ready() -> void:
 
 
 func _build_visual() -> void:
-	VFX.add_drop_shadow(self, Vector2(46, 14), Vector2(0, 3))
+	VFX.add_drop_shadow(self, Vector2(48, 15), Vector2(0, 4))
 
 	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
-	for x in range(10, 54):
-		for y in range(16, 54):
-			var b := (x < 13 or x >= 51 or y < 19 or y >= 51 or y == 30 or y == 31)
-			img.set_pixel(x, y, Color("4e3219") if b else Color("a8723e"))
-	# Nắp sáng hơn
-	for x in range(13, 51):
-		for y in range(19, 30):
-			img.set_pixel(x, y, Color("bd8650"))
-	# Khóa vàng chính giữa
-	for x in range(29, 35):
-		for y in range(28, 36):
-			img.set_pixel(x, y, Color("ffd166"))
+	var c_out := Color("181425")
+	var c_wood_d := Color("59381c")
+	var c_wood := Color("946234")
+	var c_wood_hi := Color("bc8650")
+	var c_lid_hi := Color("d19d66")
+	var c_iron_d := Color("2e333d")
+	var c_iron := Color("4c5463")
+	var c_iron_hi := Color("788294")
+	var c_gold := Color("ffd166")
+	var c_gold_d := Color("b58328")
+
+	# Thân & nắp rương gỗ (x:9..54, y:14..54)
+	for x in range(9, 55):
+		for y in range(14, 55):
+			# Bo nhẹ 2 góc trên của nắp rương
+			if y == 14 and (x <= 10 or x >= 53):
+				continue
+			var outer := (x == 9 or x == 54 or y == 14 or y == 54 or (y == 15 and (x == 10 or x == 53)))
+			if outer:
+				img.set_pixel(x, y, c_out)
+				continue
+			if y < 30:
+				# Nắp rương vòm sáng phía trên
+				var col := c_wood_hi
+				if y <= 17:
+					col = c_lid_hi
+				elif y == 22 or y == 29:
+					col = c_wood_d
+				elif x <= 11 or x >= 52:
+					col = c_wood_d
+				img.set_pixel(x, y, col)
+			elif y == 30 or y == 31:
+				# Khe nắp tối tạo chiều sâu
+				img.set_pixel(x, y, c_out if y == 30 else c_wood_d)
+			else:
+				# Thân rương chia 3 nan ngang
+				var col := c_wood
+				if y == 32:
+					col = c_wood_hi
+				elif y == 39 or y == 46 or y >= 52 or x <= 11 or x >= 52:
+					col = c_wood_d
+				img.set_pixel(x, y, col)
+
+	# 2 đai sắt dọc + đinh tán sáng
+	for bx in [16, 44]:
+		for x in range(bx, bx + 4):
+			for y in range(15, 54):
+				var col := c_iron_d if (x == bx or x == bx + 3 or y == 30) else (c_iron_hi if x == bx + 1 else c_iron)
+				img.set_pixel(x, y, col)
+		for ry in [19, 26, 36, 49]:
+			img.set_pixel(bx + 1, ry, Color("b4becf"))
+
+	# Ổ khóa đồng vàng chính giữa
+	for x in range(28, 36):
+		for y in range(27, 38):
+			var b := (x == 28 or x == 35 or y == 27 or y == 37)
+			var col := c_out if b else (c_gold_d if (y >= 35 or x == 34) else c_gold)
+			img.set_pixel(x, y, col)
+	# Lỗ khóa đen
+	img.set_pixel(31, 31, c_out)
+	img.set_pixel(32, 31, c_out)
+	img.set_pixel(31, 32, c_out)
+	img.set_pixel(32, 32, c_out)
+	img.set_pixel(31, 33, c_out)
+	img.set_pixel(32, 33, c_out)
 
 	_sprite = Sprite2D.new()
 	_sprite.texture = ImageTexture.create_from_image(img)
 	_sprite.offset = Vector2(0, -8)
 	add_child(_sprite)
+	VFX.attach_sun_shadow(self, _sprite, 2.0)
 
 
 func _build_collision() -> void:

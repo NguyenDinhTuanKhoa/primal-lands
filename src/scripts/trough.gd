@@ -26,11 +26,13 @@ func _ready() -> void:
 
 
 func _build_visual() -> void:
+	VFX.add_drop_shadow(self, Vector2(54, 16), Vector2(0, 4))
 	_sprite = Sprite2D.new()
 	_sprite.name = "Sprite2D"
 	_sprite.texture = load("res://assets/trough.png")
-	_sprite.offset = Vector2(0, -10)
+	_sprite.offset = Vector2(0, -12)
 	add_child(_sprite)
+	VFX.attach_sun_shadow(self, _sprite, 2.0)
 
 
 func _build_collision() -> void:

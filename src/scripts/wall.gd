@@ -12,6 +12,7 @@ var hp := MAX_HP
 var tile_pos := Vector2i.ZERO
 
 var _sprite: Sprite2D
+var _sun_shadow: Sprite2D
 var _shake: Tween
 var _broken := false
 var _conn_mask := -1
@@ -34,6 +35,7 @@ func _build_visual() -> void:
 	_sprite.name = "Sprite2D"
 	_sprite.offset = Vector2(0, -10)
 	add_child(_sprite)
+	_sun_shadow = VFX.attach_sun_shadow(self, _sprite, 2.0)
 	_apply_mask(0)
 
 
@@ -58,9 +60,9 @@ static func _fence_texture(mask: int) -> Texture2D:
 		rect.call(4, 26, 60, 33, c_rail)
 		rect.call(4, 41, 60, 48, c_rail)
 		for px in [8, 48]:
-			rect.call(px, 16, px + 10, 56, c_dark)
-			rect.call(px + 1, 17, px + 9, 55, c_wood)
-			rect.call(px + 1, 17, px + 9, 22, c_top)
+			rect.call(px, 14, px + 10, 62, c_dark)
+			rect.call(px + 1, 15, px + 9, 61, c_wood)
+			rect.call(px + 1, 15, px + 9, 20, c_top)
 	else:
 		if (m & 8) != 0: # Tây
 			rect.call(0, 26, 32, 33, c_rail)
@@ -71,10 +73,10 @@ static func _fence_texture(mask: int) -> Texture2D:
 		if (m & 1) != 0: # Bắc
 			rect.call(28, 0, 36, 28, c_dark)
 			rect.call(29, 0, 35, 28, c_rail)
-		# Trụ tâm
-		rect.call(25, 16, 39, 56, c_dark)
-		rect.call(26, 17, 38, 55, c_wood)
-		rect.call(26, 17, 38, 23, c_top)
+		# Trụ tâm chạm đáy lưới 64x64 để nối Bắc-Nam không hở khe dọc
+		rect.call(25, 14, 39, 62, c_dark)
+		rect.call(26, 15, 38, 61, c_wood)
+		rect.call(26, 15, 38, 21, c_top)
 		if (m & 4) != 0: # Nam
 			rect.call(28, 36, 36, 64, c_dark)
 			rect.call(29, 36, 35, 64, c_rail)
@@ -90,6 +92,7 @@ func _apply_mask(mask: int) -> void:
 	_conn_mask = mask
 	if _sprite:
 		_sprite.texture = _fence_texture(mask)
+		VFX.sync_sun_shadow(_sun_shadow, _sprite)
 
 
 func update_connections(world: Node) -> void:

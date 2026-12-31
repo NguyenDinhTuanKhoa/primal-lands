@@ -27,19 +27,78 @@ func _ready() -> void:
 
 
 func _build_visual() -> void:
-	VFX.add_drop_shadow(self, Vector2(56, 16), Vector2(0, 4))
+	VFX.add_drop_shadow(self, Vector2(58, 16), Vector2(0, 5))
 
 	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
-	for x in range(4, 60):
-		for y in range(8, 56):
+	var c_out := Color("181425")
+	var c_wood_d := Color("5a381d")
+	var c_wood := Color("8b5a30")
+	var c_wood_hi := Color("b07a47")
+	var c_stone_d := Color("4f5663")
+	var c_stone := Color("7d8694")
+	var c_stone_hi := Color("a8b1bf")
+	var c_w_deep := Color("1b4f78")
+	var c_w_mid := Color("2872a8")
+	var c_w_hi := Color("3f95cc")
+	var c_w_spec := Color("8ad6ff")
+
+	# Khung hồ gỗ 58x50 (x:3..60, y:7..56)
+	for x in range(3, 61):
+		for y in range(7, 57):
+			var outer := (x == 3 or x == 60 or y == 7 or y == 56)
+			if outer:
+				img.set_pixel(x, y, c_out)
+				continue
 			var rim := (x < 9 or x >= 55 or y < 13 or y >= 51)
-			img.set_pixel(x, y, Color("7d5530") if rim else Color("2b78ad"))
-	# Gợn sáng mặt nước
-	for x in range(14, 30):
-		img.set_pixel(x, 20, Color("5bb2e6"))
-	for x in range(34, 48):
-		img.set_pixel(x, 38, Color("5bb2e6"))
+			if rim:
+				var col := c_wood
+				if y == 8 or x == 4:
+					col = c_wood_hi
+				elif y == 12 or y == 55 or x == 8 or x == 59:
+					col = c_wood_d
+				elif (x % 12 == 0 and (y < 13 or y >= 51)) or (y % 12 == 0 and (x < 9 or x >= 55)):
+					col = c_wood_d
+				img.set_pixel(x, y, col)
+			else:
+				# Lòng nước phân tầng chiều sâu từ viền vào giữa
+				var dx := mini(x - 9, 54 - x)
+				var dy := mini(y - 13, 50 - y)
+				var edge := mini(dx, dy)
+				var wcol := c_w_deep if edge <= 3 else (c_w_mid if edge <= 8 else c_w_hi)
+				if edge == 0:
+					wcol = Color("133857")
+				img.set_pixel(x, y, wcol)
+
+	# 4 trụ đá góc hồ tạo điểm nhấn kiến trúc
+	for corner: Vector2i in [Vector2i(3, 7), Vector2i(54, 7), Vector2i(3, 50), Vector2i(54, 50)]:
+		for dx in 7:
+			for dy in 7:
+				var px: int = corner.x + dx
+				var py: int = corner.y + dy
+				var b := (dx == 0 or dx == 6 or dy == 0 or dy == 6)
+				var col := c_out if b else (c_stone_hi if (dx <= 2 and dy <= 2) else (c_stone_d if (dx == 5 or dy == 5) else c_stone))
+				img.set_pixel(px, py, col)
+
+	# 2 lá súng xanh + nụ sen hồng nhỏ ở góc hồ
+	for pad in [[16, 20, 4], [47, 44, 4]]:
+		var cx: int = pad[0]
+		var cy: int = pad[1]
+		var r: int = pad[2]
+		for x in range(cx - r, cx + r + 1):
+			for y in range(cy - r, cy + r + 1):
+				var d2 := (x - cx) * (x - cx) + (y - cy) * (y - cy)
+				if d2 <= r * r and not (x > cx and absi(y - cy) <= 1):
+					img.set_pixel(x, y, Color("2e6e3e") if d2 > (r - 1) * (r - 1) else Color("4fa85a"))
+	# Nụ hoa sen hồng trên lá súng góc trên-trái
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			img.set_pixel(15 + dx, 19 + dy, Color("f78fb3") if (dx == 0 and dy == 0) else Color("e05688"))
+
+	# Gợn sáng lấp lánh trên mặt nước
+	for seg in [[24, 21, 34], [18, 34, 27], [34, 30, 46], [26, 43, 38]]:
+		for x in range(seg[0], seg[2]):
+			img.set_pixel(x, seg[1], c_w_spec)
 
 	_sprite = Sprite2D.new()
 	_sprite.texture = ImageTexture.create_from_image(img)
@@ -49,7 +108,7 @@ func _build_visual() -> void:
 	for i in MAX_FISH:
 		var f := Sprite2D.new()
 		f.texture = fish_tex
-		f.scale = Vector2(0.45, 0.45)
+		f.scale = Vector2(0.32, 0.32)
 		f.visible = false
 		add_child(f)
 		_fish_dots.append(f)

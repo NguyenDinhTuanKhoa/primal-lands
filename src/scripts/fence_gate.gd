@@ -12,6 +12,7 @@ var is_vertical := false
 var tile_pos := Vector2i.ZERO
 
 var _sprite: Sprite2D
+var _sun_shadow: Sprite2D
 var _broken := false
 
 static var _gate_cache := {}
@@ -31,9 +32,12 @@ static func _gate_tex(open_st: bool, vert: bool) -> Texture2D:
 		return _gate_cache[key]
 	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
+	var c_out := Color("181425")
 	var c_dark := Color("4e3219")
 	var c_wood := Color("a87746")
-	var c_latch := Color("e6c15c")
+	var c_hi := Color("c79763")
+	var c_iron := Color("3b414d")
+	var c_latch := Color("ffd166")
 
 	var rect := func(x0: int, y0: int, x1: int, y1: int, col: Color) -> void:
 		for x in range(maxi(0, x0), mini(64, x1)):
@@ -41,31 +45,47 @@ static func _gate_tex(open_st: bool, vert: bool) -> Texture2D:
 				img.set_pixel(x, y, col)
 
 	if not vert:
-		# 2 trụ hai bên nối khớp với hàng rào Đông-Tây
-		rect.call(0, 18, 10, 56, c_dark)
-		rect.call(1, 19, 9, 55, c_wood)
-		rect.call(54, 18, 64, 56, c_dark)
-		rect.call(55, 19, 63, 55, c_wood)
+		# 2 trụ hai bên nối khớp với hàng rào Đông-Tây (có viền đậm & đỉnh sáng)
+		for px in [0, 54]:
+			rect.call(px, 16, px + 10, 60, c_out)
+			rect.call(px + 1, 17, px + 9, 59, c_wood)
+			rect.call(px + 1, 17, px + 9, 21, c_hi)
+			rect.call(px + 7, 21, px + 9, 59, c_dark)
 		if not open_st:
-			rect.call(10, 25, 54, 33, c_wood)
-			rect.call(10, 40, 54, 48, c_wood)
-			rect.call(30, 24, 34, 49, c_dark)
-			rect.call(29, 34, 35, 39, c_latch)
+			# Hai thanh ngang có viền tối
+			for ry in [24, 40]:
+				rect.call(10, ry, 54, ry + 9, c_out)
+				rect.call(10, ry + 1, 54, ry + 8, c_wood)
+				rect.call(10, ry + 1, 54, ry + 3, c_hi)
+			# Thanh đứng giữa + chốt đồng + bản lề sắt
+			rect.call(29, 22, 35, 51, c_out)
+			rect.call(30, 23, 34, 50, c_dark)
+			rect.call(29, 34, 35, 40, c_out)
+			rect.call(30, 35, 34, 39, c_latch)
+			rect.call(9, 26, 13, 30, c_iron)
+			rect.call(51, 26, 55, 30, c_iron)
 		else:
-			rect.call(6, 6, 14, 28, c_wood)
-			rect.call(50, 6, 58, 28, c_wood)
+			for gx in [5, 51]:
+				rect.call(gx, 6, gx + 8, 28, c_out)
+				rect.call(gx + 1, 7, gx + 7, 27, c_wood)
+				rect.call(gx + 1, 7, gx + 7, 10, c_hi)
 	else:
 		# Xoay dọc khớp hàng rào Bắc-Nam
-		rect.call(26, 0, 38, 12, c_dark)
-		rect.call(27, 1, 37, 11, c_wood)
-		rect.call(26, 52, 38, 64, c_dark)
-		rect.call(27, 53, 37, 63, c_wood)
+		for py in [0, 52]:
+			rect.call(26, py, 38, py + 12, c_out)
+			rect.call(27, py + 1, 37, py + 11, c_wood)
+			rect.call(27, py + 1, 37, py + 4, c_hi)
 		if not open_st:
+			rect.call(27, 12, 37, 52, c_out)
 			rect.call(28, 12, 36, 52, c_wood)
-			rect.call(29, 29, 35, 35, c_latch)
+			rect.call(28, 12, 31, 52, c_hi)
+			rect.call(29, 29, 35, 35, c_out)
+			rect.call(30, 30, 34, 34, c_latch)
 		else:
-			rect.call(36, 8, 54, 16, c_wood)
-			rect.call(36, 48, 54, 56, c_wood)
+			for gy in [8, 48]:
+				rect.call(36, gy, 54, gy + 8, c_out)
+				rect.call(37, gy + 1, 53, gy + 7, c_wood)
+				rect.call(37, gy + 1, 53, gy + 3, c_hi)
 
 	var tex := ImageTexture.create_from_image(img)
 	_gate_cache[key] = tex
@@ -77,6 +97,7 @@ func _build_visual() -> void:
 	_sprite = Sprite2D.new()
 	_sprite.offset = Vector2(0, -10)
 	add_child(_sprite)
+	_sun_shadow = VFX.attach_sun_shadow(self, _sprite, 2.0)
 
 
 func _build_collision() -> void:
@@ -91,6 +112,7 @@ func _apply_state() -> void:
 	collision_layer = 2 if is_open else 8
 	if _sprite:
 		_sprite.texture = _gate_tex(is_open, is_vertical)
+		VFX.sync_sun_shadow(_sun_shadow, _sprite)
 
 
 func update_connections(world: Node) -> void:

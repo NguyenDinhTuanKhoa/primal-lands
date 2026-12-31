@@ -1,0 +1,344 @@
+extends Node
+
+## QA: hình học HUD + các hành vi UI từng bị lỗi
+##  1) Bảng CHẾ TẠO không được tràn ra ngoài mép phải màn hình.
+##  2) HUD trong-game phải ẩn khi còn ở màn mở đầu.
+##  3) Danh sách chế tạo phải giữ vị trí cuộn sau khi dựng lại.
+##  4) Toast trùng nội dung chỉ hiện một dòng.
+
+var _world: Node
+var _hud: Node
+var _pass := 0
+var _fail := 0
+
+
+func _ready() -> void:
+	print("\n=== QA UI GEOMETRY ===")
+	_world = load("res://scenes/World.tscn").instantiate()
+	add_child(_world)
+	await get_tree().create_timer(0.8).timeout
+	GameState.active = true
+	TimeManager.active = true
+
+	_hud = _world.get_node("HUD")
+	var vp := get_viewport().get_visible_rect().size
+	print("Viewport: %.0f x %.0f" % [vp.x, vp.y])
+
+	# --- 2) HUD phải ẩn khi còn ở màn mở đầu ---
+	var intro: Control = _hud.get("_intro_panel")
+	_check(intro.visible, "màn mở đầu đang hiện")
+	_check(not (_hud.get("_stats_panel") as Control).visible, "ẩn thanh chỉ số khi ở màn mở đầu")
+	_check(not (_hud.get("_hotbar_bar") as Control).visible, "ẩn hotbar khi ở màn mở đầu")
+	_check(not (_hud.get("_info_panel") as Control).visible, "ẩn banner mục tiêu khi ở màn mở đầu")
+
+	_hud.call("_on_intro_dismissed")
+	await get_tree().create_timer(0.4).timeout
+	_check((_hud.get("_stats_panel") as Control).visible, "vào game -> thanh chỉ số hiện lại")
+	_check((_hud.get("_hotbar_bar") as Control).visible, "vào game -> hotbar hiện lại")
+	_check((_hud.get("_info_panel") as Control).visible, "vào game -> banner mục tiêu hiện lại")
+
+	# --- 1) Bảng chế tạo không tràn mép phải ---
+	_hud.call("_toggle_craft")
+	await get_tree().create_timer(0.5).timeout
+
+	var panel: Control = _hud.get("_craft_panel")
+	var pr: Rect2 = panel.get_global_rect()
+	print("craft_panel rect: ", pr)
+	_check(pr.end.x <= vp.x - 8.0,
+		"panel chế tạo cách mép phải >= 8px (thực tế %.0fpx)" % (vp.x - pr.end.x))
+	_check(pr.position.x >= 0.0, "panel chế tạo không tràn mép trái")
+
+	# Không được đè lên banner mục tiêu ở đỉnh giữa
+	var info: Control = _hud.get("_info_panel")
+	var ir: Rect2 = info.get_global_rect()
+	print("info banner rect: ", ir)
+	_check(not pr.intersects(ir), "panel chế tạo KHÔNG đè banner mục tiêu")
+
+	var tab_btns: Dictionary = _hud.get("_craft_tab_btns")
+	for tid in tab_btns.keys():
+		var b: Button = tab_btns[tid]
+		var r: Rect2 = b.get_global_rect()
+		_check(r.end.x <= pr.end.x + 0.5, "tab '%s' nằm trong panel" % b.text)
+
+	var scroll: ScrollContainer = _hud.get("_craft_scroll")
+	_check(scroll != null, "tìm thấy ScrollContainer của bảng chế tạo")
+	if scroll:
+		var sr: Rect2 = scroll.get_global_rect()
+		print("scroll rect: x=%.0f..%.0f (rộng %.0f)" % [sr.position.x, sr.end.x, sr.size.x])
+		_check(sr.end.x <= pr.end.x + 0.5, "danh sách chế tạo nằm trong panel")
+
+	# --- 3) Giữ vị trí cuộn ---
+	if scroll:
+		scroll.scroll_vertical = 300
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var before := scroll.scroll_vertical
+		_hud.call("_refresh_craft_list")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		print("scroll: trước %d / sau %d" % [before, scroll.scroll_vertical])
+		_check(before > 0, "cuộn được danh sách (đặt %d)" % before)
+		_check(scroll.scroll_vertical == before,
+			"dựng lại danh sách vẫn giữ vị trí cuộn (%d -> %d)" % [before, scroll.scroll_vertical])
+
+	# Nguyên liệu còn thiếu phải tô đỏ (trước đây tất cả cùng một màu)
+	var list: VBoxContainer = _hud.get("_craft_list")
+	_check(list.get_child_count() > 0, "danh sách chế tạo có dòng")
+	var cost_box: Control = null
+	if list.get_child_count() > 0:
+		for c in list.get_child(0).get_child(1).get_children():
+			if c is HBoxContainer:
+				cost_box = c
+				break
+	var red := 0
+	var checked := 0
+	if cost_box:
+		for c in cost_box.get_children():
+			if c is Label and "/" in (c as Label).text:
+				checked += 1
+				if (c as Label).get_theme_color("font_color") == Color("ff6b6b"):
+					red += 1
+	_check(checked > 0 and red == checked,
+		"nguyên liệu còn thiếu tô đỏ (%d/%d)" % [red, checked])
+
+	_hud.call("_toggle_craft")
+	await get_tree().process_frame
+
+	# --- 4) Toast chống trùng ---
+	var toast_box: VBoxContainer = _hud.get("_toast_box")
+	for c in toast_box.get_children():
+		toast_box.remove_child(c)
+		c.queue_free()
+	await get_tree().process_frame
+
+	GameState.message_requested.emit("Đã gieo hạt giống", Color("8ee88e"))
+	GameState.message_requested.emit("Đã gieo hạt giống", Color("8ee88e"))
+	GameState.message_requested.emit("Đã gieo hạt giống", Color("8ee88e"))
+	await get_tree().process_frame
+	var same := 0
+	for c in toast_box.get_children():
+		if c is Label and (c as Label).text == "Đã gieo hạt giống":
+			same += 1
+	_check(same == 1, "3 toast trùng nội dung -> chỉ còn 1 dòng (thực tế %d)" % same)
+
+	GameState.message_requested.emit("Thông báo khác", Color("ffffff"))
+	await get_tree().process_frame
+	_check(toast_box.get_child_count() == 2, "toast khác nội dung vẫn được thêm")
+
+	# --- 5) Nghiệm thu ART_HANDOFF (A1, B4, A3, B1, B2, B3, B5, B6, B7) ---
+	# A1 + B4: Toàn bộ 58 vật phẩm đều có file PNG 64x64
+	var bad_icons: Array[String] = []
+	for iid in ItemDB.ITEMS.keys():
+		var ipath := String(ItemDB.ITEMS[iid].get("icon", ""))
+		if ipath.is_empty() or not FileAccess.file_exists(ipath):
+			bad_icons.append("%s(missing)" % String(iid))
+			continue
+		var itex := load(ipath) as Texture2D
+		if itex == null or itex.get_width() != 64 or itex.get_height() != 64:
+			bad_icons.append("%s(%dx%d)" % [String(iid), itex.get_width() if itex else 0, itex.get_height() if itex else 0])
+	_check(bad_icons.is_empty(),
+		"58/58 vật phẩm có icon PNG chuẩn 64x64%s" % ("" if bad_icons.is_empty() else " — lỗi: %s" % str(bad_icons.slice(0, 6))))
+
+	# B1: Màu thanh ẤM nằm trong thang nhiệt cam-đỏ (không còn xanh dương)
+	var warmth_bar: ProgressBar = (_hud.get("_bars") as Dictionary).get("warmth")
+	var w_fill := warmth_bar.get_theme_stylebox("fill") as StyleBoxFlat if warmth_bar else null
+	_check(w_fill != null and w_fill.bg_color.r > w_fill.bg_color.b + 0.25,
+		"thanh ẤM dùng màu ấm (R=%.2f > B=%.2f)" % [w_fill.bg_color.r if w_fill else 0.0, w_fill.bg_color.b if w_fill else 0.0])
+
+	# B2: Banner mục tiêu thu gọn mặc định <= 48px, rộng <= 40% (512px), cách đỉnh >= 8px
+	var br: Rect2 = (_hud.get("_info_panel") as Control).get_global_rect()
+	print("compact banner rect: ", br)
+	_check(br.size.y <= 48.0, "banner mục tiêu thu gọn cao <= 48px (thực tế %.0fpx)" % br.size.y)
+	_check(br.size.x <= vp.x * 0.40 + 1.0, "banner mục tiêu rộng <= 40%% màn hình (thực tế %.0fpx)" % br.size.x)
+	_check(br.position.y >= 8.0, "banner mục tiêu cách mép trên >= 8px (thực tế %.0fpx)" % br.position.y)
+	_hud.call("_toggle_info_expanded")
+	await get_tree().process_frame
+	_check((_hud.get("_objective_label") as Control).is_visible_in_tree(), "bấm mở rộng banner -> hiện đầy đủ mục tiêu")
+	_hud.call("_toggle_info_expanded")
+	await get_tree().process_frame
+
+	# B3: Font pixel tiếng Việt tuỳ biến nạp thành công & đo hợp lệ ở 10px, 15px, 34px
+	var cf_path := String(ProjectSettings.get_setting("gui/theme/custom_font", ""))
+	var cf := load(cf_path) as Font if not cf_path.is_empty() else null
+	var test_vi := "ĐƯỜNG LÊN ĐỈNH NÚI — ẤM ÁP, KHỎE MẠNH"
+	_check(cf != null, "nạp được font pixel tiếng Việt (%s)" % cf_path)
+	if cf != null:
+		for fsz in [10, 15, 34]:
+			var sz := cf.get_string_size(test_vi, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz)
+			_check(sz.x > 60.0 and sz.y >= float(fsz), "font tiếng Việt hiển thị hợp lệ ở %dpx (%.0fx%.0f)" % [fsz, sz.x, sz.y])
+
+	# B5, B6, B7 & A3: kiểm tra toàn bộ texture UI & thế giới mới
+	var expected_tex := {
+		"res://assets/ui_minimap_frame.png": Vector2i(136, 136),
+		"res://assets/ui_death_banner.png": Vector2i(520, 240),
+		"res://assets/ui_win_banner.png": Vector2i(520, 240),
+		"res://assets/ui_world_map.png": Vector2i(560, 400),
+		"res://assets/wall.png": Vector2i(64, 64),
+		"res://assets/farm_soil.png": Vector2i(64, 56),
+		"res://assets/crop_sprout.png": Vector2i(48, 44),
+		"res://assets/crop_ripe.png": Vector2i(52, 56),
+		"res://assets/trough.png": Vector2i(60, 52),
+		"res://assets/tree.png": Vector2i(58, 86),
+	}
+	var bad_ui_tex: Array[String] = []
+	for pth in expected_tex.keys():
+		var t := load(pth) as Texture2D
+		var want: Vector2i = expected_tex[pth]
+		if t == null or t.get_width() != want.x or t.get_height() != want.y:
+			bad_ui_tex.append(pth.get_file())
+	_check(bad_ui_tex.is_empty(),
+		"10/10 texture UI (B5-B7) & sprite thế giới (A3) đúng kích thước%s" % ("" if bad_ui_tex.is_empty() else " — sai: %s" % str(bad_ui_tex)))
+
+	# --- 6) Nghiệm thu gói nâng cấp QoL & Đồ họa Công trình ---
+	var cf_tex := load("res://assets/campfire.png") as Texture2D
+	_check(cf_tex != null and cf_tex.get_width() == 64 and cf_tex.get_height() == 60,
+		"campfire.png HD đúng kích thước 64x60")
+
+	# Tìm kiếm không dấu trong bảng Chế tạo
+	_hud.call("_toggle_craft")
+	await get_tree().process_frame
+	var total_recipes: int = (_hud.get("_craft_list") as VBoxContainer).get_child_count()
+	var search_edit: LineEdit = _hud.get("_craft_search")
+	_check(search_edit != null, "bảng chế tạo có ô tìm kiếm")
+	if search_edit != null:
+		search_edit.text = "riu"
+		_hud.call("_refresh_craft_list", true)
+		await get_tree().process_frame
+		var found_riu: int = (_hud.get("_craft_list") as VBoxContainer).get_child_count()
+		_check(found_riu > 0 and found_riu < total_recipes,
+			"tìm không dấu 'riu' lọc chính xác (%d/%d món)" % [found_riu, total_recipes])
+		search_edit.text = ""
+		_hud.call("_refresh_craft_list", true)
+		await get_tree().process_frame
+		_check((_hud.get("_craft_list") as VBoxContainer).get_child_count() == total_recipes,
+			"xoá từ khoá khôi phục đủ %d công thức" % total_recipes)
+	_hud.call("_toggle_craft")
+	await get_tree().process_frame
+
+	# Vứt đồ từ túi tạo Pickup ngoài thế giới & trừ đúng túi đồ
+	GameState.add_item("wood", 3)
+	var w_before := GameState.count("wood")
+	var pk_before := get_tree().get_nodes_in_group("pickup").size()
+	var dropped: bool = _world.call("drop_player_item", "wood", 1)
+	await get_tree().process_frame
+	_check(dropped and GameState.count("wood") == w_before - 1 and get_tree().get_nodes_in_group("pickup").size() > pk_before,
+		"vứt đồ trừ túi và thả Pickup ngoài thế giới")
+
+	# Chơi tiếp tự do sau khi thắng
+	GameState.win()
+	_hud.call("_on_continue_freeplay")
+	_check(GameState.active and not GameState.has_won and GameState.freeplay_after_win and not get_tree().paused,
+		"nút Tiếp tục khám phá tự do hoạt động mượt sau chiến thắng")
+
+	# Cài đặt âm lượng nhạc nền cập nhật đúng AudioServer bus Music
+	var old_mv := GameState.music_volume
+	GameState.set_music_volume(60.0)
+	var m_idx := AudioServer.get_bus_index("Music")
+	_check(m_idx >= 0 and not AudioServer.is_bus_mute(m_idx) and absf(db_to_linear(AudioServer.get_bus_volume_db(m_idx)) - 0.60) < 0.03,
+		"cài đặt âm lượng Nhạc nền cập nhật đúng bus Music")
+	GameState.set_music_volume(old_mv)
+
+	# --- 7) Nghiệm thu hệ thống Đổ bóng động & Hiệu ứng chân thật ---
+	var sh_shader := load("res://shaders/sun_shadow.gdshader") as Shader
+	_check(sh_shader != null, "nạp được shader đổ bóng mặt trời sun_shadow.gdshader")
+
+	var old_t := TimeManager.time_in_day
+	var old_n := TimeManager.is_night
+	TimeManager.is_night = false
+	TimeManager.time_in_day = 5.0
+	var p_morn := TimeManager.get_sun_shadow_params()
+	TimeManager.time_in_day = TimeManager.DAY_LENGTH - 8.0
+	var p_dusk := TimeManager.get_sun_shadow_params()
+	TimeManager.time_in_day = old_t
+	TimeManager.is_night = old_n
+	_check(float(p_morn["skew_x"]) < -0.3 and float(p_dusk["skew_x"]) > 0.5,
+		"bóng mặt trời xoay tự nhiên từ Tây (%.2f) sang Đông (%.2f)" % [float(p_morn["skew_x"]), float(p_dusk["skew_x"])])
+
+	var lp: Node2D = _world.local_player
+	var lp_drop := lp.get_node_or_null("DropShadow") as Sprite2D
+	var lp_sun := lp.get_node_or_null("SunShadow") as Sprite2D
+	_check(lp_drop != null and lp_sun != null and lp_sun.visible,
+		"người chơi có đủ bóng tiếp xúc DropShadow và bóng Silhouette SunShadow")
+
+	var found_res_shadow := false
+	for nd in _world.world_generation.tile_nodes.values():
+		if is_instance_valid(nd) and nd is ResourceNode and nd.get_node_or_null("SunShadow") != null:
+			found_res_shadow = true
+			break
+	_check(found_res_shadow, "cây/đá tự nhiên có bóng Silhouette SunShadow")
+
+	GameState.toggle_low_spec()
+	await get_tree().process_frame
+	_check(not lp_sun.visible, "bật Máy yếu (F3) tự ẩn bóng SunShadow để giữ FPS")
+	GameState.toggle_low_spec()
+	await get_tree().process_frame
+
+	# --- 8) Nghiệm thu nâng cấp Nhân vật, Động vật & Cây cối chân thực ---
+	var ptex := load("res://assets/player.png") as Texture2D
+	_check(ptex != null and ptex.get_width() == 384 and ptex.get_height() == 384,
+		"player.png đa sắc độ đúng kích thước 384x384")
+	if ptex != null:
+		var pimg := ptex.get_image()
+		_check(pimg != null and pimg.get_pixel(32, 54).a < 0.05,
+			"player.png đã bỏ bóng xám tĩnh dưới chân (alpha=%.2f)" % (pimg.get_pixel(32, 54).a if pimg else 1.0))
+	var st_tex := load("res://assets/stump.png") as Texture2D
+	var br_tex := load("res://assets/boar.png") as Texture2D
+	var en_tex := load("res://assets/enemy_shadow.png") as Texture2D
+	_check(st_tex != null and st_tex.get_width() == 48 and st_tex.get_height() == 32 \
+		and br_tex != null and br_tex.get_width() == 40 and br_tex.get_height() == 40 \
+		and en_tex != null and en_tex.get_width() == 48 and en_tex.get_height() == 48,
+		"stump (48x32), boar (40x40), enemy_shadow (48x48) đúng kích thước")
+	var lp_spr := lp.get_node_or_null("Sprite2D") as Sprite2D
+	_check(lp_spr != null and lp_spr.material is ShaderMaterial,
+		"player_recolor.gdshader đa sắc độ gắn hợp lệ trên nhân vật")
+
+	# --- 9) Nghiệm thu 34 sinh vật 4-frame sheet, chuyển động mượt & âm thanh không gian 2D ---
+	var all_creatures := [
+		"fowl", "goat", "sheep", "rabbit", "boar", "deer", "fox", "triceratops",
+		"boss_rex", "mammoth", "polar_bear", "enemy_shadow", "pigeon", "duck",
+		"mole", "tortoise", "parasaur", "raptor", "stegosaurus", "ankylosaurus",
+		"pterosaur", "crocodile", "heron", "monkey", "penguin", "arctic_fox",
+		"koi_fish", "sea_turtle", "crab", "glow_jelly", "plesiosaur",
+		"mudskipper", "seal", "narwhal", "cave_bat"
+	]
+	var sheets_ok := 0
+	var voices_ok := 0
+	for sp_id in all_creatures:
+		var single_t := load("res://assets/%s.png" % sp_id) as Texture2D
+		var sheet_t := load("res://assets/%s_sheet.png" % sp_id) as Texture2D
+		if single_t != null and sheet_t != null \
+				and sheet_t.get_width() == single_t.get_width() * 4 \
+				and sheet_t.get_height() == single_t.get_height():
+			sheets_ok += 1
+		var wav := ProceduralAudio.sfx_animal(sp_id)
+		if wav != null and wav.data.size() > 1000:
+			voices_ok += 1
+	_check(sheets_ok == all_creatures.size(),
+		"đủ %d/%d sprite sheet 4-frame hợp lệ cho toàn bộ động vật & quái" % [sheets_ok, all_creatures.size()])
+	_check(voices_ok == all_creatures.size(),
+		"đủ %d/%d giọng kêu tự nhiên cho toàn bộ sinh vật" % [voices_ok, all_creatures.size()])
+
+	var listener := lp.get_node_or_null("AudioListener2D") as AudioListener2D
+	_check(listener != null and listener.is_current(),
+		"người chơi gắn AudioListener2D đang hoạt động để tính âm lượng xa/gần chính xác")
+
+	var spatial_ok := false
+	for ch in AudioManager.get_children():
+		if ch is AudioStreamPlayer2D:
+			var p2d := ch as AudioStreamPlayer2D
+			if p2d.max_distance <= 520.0 and p2d.attenuation >= 1.3:
+				spatial_ok = true
+				break
+	_check(spatial_ok, "AudioManager 2D pool có suy hao khoảng cách rõ rệt (gần lớn, xa nhỏ)")
+
+	print("=== QA UI: %d PASS / %d FAIL ===" % [_pass, _fail])
+	get_tree().quit(1 if _fail > 0 else 0)
+
+
+func _check(cond: bool, label: String) -> void:
+	if cond:
+		_pass += 1
+		print("  PASS  ", label)
+	else:
+		_fail += 1
+		print("  FAIL  ", label)

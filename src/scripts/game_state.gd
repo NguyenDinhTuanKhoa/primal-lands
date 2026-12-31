@@ -23,6 +23,7 @@ const HAIR_PALETTE: Array[String] = ["0047aa", "22242c", "6b3e26", "e8c24a", "c8
 const SHIRT_PALETTE: Array[String] = ["1c75fd", "d63838", "2ea852", "f09b28", "8042c7", "e85a90", "e8e4da", "2b2f38"]
 const PANTS_PALETTE: Array[String] = ["4d2689", "2b508a", "69462b", "2a2d34", "365c3a", "7a2632", "c9b286", "69727d"]
 const APPEARANCE_PATH := "user://appearance.cfg"
+const SETTINGS_PATH := "user://settings.cfg"
 
 const MAX_HEALTH := 100.0
 const MAX_HUNGER := 100.0
@@ -53,6 +54,17 @@ var has_built_fire := false
 var has_farm := false
 var has_animal := false
 var animals_tamed := 0
+var trees_chopped := 0
+var stones_mined := 0
+var items_crafted := 0
+var enemies_slain := 0
+var distance_traveled := 0.0
+var freeplay_after_win := false
+
+var master_volume := 100.0
+var music_volume := 80.0
+var sfx_volume := 85.0
+var fullscreen := false
 
 var active := false          # chỉ tick khi đang trong màn chơi
 var is_dead := false
@@ -79,6 +91,80 @@ var _stats_emit_accum := 0.0
 func _ready() -> void:
 	tamed_animal.connect(_on_tamed_animal)
 	load_appearance()
+	load_settings()
+
+
+func _apply_bus_volume(bus_name: String, pct: float) -> void:
+	var idx := AudioServer.get_bus_index(bus_name)
+	if idx < 0:
+		return
+	var clamped := clampf(pct, 0.0, 100.0)
+	if clamped <= 0.5:
+		AudioServer.set_bus_mute(idx, true)
+	else:
+		AudioServer.set_bus_mute(idx, false)
+		AudioServer.set_bus_volume_db(idx, linear_to_db(clamped / 100.0))
+
+
+func set_master_volume(pct: float) -> void:
+	master_volume = clampf(pct, 0.0, 100.0)
+	_apply_bus_volume("Master", master_volume)
+	save_settings()
+
+
+func set_music_volume(pct: float) -> void:
+	music_volume = clampf(pct, 0.0, 100.0)
+	_apply_bus_volume("Music", music_volume)
+	save_settings()
+
+
+func set_sfx_volume(pct: float) -> void:
+	sfx_volume = clampf(pct, 0.0, 100.0)
+	_apply_bus_volume("SFX", sfx_volume)
+	save_settings()
+
+
+func set_fullscreen(enabled: bool) -> void:
+	fullscreen = enabled
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(
+			DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED
+		)
+	save_settings()
+
+
+func toggle_fullscreen() -> void:
+	set_fullscreen(not fullscreen)
+	message_requested.emit("Toàn màn hình: %s" % ("BẬT" if fullscreen else "TẮT"), Color("8ee88e"))
+
+
+func save_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("audio", "master", master_volume)
+	cfg.set_value("audio", "music", music_volume)
+	cfg.set_value("audio", "sfx", sfx_volume)
+	cfg.set_value("video", "fullscreen", fullscreen)
+	cfg.set_value("video", "low_spec", low_spec)
+	cfg.save(SETTINGS_PATH)
+
+
+func load_settings() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) == OK:
+		master_volume = clampf(float(cfg.get_value("audio", "master", 100.0)), 0.0, 100.0)
+		music_volume = clampf(float(cfg.get_value("audio", "music", 80.0)), 0.0, 100.0)
+		sfx_volume = clampf(float(cfg.get_value("audio", "sfx", 85.0)), 0.0, 100.0)
+		fullscreen = bool(cfg.get_value("video", "fullscreen", false))
+		low_spec = bool(cfg.get_value("video", "low_spec", false))
+	_apply_bus_volume("Master", master_volume)
+	_apply_bus_volume("Music", music_volume)
+	_apply_bus_volume("SFX", sfx_volume)
+	if fullscreen and DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+
+func distance_meters() -> int:
+	return int(round(distance_traveled / 64.0))
 
 
 func set_appearance(hair: Color, shirt: Color, pants: Color) -> void:
@@ -164,6 +250,8 @@ func _process(delta: float) -> void:
 				mult *= 1.25   # dầm mưa ngoài trời lạnh nhanh hơn
 			if in_cold_biome:
 				mult *= 1.30   # đêm Kỷ Băng Hà lạnh cắt da
+			if difficulty == 0:
+				mult *= 0.88   # độ khó Bình yên dễ thở hơn cho người mới đêm đầu
 			warmth = maxf(0.0, warmth - WARMTH_DRAIN_NIGHT * d_mult * mult * delta)
 	else:
 		if near_fire:
@@ -192,6 +280,7 @@ func _process(delta: float) -> void:
 
 func toggle_low_spec() -> void:
 	low_spec = not low_spec
+	save_settings()
 	low_spec_changed.emit(low_spec)
 	message_requested.emit("Chế độ Máy yếu: %s" % ("ĐÃ BẬT (Tăng FPS)" if low_spec else "ĐÃ TẮT (Đồ họa đầy đủ)"), Color("8ee88e"))
 
@@ -410,6 +499,7 @@ func craft(id: String, auto_place: bool = true) -> bool:
 
 	var out_qty := int(recipe.get("amount", 1))
 	add_item(id, out_qty)
+	items_crafted += 1
 	var hb_idx := ItemDB.HOTBAR.find(id)
 	if hb_idx != -1:
 		select_slot(hb_idx)
@@ -467,7 +557,7 @@ func unlock_lore(title: String, body: String) -> void:
 
 func start_new_run() -> void:
 	health = MAX_HEALTH
-	hunger = 80.0
+	hunger = 100.0 if difficulty == 0 else 80.0
 	warmth = MAX_WARMTH
 	inventory = {}
 	nights_survived = 0
@@ -479,6 +569,12 @@ func start_new_run() -> void:
 	has_farm = false
 	has_animal = false
 	animals_tamed = 0
+	trees_chopped = 0
+	stones_mined = 0
+	items_crafted = 0
+	enemies_slain = 0
+	distance_traveled = 0.0
+	freeplay_after_win = false
 	is_dead = false
 	is_downed = false
 	has_won = false
@@ -500,6 +596,7 @@ func reset_to_menu() -> void:
 	is_dead = false
 	is_downed = false
 	has_won = false
+	freeplay_after_win = false
 	near_fire = false
 	in_shelter = false
 	is_raining = false
@@ -511,13 +608,18 @@ func reset_to_menu() -> void:
 	has_farm = false
 	has_animal = false
 	animals_tamed = 0
+	trees_chopped = 0
+	stones_mined = 0
+	items_crafted = 0
+	enemies_slain = 0
+	distance_traveled = 0.0
 	nights_survived = 0
 	bosses_slain = 0
 	ruins_opened = 0
 	shipwreck_looted = false
 	lore_unlocked = []
 	health = MAX_HEALTH
-	hunger = 80.0
+	hunger = 100.0 if difficulty == 0 else 80.0
 	warmth = MAX_WARMTH
 	inventory_changed.emit()
 	stats_changed.emit()
@@ -535,9 +637,19 @@ func win() -> void:
 	game_won.emit()
 
 
+func continue_freeplay() -> void:
+	has_won = false
+	freeplay_after_win = true
+	active = true
+	TimeManager.active = true
+	stats_changed.emit()
+
+
 func get_objective() -> String:
 	if has_won:
 		return "Bạn đã được cứu."
+	if freeplay_after_win:
+		return "Chế độ Tự Do — Mở rộng căn cứ, khám phá 7 Vùng Đất & chinh phục Chúa Tể T-Rex!"
 	if nights_survived >= 3:
 		if bosses_slain > 0:
 			return "Chúa Tể T-Rex đã gục! Đốt Tín hiệu lửa (C) để nhận Kết thúc Huyền Thoại!"

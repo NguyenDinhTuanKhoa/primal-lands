@@ -8,8 +8,10 @@ const WARMTH_RADIUS := 155.0
 
 var tile_pos := Vector2i.ZERO
 var _sprite: Sprite2D
+var _sun_shadow: Sprite2D
 var _light: PointLight2D
 var _embers: CPUParticles2D
+var _smoke: CPUParticles2D
 var _tex_idle: Texture2D
 var _tex_lit: Texture2D
 var _lit_timer := 0.0
@@ -34,6 +36,24 @@ func _build_visual() -> void:
 	_sprite.texture = _tex_lit
 	_sprite.offset = Vector2(0, -14)
 	add_child(_sprite)
+	_sun_shadow = VFX.attach_sun_shadow(self, _sprite, 2.0)
+
+	_smoke = CPUParticles2D.new()
+	_smoke.name = "FurnaceSmoke"
+	_smoke.texture = VFX.get_pixel_texture()
+	_smoke.position = Vector2(0, -38)
+	_smoke.z_index = 6
+	_smoke.amount = 8
+	_smoke.lifetime = 2.0
+	_smoke.direction = Vector2(0.32, -1.0).normalized()
+	_smoke.spread = 18.0
+	_smoke.gravity = Vector2(6, -12)
+	_smoke.initial_velocity_min = 12.0
+	_smoke.initial_velocity_max = 22.0
+	_smoke.scale_amount_min = 1.1
+	_smoke.scale_amount_max = 2.1
+	_smoke.color = Color(0.76, 0.74, 0.72, 0.28)
+	add_child(_smoke)
 
 	_light = PointLight2D.new()
 	_light.texture = load("res://assets/light_soft.png")
@@ -75,8 +95,11 @@ func _process(delta: float) -> void:
 		var want_tex := _tex_lit if active_glow else _tex_idle
 		if _sprite.texture != want_tex:
 			_sprite.texture = want_tex
+			VFX.sync_sun_shadow(_sun_shadow, _sprite)
 	if _embers:
 		_embers.emitting = active_glow and not GameState.low_spec
+	if _smoke:
+		_smoke.emitting = active_glow and not GameState.low_spec
 	if _light:
 		_light.enabled = active_glow
 		if active_glow:

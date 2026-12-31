@@ -144,135 +144,397 @@ static func sfx_boss_roar() -> AudioStreamWAV:
 	return _cache["boss_roar"]
 
 
+static func _syllable_env(t: float, start_t: float, attack: float, hold: float, release: float) -> float:
+	if t < start_t:
+		return 0.0
+	var lt := t - start_t
+	if lt < attack:
+		return clampf(lt / maxf(0.001, attack), 0.0, 1.0)
+	if lt < attack + hold:
+		return 1.0
+	return exp(-(lt - attack - hold) / maxf(0.005, release))
+
+
 static func sfx_animal(species: String) -> AudioStreamWAV:
 	var key := "animal_" + species
 	if _cache.has(key):
 		return _cache[key]
-	var n := int(SR * 0.24)
+	if species == "boss_rex":
+		return sfx_boss_roar()
+
+	var dur := 0.30
+	match species:
+		"pigeon", "goat", "sheep", "deer", "heron", "seal", "monkey", "fowl", "duck", "penguin":
+			dur = 0.36
+		"triceratops", "stegosaurus", "ankylosaurus", "parasaur", "pterosaur", "crocodile", "polar_bear", "plesiosaur", "narwhal":
+			dur = 0.44
+		"mammoth":
+			dur = 0.48
+		"glow_jelly", "enemy_shadow":
+			dur = 0.40
+		"rabbit", "mole", "crab", "koi_fish":
+			dur = 0.24
+
+	var n := int(SR * dur)
 	var buf := PackedFloat32Array()
 	buf.resize(n)
-	if species == "pigeon":
-		for i in n:
-			var t := float(i) / SR
-			var f := 490.0 + sin(TAU * 18.0 * t) * 32.0 - t * 90.0
-			var env := clampf(t / 0.03, 0.0, 1.0) * exp(-t / 0.16)
-			buf[i] = clampf(sin(TAU * f * t) * env * 0.45, -0.75, 0.75)
-	elif species == "goat" or species == "sheep":
-		var base_f := 340.0 if species == "sheep" else 300.0
-		for i in n:
-			var t := float(i) / SR
-			var vib := sin(TAU * 26.0 * t) * 18.0
-			var f := base_f + vib - t * 60.0
-			var v := (sin(TAU * f * t) * 0.6 + sin(TAU * f * 2.0 * t) * 0.3) * exp(-t / 0.14)
-			buf[i] = clampf(v * 0.65, -0.85, 0.85)
-	elif species == "boar":
-		for i in n:
-			var t := float(i) / SR
-			var f := 135.0 + sin(TAU * 38.0 * t) * 22.0
-			var v := (sin(TAU * f * t) * 0.65 + sin(TAU * f * 1.5 * t) * 0.35) * exp(-t / 0.12)
-			buf[i] = clampf(v * 0.7, -0.85, 0.85)
-	elif species == "rabbit":
-		for i in n:
-			var t := float(i) / SR
-			var v := sin(TAU * (880.0 + t * 320.0) * t) * exp(-t / 0.045)
-			buf[i] = clampf(v * 0.45, -0.8, 0.8)
-	elif species in ["triceratops", "stegosaurus", "ankylosaurus", "tortoise"]:
-		# Tiếng rống trầm vang tiền sử của khủng long bọc giáp / sừng
-		var base_low := 78.0 if species == "ankylosaurus" else (105.0 if species == "stegosaurus" else 92.0)
-		for i in n:
-			var t := float(i) / SR
-			var f := base_low - t * 26.0 + sin(TAU * 18.0 * t) * 8.0
-			var v := (sin(TAU * f * t) * 0.7 + sin(TAU * f * 2.0 * t) * 0.3) * exp(-t / 0.18)
-			buf[i] = clampf(v * 0.75, -0.9, 0.9)
-	elif species in ["parasaur", "deer"]:
-		# Tiếng ngân vang thanh thoát của Parasaur / Hươu Sao
-		var f0 := 310.0 if species == "deer" else 240.0
-		for i in n:
-			var t := float(i) / SR
-			var f := lerpf(f0, f0 + 140.0, clampf(t / 0.16, 0.0, 1.0))
-			var v := (sin(TAU * f * t) * 0.65 + sin(TAU * f * 1.5 * t) * 0.3) * exp(-t / 0.16)
-			buf[i] = clampf(v * 0.65, -0.85, 0.85)
-	elif species in ["raptor", "pterosaur", "fox"]:
-		# Tiếng kêu sắc cao của Raptor / Dực Long / Cáo Đỏ
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 909
-		var top_f := 780.0 if species == "pterosaur" else (540.0 if species == "fox" else 620.0)
-		for i in n:
-			var t := float(i) / SR
-			var f := top_f - t * 1050.0
-			var screech := sin(TAU * maxf(120.0, f) * t) * 0.55 + rng.randf_range(-0.3, 0.3)
-			buf[i] = clampf(screech * exp(-t / 0.11) * 0.70, -0.9, 0.9)
-	elif species == "duck":
-		# Vịt kêu cạp cạp trầm ấm
-		for i in n:
-			var t := float(i) / SR
-			var f := 255.0 + sin(TAU * 42.0 * t) * 28.0
-			var env := exp(-t / 0.07) + (exp(-maxf(0.0, t - 0.10) / 0.06) if t >= 0.10 else 0.0)
-			buf[i] = clampf((sin(TAU * f * t) * 0.55 + sin(TAU * f * 3.0 * t) * 0.25) * env * 0.65, -0.85, 0.85)
-	elif species == "mole":
-		# Chuột chũi chít nhẹ kèm tiếng cào đất
-		for i in n:
-			var t := float(i) / SR
-			var v := sin(TAU * (720.0 - t * 400.0) * t) * exp(-t / 0.06)
-			buf[i] = clampf(v * 0.5, -0.8, 0.8)
-	elif species == "mammoth":
-		# Tiếng rống kèn voi ma mút vang rền hùng vĩ
-		for i in n:
-			var t := float(i) / SR
-			var f := lerpf(165.0, 390.0, clampf(t / 0.11, 0.0, 1.0)) - maxf(0.0, t - 0.11) * 520.0
-			var vib := sin(TAU * 28.0 * t) * 14.0
-			var v := (sin(TAU * (f + vib) * t) * 0.65 + sin(TAU * (f + vib) * 2.0 * t) * 0.30) * exp(-t / 0.19)
-			buf[i] = clampf(v * 0.80, -0.9, 0.9)
-	elif species in ["crocodile", "polar_bear"]:
-		# Tiếng gầm trầm hung dữ của Cá Sấu / Gấu Bắc Cực
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 717 if species == "crocodile" else 818
-		var base_g := 88.0 if species == "polar_bear" else 110.0
-		for i in n:
-			var t := float(i) / SR
-			var f := base_g - t * 45.0 + sin(TAU * 24.0 * t) * 12.0
-			var grit := rng.randf_range(-0.28, 0.28)
-			var v := (sin(TAU * f * t) * 0.62 + sin(TAU * f * 1.5 * t) * 0.25 + grit) * exp(-t / 0.16)
-			buf[i] = clampf(v * 0.78, -0.9, 0.9)
-	elif species == "penguin":
-		# Chim cánh cụt kêu "quéc quéc" vui tai
-		for i in n:
-			var t := float(i) / SR
-			var e1 := exp(-t / 0.045)
-			var e2 := exp(-maxf(0.0, t - 0.10) / 0.05) if t >= 0.10 else 0.0
-			var s1 := sin(TAU * (460.0 + t * 240.0) * t) * e1
-			var s2 := sin(TAU * (520.0 + maxf(0.0, t - 0.10) * 180.0) * maxf(0.0, t - 0.10)) * e2
-			buf[i] = clampf((s1 + s2) * 0.55, -0.85, 0.85)
-	elif species == "heron":
-		# Tiếng chim cò kêu thanh trong miền sông nước
-		for i in n:
-			var t := float(i) / SR
-			var f := 640.0 - t * 620.0 + sin(TAU * 30.0 * t) * 20.0
-			buf[i] = clampf(sin(TAU * maxf(240.0, f) * t) * exp(-t / 0.12) * 0.55, -0.8, 0.8)
-	elif species == "monkey":
-		# Tiếng khỉ chí choé 2 nhịp nhanh tinh nghịch
-		for i in n:
-			var t := float(i) / SR
-			var e1 := exp(-t / 0.038)
-			var e2 := exp(-maxf(0.0, t - 0.095) / 0.045) if t >= 0.095 else 0.0
-			var s1 := sin(TAU * (760.0 + sin(TAU * 35.0 * t) * 90.0) * t) * e1
-			var s2 := sin(TAU * (880.0 + sin(TAU * 42.0 * t) * 110.0) * maxf(0.0, t - 0.095)) * e2
-			buf[i] = clampf((s1 + s2) * 0.58, -0.85, 0.85)
-	elif species == "arctic_fox":
-		# Cáo tuyết kêu yip cao thanh mảnh
-		for i in n:
-			var t := float(i) / SR
-			var f := 820.0 - t * 900.0
-			buf[i] = clampf(sin(TAU * maxf(260.0, f) * t) * exp(-t / 0.085) * 0.52, -0.8, 0.8)
-	else:
-		# Gà cục tác 2 nhịp ngắn
-		for i in n:
-			var t := float(i) / SR
-			var e1 := exp(-t / 0.030)
-			var e2 := exp(-maxf(0.0, t - 0.09) / 0.038) if t >= 0.09 else 0.0
-			var c1 := sin(TAU * (580.0 - t * 900.0) * t) * e1
-			var c2 := sin(TAU * (660.0 - (t - 0.09) * 700.0) * maxf(0.0, t - 0.09)) * e2
-			buf[i] = clampf((c1 + c2) * 0.55, -0.85, 0.85)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = abs(species.hash()) + 1337
+	var ph := 0.0
+	var ph2 := 0.0
+	var lp := 0.0
+
+	match species:
+		"pigeon":
+			# Tiếng bồ câu "gù... gù-u" mềm mại, rung cổ họng ấm
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.025, 0.055, 0.055)
+				var e2 := _syllable_env(t, 0.14, 0.025, 0.075, 0.075)
+				var trill := 0.78 + 0.22 * sin(TAU * 19.0 * t)
+				var f := (350.0 - t * 90.0) if t < 0.14 else (385.0 - (t - 0.14) * 140.0)
+				ph += TAU * maxf(180.0, f) / SR
+				lp = lp * 0.85 + rng.randf_range(-1.0, 1.0) * 0.15
+				var voice := sin(ph) * 0.68 + sin(ph * 2.0) * 0.22 + lp * 0.12
+				buf[i] = clampf(voice * (e1 * 0.75 + e2) * trill * 0.56, -0.82, 0.82)
+
+		"fowl":
+			# Gà cục tác 3 nhịp tự nhiên "cục-cục-tác"
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.008, 0.022, 0.028)
+				var e2 := _syllable_env(t, 0.085, 0.008, 0.022, 0.028)
+				var e3 := _syllable_env(t, 0.175, 0.014, 0.055, 0.065)
+				var f := 430.0
+				if t < 0.085:
+					f = 440.0 - t * 650.0
+				elif t < 0.175:
+					f = 475.0 - (t - 0.085) * 620.0
+				else:
+					f = 620.0 - (t - 0.175) * 950.0
+				ph += TAU * maxf(240.0, f) / SR
+				lp = lp * 0.72 + rng.randf_range(-1.0, 1.0) * 0.28
+				var cluck := sin(ph) * 0.55 + sin(ph * 2.0) * 0.30 + sin(ph * 3.0) * 0.15 + lp * 0.18
+				buf[i] = clampf(cluck * (e1 * 0.75 + e2 * 0.82 + e3) * 0.58, -0.85, 0.85)
+
+		"duck":
+			# Vịt kêu "quạc-quạc" khàn mũi tự nhiên
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.012, 0.045, 0.042)
+				var e2 := _syllable_env(t, 0.135, 0.012, 0.055, 0.055)
+				var f := 255.0 + sin(TAU * 34.0 * t) * 18.0 - (t * 45.0)
+				ph += TAU * maxf(160.0, f) / SR
+				var reed := sin(ph) * 0.42 + sin(ph * 2.0) * 0.28 + sin(ph * 3.0) * 0.22 + sin(ph * 5.0) * 0.12
+				buf[i] = clampf(reed * (e1 + e2 * 0.92) * 0.62, -0.85, 0.85)
+
+		"goat", "sheep":
+			# Dê "be-e-e" / Cừu "bê-ê-ê" có rung hàm tự nhiên
+			var base_f := 250.0 if species == "sheep" else 315.0
+			var vib_hz := 20.0 if species == "sheep" else 26.0
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.024, 0.14, 0.095)
+				var f := base_f - t * 65.0 + sin(TAU * vib_hz * t) * 16.0
+				ph += TAU * maxf(150.0, f) / SR
+				var nasal := sin(ph) * 0.52 + sin(ph * 2.0) * 0.30 + sin(ph * 3.0) * (0.12 if species == "sheep" else 0.20)
+				var amp_mod := 0.82 + 0.18 * sin(TAU * vib_hz * t)
+				buf[i] = clampf(nasal * env * amp_mod * 0.62, -0.85, 0.85)
+
+		"boar":
+			# Heo rừng khịt mũi + ụt ịt trầm
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.015, 0.045, 0.045)
+				var e2 := _syllable_env(t, 0.12, 0.015, 0.055, 0.065)
+				var f := 118.0 - t * 55.0 + sin(TAU * 32.0 * t) * 14.0
+				ph += TAU * maxf(65.0, f) / SR
+				lp = lp * 0.62 + rng.randf_range(-1.0, 1.0) * 0.38
+				var grunt := sin(ph) * 0.55 + sin(ph * 2.0) * 0.26 + lp * 0.34
+				buf[i] = clampf(grunt * (e1 * 0.85 + e2) * 0.68, -0.85, 0.85)
+
+		"rabbit":
+			# Thỏ chít nhẹ 2 tiếng + giậm chân sau khẽ
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.008, 0.025, 0.028)
+				var e2 := _syllable_env(t, 0.095, 0.008, 0.022, 0.032)
+				var f := 920.0 + sin(TAU * 22.0 * t) * 120.0
+				ph += TAU * f / SR
+				ph2 += TAU * 78.0 / SR
+				var thump := sin(ph2) * _syllable_env(t, 0.01, 0.004, 0.01, 0.035) * 0.28
+				buf[i] = clampf((sin(ph) * (e1 + e2 * 0.85) * 0.42 + thump), -0.80, 0.80)
+
+		"deer":
+			# Hươu sao kêu thanh vang trong rừng
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.028, 0.11, 0.10)
+				var f := lerpf(380.0, 265.0, clampf(t / 0.28, 0.0, 1.0)) + sin(TAU * 14.0 * t) * 8.0
+				ph += TAU * f / SR
+				lp = lp * 0.82 + rng.randf_range(-1.0, 1.0) * 0.18
+				var call := sin(ph) * 0.64 + sin(ph * 2.0) * 0.24 + lp * 0.10
+				buf[i] = clampf(call * env * 0.58, -0.85, 0.85)
+
+		"fox", "arctic_fox":
+			# Cáo đỏ / Cáo tuyết kêu yip linh hoạt 2 nhịp
+			var base_fx := 680.0 if species == "arctic_fox" else 520.0
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.010, 0.032, 0.042)
+				var e2 := _syllable_env(t, 0.11, 0.010, 0.028, 0.045)
+				var lt := t if t < 0.11 else (t - 0.11)
+				var f := base_fx + sin(clampf(lt / 0.07, 0.0, 1.0) * PI) * 240.0 - lt * 600.0
+				ph += TAU * maxf(260.0, f) / SR
+				lp = lp * 0.70 + rng.randf_range(-1.0, 1.0) * 0.30
+				var yip := sin(ph) * 0.58 + sin(ph * 2.0) * 0.24 + lp * 0.16
+				buf[i] = clampf(yip * (e1 + e2 * 0.85) * 0.55, -0.82, 0.82)
+
+		"mole":
+			# Chuột chũi chít + tiếng cào đất cát
+			for i in n:
+				var t := float(i) / SR
+				var ec := _syllable_env(t, 0.0, 0.008, 0.03, 0.035)
+				var es := _syllable_env(t, 0.09, 0.006, 0.025, 0.035) + _syllable_env(t, 0.16, 0.006, 0.02, 0.03)
+				ph += TAU * maxf(320.0, 790.0 - t * 900.0) / SR
+				lp = lp * 0.55 + rng.randf_range(-1.0, 1.0) * 0.45
+				buf[i] = clampf((sin(ph) * ec * 0.44 + lp * es * 0.34), -0.80, 0.80)
+
+		"tortoise":
+			# Rùa cổ đại thở khò khè trầm ấm
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.035, 0.09, 0.10)
+				ph += TAU * lerpf(96.0, 68.0, clampf(t / 0.28, 0.0, 1.0)) / SR
+				lp = lp * 0.74 + rng.randf_range(-1.0, 1.0) * 0.26
+				buf[i] = clampf((sin(ph) * 0.48 + lp * 0.36) * env * 0.62, -0.85, 0.85)
+
+		"triceratops", "stegosaurus", "ankylosaurus":
+			# Khủng long ăn cỏ khổng lồ rống trầm vang rền
+			var base_d := 72.0 if species == "ankylosaurus" else (86.0 if species == "stegosaurus" else 98.0)
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.035, 0.18, 0.14)
+				var f := lerpf(base_d, base_d * 0.72, clampf(t / 0.38, 0.0, 1.0)) + sin(TAU * 16.0 * t) * 6.0
+				ph += TAU * f / SR
+				lp = lp * 0.76 + rng.randf_range(-1.0, 1.0) * 0.24
+				var bellow := sin(ph) * 0.56 + sin(ph * 2.0) * 0.26 + sin(ph * 3.0) * 0.12 + lp * 0.20
+				buf[i] = clampf(bellow * env * 0.74, -0.90, 0.90)
+
+		"parasaur":
+			# Khủng long mào dài Parasaurolophus thổi kèn mào vang đặc trưng
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.04, 0.19, 0.14)
+				var arc := sin(clampf(t / 0.34, 0.0, 1.0) * PI)
+				var f := 210.0 + arc * 125.0 + sin(TAU * 12.0 * t) * 5.0
+				ph += TAU * f / SR
+				var horn := sin(ph) * 0.54 + sin(ph * 2.0) * 0.30 + sin(ph * 3.0) * 0.14
+				buf[i] = clampf(horn * env * 0.68, -0.88, 0.88)
+
+		"pterosaur":
+			# Dực long kêu vút cao giữa tầng không
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.02, 0.15, 0.14)
+				var f := lerpf(920.0, 480.0, clampf(t / 0.38, 0.0, 1.0)) + sin(TAU * 28.0 * t) * 26.0
+				ph += TAU * f / SR
+				lp = lp * 0.68 + rng.randf_range(-1.0, 1.0) * 0.32
+				var cry := sin(ph) * 0.52 + sin(ph * 2.0) * 0.22 + lp * 0.24
+				buf[i] = clampf(cry * env * 0.64, -0.88, 0.88)
+
+		"raptor":
+			# Raptor sủa bầy sắc + khè rít săn mồi
+			for i in n:
+				var t := float(i) / SR
+				var e_bark := _syllable_env(t, 0.0, 0.008, 0.055, 0.055)
+				var e_hiss := _syllable_env(t, 0.11, 0.015, 0.07, 0.085)
+				var f := lerpf(640.0, 310.0, clampf(t / 0.13, 0.0, 1.0)) + sin(TAU * 36.0 * t) * 24.0
+				ph += TAU * f / SR
+				lp = lp * 0.52 + rng.randf_range(-1.0, 1.0) * 0.48
+				var bark := (sin(ph) * 0.56 + sin(ph * 2.0) * 0.26) * e_bark
+				var hiss := lp * 0.45 * e_hiss
+				buf[i] = clampf((bark + hiss) * 0.68, -0.90, 0.90)
+
+		"crocodile", "polar_bear":
+			# Cá sấu rền cổ họng / Gấu bắc cực gầm trầm ngực
+			var f_hi := 94.0 if species == "polar_bear" else 82.0
+			var f_lo := 58.0 if species == "polar_bear" else 52.0
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.032, 0.18, 0.14)
+				var f := lerpf(f_hi, f_lo, clampf(t / 0.36, 0.0, 1.0)) + sin(TAU * 22.0 * t) * 9.0
+				ph += TAU * f / SR
+				lp = lp * 0.66 + rng.randf_range(-1.0, 1.0) * 0.34
+				var roar := sin(ph) * 0.54 + sin(ph * 1.5) * 0.24 + sin(ph * 2.0) * 0.14 + lp * 0.32
+				buf[i] = clampf(roar * env * 0.74, -0.90, 0.90)
+
+		"heron":
+			# Chim cò kêu khàn thanh miền sông nước
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.016, 0.09, 0.10)
+				var f := lerpf(620.0, 390.0, clampf(t / 0.26, 0.0, 1.0)) + sin(TAU * 28.0 * t) * 20.0
+				ph += TAU * f / SR
+				lp = lp * 0.65 + rng.randf_range(-1.0, 1.0) * 0.35
+				var squawk := sin(ph) * 0.50 + sin(ph * 2.0) * 0.24 + lp * 0.22
+				buf[i] = clampf(squawk * env * 0.58, -0.84, 0.84)
+
+		"monkey":
+			# Khỉ chí choé 3 nhịp tinh nghịch "chít-khẹc-khẹc"
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.008, 0.028, 0.032)
+				var e2 := _syllable_env(t, 0.10, 0.008, 0.030, 0.032)
+				var e3 := _syllable_env(t, 0.205, 0.008, 0.035, 0.045)
+				var base_m := 690.0 if t < 0.10 else (820.0 if t < 0.205 else 920.0)
+				var f := base_m + sin(TAU * 36.0 * t) * 75.0
+				ph += TAU * f / SR
+				var chat := sin(ph) * 0.62 + sin(ph * 2.0) * 0.24
+				buf[i] = clampf(chat * (e1 * 0.85 + e2 + e3 * 0.92) * 0.56, -0.85, 0.85)
+
+		"mammoth":
+			# Voi ma mút rống kèn vang dội đầy uy lực
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.032, 0.22, 0.15)
+				var rise := clampf(t / 0.14, 0.0, 1.0)
+				var fall := clampf((t - 0.16) / 0.28, 0.0, 1.0)
+				var f := lerpf(165.0, 425.0, rise) - fall * 155.0 + sin(TAU * 24.0 * t) * 14.0
+				ph += TAU * maxf(110.0, f) / SR
+				var brass := sin(ph) * 0.48 + sin(ph * 2.0) * 0.28 + sin(ph * 3.0) * 0.16 + sin(ph * 4.0) * 0.08
+				buf[i] = clampf(brass * env * 0.78, -0.92, 0.92)
+
+		"penguin":
+			# Chim cánh cụt kêu "quéc-quéc" rộn ràng
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.012, 0.05, 0.045)
+				var e2 := _syllable_env(t, 0.145, 0.012, 0.055, 0.055)
+				var f := (465.0 + t * 480.0) if t < 0.145 else (535.0 + (t - 0.145) * 420.0)
+				ph += TAU * f / SR
+				var bray := sin(ph) * 0.50 + sin(ph * 2.0) * 0.28 + sin(ph * 3.0) * 0.16
+				buf[i] = clampf(bray * (e1 + e2) * 0.56, -0.84, 0.84)
+
+		"cave_bat":
+			# Dơi hang đá phát sóng chít chít cao + vỗ cánh da
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.005, 0.015, 0.022)
+				var e2 := _syllable_env(t, 0.085, 0.005, 0.015, 0.022)
+				var e3 := _syllable_env(t, 0.17, 0.005, 0.015, 0.025)
+				var lt := fmod(t, 0.085)
+				var f := lerpf(1550.0, 960.0, clampf(lt / 0.045, 0.0, 1.0))
+				ph += TAU * f / SR
+				lp = lp * 0.78 + rng.randf_range(-1.0, 1.0) * 0.22
+				var wing := lp * _syllable_env(t, 0.03, 0.015, 0.04, 0.05) * 0.24
+				buf[i] = clampf((sin(ph) * (e1 + e2 + e3) * 0.45 + wing), -0.82, 0.82)
+
+		"seal":
+			# Hải cẩu sủa vui tai "âu-âu"
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.014, 0.055, 0.055)
+				var e2 := _syllable_env(t, 0.15, 0.014, 0.06, 0.065)
+				var lt := t if t < 0.15 else (t - 0.15)
+				var f := lerpf(355.0, 225.0, clampf(lt / 0.12, 0.0, 1.0)) + sin(TAU * 22.0 * t) * 10.0
+				ph += TAU * f / SR
+				var bark := sin(ph) * 0.56 + sin(ph * 2.0) * 0.28 + sin(ph * 3.0) * 0.10
+				buf[i] = clampf(bark * (e1 + e2 * 0.92) * 0.60, -0.85, 0.85)
+
+		"narwhal":
+			# Cá voi kỳ lân ngân tiếng sáo biển Bắc Cực + tiếng click định vị
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.045, 0.18, 0.14)
+				var f := 390.0 + sin(clampf(t / 0.36, 0.0, 1.0) * PI) * 230.0
+				ph += TAU * f / SR
+				var song := (sin(ph) * 0.72 + sin(ph * 2.0) * 0.20) * env
+				var click := 0.0
+				for ct in [0.04, 0.11, 0.18]:
+					if t >= ct and t < ct + 0.008:
+						click += sin(TAU * 1350.0 * (t - ct)) * exp(-(t - ct) / 0.003) * 0.30
+				buf[i] = clampf((song * 0.55 + click), -0.82, 0.82)
+
+		"plesiosaur":
+			# Khủng long nước Plesiosaur ngân vang dưới mặt hồ
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.05, 0.18, 0.15)
+				var f := 155.0 + sin(clampf(t / 0.38, 0.0, 1.0) * PI) * 95.0
+				ph += TAU * f / SR
+				var whale := sin(ph) * 0.65 + sin(ph * 2.0) * 0.25 + sin(ph * 3.0) * 0.08
+				buf[i] = clampf(whale * env * 0.66, -0.86, 0.86)
+
+		"koi_fish":
+			# Cá Koi đớp mồi tạo bọt nước "bloop"
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.008, 0.03, 0.055)
+				var f := lerpf(280.0, 620.0, clampf(t / 0.09, 0.0, 1.0))
+				ph += TAU * f / SR
+				lp = lp * 0.72 + rng.randf_range(-1.0, 1.0) * 0.28
+				buf[i] = clampf((sin(ph) * 0.65 + lp * 0.22) * env * 0.52, -0.80, 0.80)
+
+		"mudskipper":
+			# Cá thòi lòi kêu ộp bọt bùn vui nhộn
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.010, 0.035, 0.04)
+				var e2 := _syllable_env(t, 0.11, 0.010, 0.04, 0.05)
+				var lt := t if t < 0.11 else (t - 0.11)
+				var f := lerpf(225.0, 365.0, clampf(lt / 0.08, 0.0, 1.0))
+				ph += TAU * f / SR
+				buf[i] = clampf((sin(ph) * 0.62 + sin(ph * 2.0) * 0.24) * (e1 + e2) * 0.54, -0.82, 0.82)
+
+		"sea_turtle":
+			# Rùa biển trồi lên thở khẽ kèm sóng nước
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.03, 0.08, 0.10)
+				ph += TAU * lerpf(160.0, 115.0, clampf(t / 0.24, 0.0, 1.0)) / SR
+				lp = lp * 0.78 + rng.randf_range(-1.0, 1.0) * 0.22
+				buf[i] = clampf((sin(ph) * 0.35 + lp * 0.42) * env * 0.52, -0.80, 0.80)
+
+		"crab":
+			# Cua đá kẹp càng lách cách 2 tiếng + bọt khí
+			for i in n:
+				var t := float(i) / SR
+				var c1 := _syllable_env(t, 0.0, 0.003, 0.006, 0.016)
+				var c2 := _syllable_env(t, 0.075, 0.003, 0.006, 0.016)
+				var eb := _syllable_env(t, 0.13, 0.008, 0.02, 0.035)
+				ph += TAU * 1180.0 / SR
+				ph2 += TAU * lerpf(460.0, 740.0, clampf((t - 0.13) / 0.06, 0.0, 1.0)) / SR
+				var clack := (sin(ph) * 0.5 + sin(ph * 1.7) * 0.35) * (c1 + c2)
+				buf[i] = clampf((clack * 0.58 + sin(ph2) * eb * 0.32), -0.82, 0.82)
+
+		"glow_jelly":
+			# Sứa phát sáng ngân chuông pha lê huyền ảo
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.035, 0.09, 0.16)
+				ph += TAU * 660.0 / SR
+				ph2 += TAU * 990.0 / SR
+				var shimmer := 0.82 + 0.18 * sin(TAU * 9.0 * t)
+				buf[i] = clampf((sin(ph) * 0.58 + sin(ph2) * 0.28) * env * shimmer * 0.46, -0.80, 0.80)
+
+		"enemy_shadow":
+			# Bóng đêm rít gió u ám
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.04, 0.14, 0.14)
+				var f := lerpf(165.0, 108.0, clampf(t / 0.36, 0.0, 1.0)) + sin(TAU * 15.0 * t) * 12.0
+				ph += TAU * f / SR
+				lp = lp * 0.62 + rng.randf_range(-1.0, 1.0) * 0.38
+				buf[i] = clampf((sin(ph) * 0.40 + sin(ph * 1.48) * 0.22 + lp * 0.42) * env * 0.60, -0.85, 0.85)
+
+		_:
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.012, 0.05, 0.06)
+				ph += TAU * maxf(240.0, 520.0 - t * 650.0) / SR
+				buf[i] = clampf(sin(ph) * env * 0.50, -0.80, 0.80)
+
 	_cache[key] = _make_wav(buf)
 	return _cache[key]
 

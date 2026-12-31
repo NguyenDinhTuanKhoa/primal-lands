@@ -27,6 +27,7 @@ func _ready() -> void:
 	_sprite.texture = load("res://assets/map_portal.png")
 	_sprite.offset = Vector2(0, -24)
 	add_child(_sprite)
+	VFX.attach_sun_shadow(self, _sprite, 3.0)
 
 	var shape := CollisionShape2D.new()
 	var rect := RectangleShape2D.new()

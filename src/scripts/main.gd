@@ -23,6 +23,27 @@ func _ready() -> void:
 	_load_main_menu()
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_save_before_quit()
+
+
+## Đóng cửa sổ bằng X hoặc Alt+F4 trước đây thoát luôn mà không lưu, mất tới
+## AUTOSAVE_INTERVAL giây tiến trình. Lưu đồng bộ ngay tại đây rồi mới thoát.
+func _save_before_quit() -> void:
+	_save_current()
+	get_tree().quit()
+
+
+## Tách riêng để test được mà không cần thoát tiến trình.
+func _save_current() -> bool:
+	if is_instance_valid(current_scene) and current_scene.has_method("save_game"):
+		if bool(current_scene.call("save_game")):
+			print("[save] đã lưu trước khi thoát")
+			return true
+	return false
+
+
 func _clear_current_scene() -> void:
 	if not is_instance_valid(current_scene):
 		return

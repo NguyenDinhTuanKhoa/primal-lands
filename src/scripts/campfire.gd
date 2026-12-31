@@ -10,8 +10,10 @@ var fuel := FUEL_TIME
 var tile_pos := Vector2i.ZERO
 var _light: PointLight2D
 var _sprite: Sprite2D
+var _ground_glow: Sprite2D
 var _audio: AudioStreamPlayer2D
 var _embers: CPUParticles2D
+var _smoke: CPUParticles2D
 var _flicker_t := 0.0
 var _dead := false
 var _warned_low := false
@@ -22,13 +24,40 @@ func _ready() -> void:
 	add_to_group("interactable")
 	z_index = 2
 
-	VFX.add_drop_shadow(self, Vector2(34, 14), Vector2(0, 2))
+	VFX.add_drop_shadow(self, Vector2(44, 18), Vector2(0, 3))
+
+	# Quầng sáng ấm hắt trực tiếp xuống nền đất quanh đống lửa
+	_ground_glow = Sprite2D.new()
+	_ground_glow.name = "GroundGlow"
+	_ground_glow.texture = load("res://assets/light_soft.png")
+	_ground_glow.scale = Vector2(0.75, 0.42)
+	_ground_glow.position = Vector2(0, 4)
+	_ground_glow.z_index = -1
+	_ground_glow.modulate = Color(1.0, 0.56, 0.18, 0.24)
+	add_child(_ground_glow)
 
 	_sprite = Sprite2D.new()
 	_sprite.name = "FireSprite"
 	_sprite.texture = load("res://assets/campfire.png")
 	_sprite.offset = Vector2(0, -18)
 	add_child(_sprite)
+
+	_smoke = CPUParticles2D.new()
+	_smoke.name = "CampfireSmoke"
+	_smoke.texture = VFX.get_pixel_texture()
+	_smoke.position = Vector2(0, -26)
+	_smoke.z_index = 5
+	_smoke.amount = 10
+	_smoke.lifetime = 2.2
+	_smoke.direction = Vector2(0.28, -1.0).normalized()
+	_smoke.spread = 20.0
+	_smoke.gravity = Vector2(5, -10)
+	_smoke.initial_velocity_min = 12.0
+	_smoke.initial_velocity_max = 22.0
+	_smoke.scale_amount_min = 1.15
+	_smoke.scale_amount_max = 2.3
+	_smoke.color = Color(0.82, 0.78, 0.74, 0.26)
+	add_child(_smoke)
 
 	_embers = CPUParticles2D.new()
 	_embers.name = "Embers"
@@ -80,9 +109,15 @@ func _process(delta: float) -> void:
 
 	if _embers:
 		_embers.emitting = not GameState.low_spec
+	if _smoke:
+		_smoke.emitting = not GameState.low_spec
 	_flicker_t += delta
 	var f := 1.0 + sin(_flicker_t * 11.0) * 0.07 + sin(_flicker_t * 23.7) * 0.04
 	_light.energy = 1.25 * f
+	if _ground_glow:
+		_ground_glow.visible = not GameState.low_spec
+		var base_a := 0.34 if TimeManager.is_night else 0.16
+		_ground_glow.modulate.a = base_a * f
 	if _sprite:
 		_sprite.scale = Vector2(1.0 + sin(_flicker_t * 9.5) * 0.025, 1.0 + cos(_flicker_t * 12.0) * 0.035)
 
@@ -103,6 +138,10 @@ func _extinguish() -> void:
 	remove_from_group("interactable")
 	if _embers:
 		_embers.emitting = false
+	if _smoke:
+		_smoke.emitting = false
+	if _ground_glow:
+		_ground_glow.visible = false
 	if _light:
 		var tw := create_tween()
 		tw.tween_property(_light, "energy", 0.0, 1.2)

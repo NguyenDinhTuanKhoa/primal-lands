@@ -22,6 +22,7 @@ func _ready() -> void:
 	_sprite.texture = load("res://assets/shipwreck.png")
 	_sprite.offset = Vector2(0, -18)
 	add_child(_sprite)
+	VFX.attach_sun_shadow(self, _sprite, 4.0)
 
 	var shape := CollisionShape2D.new()
 	var rect := RectangleShape2D.new()

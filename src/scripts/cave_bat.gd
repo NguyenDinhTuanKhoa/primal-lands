@@ -20,8 +20,7 @@ func _ready() -> void:
 	collision_mask = 8         # bay qua mỏ đá/quặng (1), chỉ bị tường/rào (8) chặn
 	z_index = 4
 	if _sprite:
-		_sprite.texture = load("res://assets/cave_bat.png")
-		_sprite.offset = Vector2(0, -18)
+		_apply_enemy_sheet("cave_bat", Vector2(0, -18))
 
 
 func _physics_process(delta: float) -> void:
@@ -32,6 +31,8 @@ func _physics_process(delta: float) -> void:
 	_hit_flash = maxf(0.0, _hit_flash - delta)
 	if _sprite:
 		_sprite.modulate = Color(2.2, 1.4, 1.4) if _hit_flash > 0.0 else Color.WHITE
+	if _sun_shadow and _sprite:
+		VFX.sync_sun_shadow(_sun_shadow, _sprite)
 
 	if _is_remote_client():
 		if _net_target_pos != Vector2.ZERO:
@@ -41,7 +42,9 @@ func _physics_process(delta: float) -> void:
 	var target := _nearest_target()
 	var dir := Vector2.ZERO
 	var spd := BAT_SPEED
+	var aggro_now := false
 	if target != null and global_position.distance_to(target.global_position) < BAT_AGGRO:
+		aggro_now = true
 		var to_t := target.global_position - global_position
 		if to_t.length() > ATTACK_RANGE * 0.85:
 			dir = to_t.normalized()
@@ -57,16 +60,19 @@ func _physics_process(delta: float) -> void:
 		spd = 42.0
 
 	_knockback = _knockback.lerp(Vector2.ZERO, clampf(delta * 8.0, 0.0, 1.0))
-	velocity = dir * spd + _knockback
+	velocity = velocity.lerp(dir * spd + _knockback, clampf(delta * 9.0, 0.0, 1.0))
 	move_and_slide()
 
-	if absf(dir.x) > 0.05 and _sprite:
-		_sprite.flip_h = dir.x > 0
+	if absf(velocity.x) > 8.0 and _sprite:
+		_sprite.flip_h = velocity.x > 0.0
 
-	_walk_t += delta * 22.0
+	_walk_t += delta * 18.0
 	if _sprite:
-		_sprite.position.y = sin(_walk_t) * 4.0
-		_sprite.scale.y = 0.88 + 0.16 * absf(sin(_walk_t))
+		_sprite.position.y = sin(_walk_t * 0.85) * 3.6
+		_sprite.scale.y = 0.92 + 0.10 * absf(sin(_walk_t * 0.85))
+		if _sprite.hframes > 1:
+			_sprite.frame = int(_walk_t * 0.65) % _sprite.hframes
+	_tick_enemy_voice(delta, aggro_now, 0.95, 1.15)
 
 
 func _bat_bite(target: Node2D) -> void:

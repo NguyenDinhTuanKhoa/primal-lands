@@ -8,6 +8,7 @@ var tile_pos := Vector2i.ZERO
 var _sprite: Sprite2D
 var _deco_pigeons: Array[Sprite2D] = []
 var _hop_t := 0.0
+var _coo_timer := 4.5
 
 
 func _ready() -> void:
@@ -23,6 +24,7 @@ func _ready() -> void:
 	_sprite.texture = load("res://assets/village_fountain.png")
 	_sprite.offset = Vector2(0, -16)
 	add_child(_sprite)
+	VFX.attach_sun_shadow(self, _sprite, 3.0)
 
 	var shape := CollisionShape2D.new()
 	var circle := CircleShape2D.new()
@@ -43,12 +45,17 @@ func _ready() -> void:
 	add_child(lbl)
 
 	# Đàn bồ câu trắng đậu quanh đài phun nước tạo sức sống cho Làng Bồ Câu
-	if ResourceLoader.exists("res://assets/pigeon.png"):
-		var ptex := load("res://assets/pigeon.png") as Texture2D
+	var use_sheet := ResourceLoader.exists("res://assets/pigeon_sheet.png")
+	var ppath := "res://assets/pigeon_sheet.png" if use_sheet else "res://assets/pigeon.png"
+	if ResourceLoader.exists(ppath):
+		var ptex := load(ppath) as Texture2D
 		var offsets := [Vector2(-34, 16), Vector2(36, 14), Vector2(-18, -28)]
 		for i in offsets.size():
 			var pg := Sprite2D.new()
 			pg.texture = ptex
+			if use_sheet:
+				pg.hframes = 4
+				pg.frame = i % 4
 			pg.position = offsets[i]
 			pg.flip_h = (i == 0)
 			pg.scale = Vector2(0.85, 0.85)
@@ -57,13 +64,22 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if GameState.active:
+		_coo_timer -= delta
+		if _coo_timer <= 0.0:
+			_coo_timer = randf_range(6.5, 11.5)
+			if not TimeManager.is_night:
+				AudioManager.play_creature_call("pigeon", global_position, randf_range(0.95, 1.08), -6.0)
 	if GameState.low_spec or _deco_pigeons.is_empty():
 		return
 	_hop_t += delta * 4.2
 	for i in _deco_pigeons.size():
 		var pg := _deco_pigeons[i]
-		var bob := absf(sin(_hop_t + float(i) * 2.1))
-		pg.offset.y = -bob * 3.0 if bob > 0.65 else 0.0
+		var phase := _hop_t + float(i) * 2.1
+		var bob := absf(sin(phase))
+		pg.offset.y = -bob * 2.8 if bob > 0.65 else 0.0
+		if pg.hframes > 1:
+			pg.frame = int(phase * 1.1) % pg.hframes if bob > 0.55 else 0
 
 
 func get_prompt() -> String:

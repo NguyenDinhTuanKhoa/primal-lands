@@ -127,6 +127,7 @@ func _ready() -> void:
 	var c_cells_on: int = c_disp.get_child(0).get_used_cells().size()
 	_check(c_cells_off > 300 and c_cells_on > 300, "Bật/tắt F3 giữa trận không bao giờ làm mất nền đất", "off=%d on=%d" % [c_cells_off, c_cells_on])
 	GameState.low_spec = false
+	GameState.save_settings()
 
 	# --- 4. Kiểm tra Snapshot khi Client vào sau ---
 	print("\n[2] Đồng bộ Snapshot & Nhân vật 2 người chơi khi Client vào sau (có trễ 5 frame load scene)")

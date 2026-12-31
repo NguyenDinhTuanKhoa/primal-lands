@@ -30,6 +30,8 @@ var tile_pos := Vector2i.ZERO
 var _sprite: Sprite2D
 var _shape: CollisionShape2D
 var _tween: Tween
+var _drop_shadow: Sprite2D
+var _sun_shadow: Sprite2D
 
 # Dùng chung 4 bản ShaderMaterial tĩnh cho toàn bộ rừng -> Godot gom hàng trăm cây vào 4 draw call thay vì 200 draw call!
 static var _wind_mats_wood: Array[ShaderMaterial] = []
@@ -66,7 +68,19 @@ func _ready() -> void:
 		if leafy and not GameState.low_spec:
 			_sprite.material = _shared_wind_mat(item_id == "wood", tile_pos.x * 3 + tile_pos.y)
 	if not GameState.low_spec:
-		VFX.add_drop_shadow(self, Vector2(38, 15) if item_id == "wood" else Vector2(28, 12), Vector2(0, 3))
+		_drop_shadow = VFX.add_drop_shadow(self, Vector2(40, 16) if item_id == "wood" else Vector2(28, 12), Vector2(0, 3))
+	if _sprite:
+		var sw_idx := (tile_pos.x * 3 + tile_pos.y) if leafy else -1
+		var sw_amp := (2.4 if item_id == "wood" else 1.5) if leafy else 0.0
+		_sun_shadow = VFX.attach_sun_shadow(self, _sprite, 3.0, sw_idx, sw_amp)
+	GameState.low_spec_changed.connect(_on_low_spec_changed)
+
+
+func _on_low_spec_changed(enabled: bool) -> void:
+	if _sun_shadow:
+		_sun_shadow.visible = not enabled and (_sprite != null and _sprite.visible)
+	if _drop_shadow:
+		_drop_shadow.visible = not enabled
 
 
 func hit(damage: int, from_position: Vector2) -> void:
@@ -96,6 +110,12 @@ func _play_hit_feedback(from_position: Vector2) -> void:
 	elif item_id == "berry" or item_id == "mushroom" or item_id == "seed":
 		chip_color = Color("4a9b4e")
 	VFX.spawn_burst(get_parent(), global_position + Vector2(0, -16), chip_color, 6, 75.0, 0.75, 190.0)
+	if leafy:
+		var lcol := Color("9be3f5") if display_name.find("Tuyết") != -1 else (Color("3e8554") if display_name.find("Đước") != -1 else Color("52b788"))
+		VFX.spawn_falling_leaves(get_parent(), global_position + Vector2(0, -34 if item_id == "wood" else -16), lcol, 5 if item_id == "wood" else 3)
+	elif item_id in ["stone", "iron_ore", "ice_crystal"]:
+		var scol := Color("a8ecff") if item_id == "ice_crystal" else Color("ffd166")
+		VFX.spawn_sparks(get_parent(), global_position + Vector2(0, -14), scol, 7)
 
 	if _tween and _tween.is_valid():
 		_tween.kill()
@@ -109,6 +129,10 @@ func _play_hit_feedback(from_position: Vector2) -> void:
 func _deplete() -> void:
 	depleted = true
 	remove_from_group("interactable")
+	if item_id == "wood":
+		GameState.trees_chopped += 1
+	elif item_id in ["stone", "iron_ore", "ice_crystal"]:
+		GameState.stones_mined += 1
 
 	# báo cho hệ thống sinh thế giới biết ô này đã cạn (để không sinh lại)
 	var world := get_tree().get_first_node_in_group("world")
@@ -131,6 +155,10 @@ func _deplete() -> void:
 		_sprite.flip_h = false
 		_sprite.position = Vector2.ZERO
 		_sprite.offset = Vector2(0, -14)
+		if _sun_shadow:
+			VFX.set_sun_shadow_static(_sun_shadow)
+			VFX.sync_sun_shadow(_sun_shadow, _sprite)
+		VFX.spawn_burst(get_parent(), global_position + Vector2(0, -4), Color(0.62, 0.50, 0.36, 0.65), 8, 55.0, 0.9, 90.0)
 		if _shape:
 			_shape.set_deferred("disabled", true)
 		return

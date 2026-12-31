@@ -11,6 +11,7 @@ var hp := MAX_HP
 var tile_pos := Vector2i.ZERO
 
 var _sprite: Sprite2D
+var _sun_shadow: Sprite2D
 var _win_light: PointLight2D
 var _shake: Tween
 var _broken := false
@@ -36,6 +37,7 @@ func _build_visual() -> void:
 	_sprite = Sprite2D.new()
 	_sprite.offset = Vector2(0, -12)
 	add_child(_sprite)
+	_sun_shadow = VFX.attach_sun_shadow(self, _sprite, 2.0)
 	_apply_mask(0)
 
 
@@ -70,46 +72,80 @@ static func _wall_texture(mask: int) -> Texture2D:
 	var s_conn := (mask & 4) != 0
 	var w_conn := (mask & 8) != 0
 
+	var c_out := Color("1e1410")
 	var c_border := Color("4e3219")
 	var c_roof := Color("b88552")
-	var c_roof_hi := Color("caa06e")
+	var c_roof_hi := Color("d1a573")
+	var c_roof_sh := Color("9c6d3e")
 	var c_front := Color("8b5d33")
-	var c_seam := Color("694524")
+	var c_front_hi := Color("a16f40")
+	var c_seam := Color("5c3b1e")
 
 	for x in 64:
 		for y in 76:
 			if y < 24:
-				var b_top := (y < 2 and not n_conn)
-				var b_bot := (y >= 22 and not s_conn)
-				var b_left := (x < 2 and not w_conn)
-				var b_right := (x >= 62 and not e_conn)
-				if b_top or b_bot or b_left or b_right:
+				var out_top := (y == 0 and not n_conn)
+				var out_bot := (y == 23 and not s_conn)
+				var out_left := (x == 0 and not w_conn)
+				var out_right := (x == 63 and not e_conn)
+				var b_top := (y == 1 and not n_conn)
+				var b_bot := (y == 22 and not s_conn)
+				var b_left := (x == 1 and not w_conn)
+				var b_right := (x == 62 and not e_conn)
+				if out_top or out_bot or out_left or out_right:
+					img.set_pixel(x, y, c_out)
+				elif b_top or b_bot or b_left or b_right:
 					img.set_pixel(x, y, c_border)
-				elif y == 3 and not n_conn:
+				elif y <= 4 and not n_conn:
 					img.set_pixel(x, y, c_roof_hi)
+				elif y % 8 == 0 or (x + (y / 8) * 16) % 32 == 0:
+					img.set_pixel(x, y, c_roof_sh)
 				else:
 					img.set_pixel(x, y, c_roof)
 			else:
 				if s_conn:
 					# Nối thẳng xuống tường phía Nam -> kéo dài nóc liền mạch
-					var b_left := (x < 2 and not w_conn)
-					var b_right := (x >= 62 and not e_conn)
-					img.set_pixel(x, y, c_border if (b_left or b_right) else c_roof)
+					var out_left := (x == 0 and not w_conn)
+					var out_right := (x == 63 and not e_conn)
+					var b_left := (x == 1 and not w_conn)
+					var b_right := (x == 62 and not e_conn)
+					if out_left or out_right:
+						img.set_pixel(x, y, c_out)
+					elif b_left or b_right:
+						img.set_pixel(x, y, c_border)
+					elif y % 8 == 0:
+						img.set_pixel(x, y, c_roof_sh)
+					else:
+						img.set_pixel(x, y, c_roof)
 				else:
-					var b_left := (x == 0 and not w_conn)
-					var b_right := (x == 63 and not e_conn)
-					var plank := (x % 16 == 0 or y == 75 or b_left or b_right)
-					var col := c_seam if plank else c_front
-					if y > 68:
-						col = col.darkened(0.18)
+					var out_left := (x == 0 and not w_conn)
+					var out_right := (x == 63 and not e_conn)
+					var out_bot := (y == 75)
+					if out_left or out_right or out_bot:
+						img.set_pixel(x, y, c_out)
+						continue
+					var plank := (x % 16 == 0 or y == 74)
+					var hi_edge := (x % 16 == 1 and y > 25 and y < 70)
+					var col := c_seam if plank else (c_front_hi if hi_edge else c_front)
+					if y == 24 or y == 25:
+						col = col.darkened(0.24) # bóng đổ ngay dưới mái
+					elif y > 69:
+						col = col.darkened(0.22) # chân tường đậm nền
 					img.set_pixel(x, y, col)
 
-	# Vẽ ô cửa sổ gỗ ấm áp cho vách ngang (Đông + Tây, không nối Nam)
+	# Vẽ ô cửa sổ gỗ ấm áp có bệ cửa cho vách ngang (Đông + Tây, không nối Nam)
 	if e_conn and w_conn and not s_conn:
-		for x in range(20, 44):
-			for y in range(36, 56):
-				var frame := (x < 23 or x >= 41 or y < 39 or y >= 53 or x == 31 or x == 32 or y == 45)
-				img.set_pixel(x, y, Color("4e3219") if frame else Color("ffd97d"))
+		for x in range(18, 46):
+			for y in range(34, 58):
+				var outer := (x == 18 or x == 45 or y == 34 or y == 57)
+				if outer:
+					img.set_pixel(x, y, c_out)
+				elif y >= 54:
+					img.set_pixel(x, y, c_roof_hi if y == 54 else c_border)
+				elif x < 22 or x >= 42 or y < 38 or x == 31 or x == 32 or y == 45:
+					img.set_pixel(x, y, c_border)
+				else:
+					img.set_pixel(x, y, Color("fff2bd") if (y < 43 and x < 31) else Color("ffd97d"))
 
 	var tex := ImageTexture.create_from_image(img)
 	_wall_cache[mask] = tex
@@ -122,6 +158,7 @@ func _apply_mask(mask: int) -> void:
 	_conn_mask = mask
 	if _sprite:
 		_sprite.texture = _wall_texture(mask)
+		VFX.sync_sun_shadow(_sun_shadow, _sprite)
 	_refresh_window_light()
 
 

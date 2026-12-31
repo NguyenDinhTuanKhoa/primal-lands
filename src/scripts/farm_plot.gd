@@ -99,15 +99,15 @@ func _refresh_visual() -> void:
 		State.GROWING:
 			_crop.visible = true
 			_crop.texture = _tex_sprout
-			_crop.offset = Vector2(0, -8)
+			_crop.offset = Vector2(0, -10)
 			# mầm nhỏ lúc mới gieo, lớn dần tới khi chín
 			var t := clampf(growth / GROW_TIME, 0.0, 1.0)
-			var s := lerpf(0.55, 1.0, t)
+			var s := lerpf(0.65, 1.0, t)
 			_crop.scale = Vector2(s, s)
 		State.RIPE:
 			_crop.visible = true
 			_crop.texture = _tex_ripe
-			_crop.offset = Vector2(0, -12)
+			_crop.offset = Vector2(0, -14)
 			_crop.scale = Vector2.ONE
 			_start_pulse()
 

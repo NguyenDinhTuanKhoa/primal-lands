@@ -344,6 +344,8 @@ func _on_scan_pressed() -> void:
 	_scanning = true
 	_scan_btn.disabled = true
 	_set_status("Đang dò phòng trong LAN...", C_GOLD)
+	# Trước đây nút chỉ xám im lặng gần 2 giây, người chơi tưởng bấm hụt.
+	_spin_scan_button()
 
 	var hosts: Array = await NetworkManager.scan_lan_hosts(1.8)
 
@@ -351,6 +353,7 @@ func _on_scan_pressed() -> void:
 	if not is_inside_tree():
 		return
 	_scan_btn.disabled = false
+	_scan_btn.text = "Tìm phòng trong LAN"
 
 	for c in _room_list.get_children():
 		c.queue_free()
@@ -372,6 +375,16 @@ func _on_scan_pressed() -> void:
 		_room_list.add_child(btn)
 
 	_set_status("Thấy %d địa chỉ — bấm dòng nào vào được thì dùng." % hosts.size(), C_OK)
+
+
+## Nhấp nháy chữ trên nút quét để có phản hồi thị giác trong lúc chờ UDP.
+func _spin_scan_button() -> void:
+	var frames := ["Đang quét", "Đang quét.", "Đang quét..", "Đang quét..."]
+	var i := 0
+	while _scanning and is_inside_tree() and is_instance_valid(_scan_btn):
+		_scan_btn.text = frames[i % frames.size()]
+		i += 1
+		await get_tree().create_timer(0.25).timeout
 
 
 func _join_room(ip: String, port: int) -> void:

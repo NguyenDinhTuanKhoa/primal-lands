@@ -3,9 +3,14 @@ extends Node
 
 @export var default_pool_size: int = 16
 
+const SPATIAL_MAX_DISTANCE := 480.0
+const SPATIAL_ATTENUATION := 1.68
+const SPATIAL_PANNING := 1.15
+
 # Trạng thái Pool âm thanh
 var _available_sfx_players: Array[AudioStreamPlayer] = []
 var _available_sfx_2d_players: Array[AudioStreamPlayer2D] = []
+var _last_call_msec: Dictionary = {}
 
 # Music Player
 var _music_player: AudioStreamPlayer
@@ -28,11 +33,17 @@ func _setup_audio_pools() -> void:
 	# Khởi tạo Pool cho 2D Spatial SFX
 	for i in default_pool_size:
 		var p2d := AudioStreamPlayer2D.new()
-		p2d.bus = "SFX"
-		p2d.max_distance = 600.0 # Khoảng cách tối đa nghe được tiếng trong Top-down
+		_configure_2d_player(p2d)
 		p2d.finished.connect(_on_sfx_2d_finished.bind(p2d))
 		add_child(p2d)
 		_available_sfx_2d_players.append(p2d)
+
+
+func _configure_2d_player(p2d: AudioStreamPlayer2D) -> void:
+	p2d.bus = "SFX"
+	p2d.max_distance = SPATIAL_MAX_DISTANCE
+	p2d.attenuation = SPATIAL_ATTENUATION
+	p2d.panning_strength = SPATIAL_PANNING
 
 func _setup_music_player() -> void:
 	_music_player = AudioStreamPlayer.new()
@@ -65,6 +76,24 @@ func play_sfx_2d(stream: AudioStream, global_pos: Vector2, pitch_scale: float = 
 	player.pitch_scale = pitch_scale
 	player.volume_db = volume_db
 	player.play()
+
+
+## Phát tiếng kêu sinh vật theo không gian 2D (lại gần nghe rõ, đi xa nhỏ dần & tự tắt ngoài tầm nghe).
+func play_creature_call(species: String, global_pos: Vector2, pitch_scale: float = 1.0, base_volume_db: float = -3.5) -> bool:
+	var now := Time.get_ticks_msec()
+	if now - int(_last_call_msec.get(species, -9999)) < 420:
+		return false
+	var lp := get_tree().get_first_node_in_group("local_player") as Node2D
+	if lp == null:
+		lp = get_tree().get_first_node_in_group("player") as Node2D
+	if lp != null and lp.global_position.distance_squared_to(global_pos) > SPATIAL_MAX_DISTANCE * SPATIAL_MAX_DISTANCE:
+		return false
+	var stream: AudioStream = ProceduralAudio.sfx_boss_roar() if species == "boss_rex" else ProceduralAudio.sfx_animal(species)
+	if stream == null:
+		return false
+	_last_call_msec[species] = now
+	play_sfx_2d(stream, global_pos, pitch_scale, base_volume_db)
+	return true
 
 func play_music(stream: AudioStream, crossfade_time: float = 1.0) -> void:
 	if not stream:
@@ -114,7 +143,7 @@ func _on_sfx_finished(player: AudioStreamPlayer) -> void:
 func _get_available_sfx_2d_player() -> AudioStreamPlayer2D:
 	if _available_sfx_2d_players.is_empty():
 		var p2d := AudioStreamPlayer2D.new()
-		p2d.bus = "SFX"
+		_configure_2d_player(p2d)
 		p2d.finished.connect(_on_sfx_2d_finished.bind(p2d))
 		add_child(p2d)
 		return p2d

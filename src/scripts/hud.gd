@@ -24,6 +24,9 @@ Q  —  ăn món no nhất                    Shift  —  chạy
 Dựng hàng rào, đất trồng và máng ăn để không phải đi xa kiếm ăn."""
 
 var _root: Control
+var _stats_panel: Control
+var _info_panel: Control
+var _hotbar_bar: Control
 var _bars := {}
 var _hotbar_slots := {}
 var _objective_label: Label
@@ -31,6 +34,9 @@ var _zone_label: Label
 var _status_label: Label
 var _day_label: Label
 var _clock_label: Label
+var _info_details: VBoxContainer
+var _info_toggle_btn: Button
+var _info_expanded := false
 var _toast_box: VBoxContainer
 var _hint_label: Label
 var _interact_label: Label
@@ -47,14 +53,34 @@ var _story_tween: Tween
 
 var _craft_panel: PanelContainer
 var _craft_list: VBoxContainer
+var _craft_scroll: ScrollContainer
+var _craft_search: LineEdit
+var _craft_affordable_btn: Button
+var _craft_affordable_only := false
 var _craft_tab := "all"
 var _craft_tab_btns := {}
 var _chat_log: VBoxContainer
 var _chat_input: LineEdit
 var _inv_panel: PanelContainer
 var _inv_grid: GridContainer
+var _inv_count_label: Label
+var _inv_sort_btn: Button
+var _inv_sort_by_qty := false
+var _selected_inv_item := ""
+var _inv_detail_icon: TextureRect
+var _inv_detail_name: Label
+var _inv_detail_desc: Label
+var _inv_use_btn: Button
+var _inv_drop1_btn: Button
+var _inv_drop_all_btn: Button
 var _world_map_panel: PanelContainer
 var _world_map_list: VBoxContainer
+var _world_map_scroll: ScrollContainer
+var _world_map_canvas: Control
+var _world_map_pins: Control
+var _world_map_caption: Label
+var _world_map_mode_btn: Button
+var _world_map_list_mode := false
 var _world_map_open := false
 var _chest_panel: PanelContainer
 var _chest_bag_grid: GridContainer
@@ -62,8 +88,14 @@ var _chest_box_grid: GridContainer
 var _active_chest: Node = null
 var _pause_panel: Control
 var _low_spec_btn: Button
+var _fullscreen_btn: Button
+var _music_vol_label: Label
+var _music_vol_slider: HSlider
+var _sfx_vol_label: Label
+var _sfx_vol_slider: HSlider
 var _intro_panel: Control
 var _death_panel: Control
+var _death_stats_label: Label
 var _win_panel: Control
 var _win_title_label: Label
 var _win_body_label: Label
@@ -106,6 +138,24 @@ func _unhandled_input(event: InputEvent) -> void:
 				_close_chat()
 				get_viewport().set_input_as_handled()
 			return
+		if _craft_search and _craft_search.has_focus():
+			if event.keycode == KEY_ESCAPE:
+				_craft_search.release_focus()
+				get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_F11:
+			GameState.toggle_fullscreen()
+			_refresh_pause_settings()
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("pause"):
+			_handle_pause_key()
+			get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_X and _inv_open and _selected_inv_item != "":
+			_drop_selected_inv_item(1)
+			get_viewport().set_input_as_handled()
+			return
 		if (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER) and GameState.active and not _paused and not _craft_open and not _inv_open:
 			_open_chat()
 			get_viewport().set_input_as_handled()
@@ -118,10 +168,26 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_G and GameState.active and not _paused:
 			_toggle_world_map()
 			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_O and GameState.active and not _paused and not _craft_open and not _inv_open:
+			_toggle_info_expanded()
+			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_F3:
 			GameState.toggle_low_spec()
 			_refresh_low_spec_btn()
 			get_viewport().set_input_as_handled()
+
+
+## Mất focus (Alt-Tab, bấm sang cửa sổ khác) -> tự tạm dừng. Nếu không,
+## thân nhiệt vẫn tụt và đêm vẫn trôi trong lúc người chơi không nhìn màn hình.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if not is_node_ready():
+			return
+		if not GameState.active or _paused or GameState.is_dead or GameState.has_won:
+			return
+		if _intro_panel and _intro_panel.visible:
+			return
+		_toggle_pause()
 
 
 func _process(delta: float) -> void:
@@ -192,6 +258,7 @@ func _build() -> void:
 
 func _build_stats() -> void:
 	var panel := PanelContainer.new()
+	_stats_panel = panel
 	panel.position = Vector2(14, 14)
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -214,7 +281,7 @@ func _build_stats() -> void:
 
 	_bars["health"] = _make_bar(box, "MÁU", Color("d84a4a"))
 	_bars["hunger"] = _make_bar(box, "ĐÓI", Color("e0913c"))
-	_bars["warmth"] = _make_bar(box, "ẤM", Color("59b6e0"))
+	_bars["warmth"] = _make_bar(box, "ẤM", Color("ffb347"))
 
 
 func _make_bar(parent: Control, title: String, color: Color) -> ProgressBar:
@@ -292,66 +359,115 @@ func _update_vignette() -> void:
 
 func _build_info() -> void:
 	var panel := PanelContainer.new()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	panel.position = Vector2(-240, 10)
-	panel.custom_minimum_size = Vector2(480, 0)
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info_panel = panel
+	# B2: Banner thu gọn mặc định 1 dòng (rộng <= 40% màn hình 1280, cách mép trên 8px, cao <= 48px)
+	panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	panel.offset_left = -228
+	panel.offset_right = 228
+	panel.offset_top = 8
+	panel.custom_minimum_size = Vector2(456, 0)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	panel.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			_toggle_info_expanded()
+	)
 
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.06, 0.08, 0.62)
+	sb.bg_color = Color(0.05, 0.06, 0.08, 0.80)
 	sb.set_corner_radius_all(8)
-	sb.content_margin_left = 14
-	sb.content_margin_right = 14
-	sb.content_margin_top = 6
-	sb.content_margin_bottom = 8
+	sb.set_border_width_all(1)
+	sb.border_color = Color(0.55, 0.45, 0.28, 0.55)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
 	panel.add_theme_stylebox_override("panel", sb)
 	_root.add_child(panel)
 
 	var box := VBoxContainer.new()
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.add_theme_constant_override("separation", 2)
+	box.add_theme_constant_override("separation", 4)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(box)
 
-	_day_label = _label("NGÀY 1", 20, C_GOLD)
-	_day_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_day_label.add_theme_constant_override("outline_size", 5)
+	var top_row := HBoxContainer.new()
+	top_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	top_row.add_theme_constant_override("separation", 7)
+	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(top_row)
+
+	_day_label = _label("NGÀY 1", 14, C_GOLD)
+	_day_label.add_theme_constant_override("outline_size", 4)
 	_day_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	box.add_child(_day_label)
+	top_row.add_child(_day_label)
+
+	top_row.add_child(_label("·", 13, C_DIM))
 
 	_clock_label = _label("06:00", 13, C_DIM)
-	_clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_clock_label.add_theme_constant_override("outline_size", 4)
 	_clock_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	box.add_child(_clock_label)
+	top_row.add_child(_clock_label)
 
-	_zone_label = _label("📍 Làng Bồ Câu (Map Chính)", 14, Color("8ee88e"))
-	_zone_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_zone_label.add_theme_constant_override("outline_size", 5)
+	top_row.add_child(_label("·", 13, C_DIM))
+
+	_zone_label = _label("📍 Làng Bồ Câu", 13, Color("8ee88e"))
+	_zone_label.add_theme_constant_override("outline_size", 4)
 	_zone_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.92))
-	box.add_child(_zone_label)
+	top_row.add_child(_zone_label)
+
+	_info_toggle_btn = Button.new()
+	_info_toggle_btn.text = "▸ Mục tiêu"
+	_info_toggle_btn.flat = true
+	_info_toggle_btn.focus_mode = Control.FOCUS_NONE
+	_info_toggle_btn.custom_minimum_size = Vector2(0, 22)
+	_info_toggle_btn.add_theme_font_size_override("font_size", 12)
+	_info_toggle_btn.add_theme_color_override("font_color", C_GOLD)
+	_info_toggle_btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	_info_toggle_btn.pressed.connect(_toggle_info_expanded)
+	top_row.add_child(_info_toggle_btn)
+
+	_info_details = VBoxContainer.new()
+	_info_details.alignment = BoxContainer.ALIGNMENT_CENTER
+	_info_details.add_theme_constant_override("separation", 3)
+	_info_details.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info_details.visible = false
+	box.add_child(_info_details)
+
+	var sep := HSeparator.new()
+	sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info_details.add_child(sep)
+
+	_objective_label = _label("", 14, C_TEXT)
+	_objective_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_objective_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_objective_label.add_theme_constant_override("outline_size", 4)
+	_objective_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	_objective_label.custom_minimum_size = Vector2(432, 0)
+	_info_details.add_child(_objective_label)
 
 	_status_label = _label("", 12, Color("8ce0ff"))
 	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_status_label.add_theme_constant_override("outline_size", 4)
 	_status_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	_status_label.visible = false
-	box.add_child(_status_label)
+	_info_details.add_child(_status_label)
 
-	_objective_label = _label("", 16, C_TEXT)
-	_objective_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_objective_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_objective_label.add_theme_constant_override("outline_size", 5)
-	_objective_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	_objective_label.custom_minimum_size = Vector2(480, 0)
-	box.add_child(_objective_label)
+
+func _toggle_info_expanded() -> void:
+	_info_expanded = not _info_expanded
+	if _info_details:
+		_info_details.visible = _info_expanded
+	if _info_toggle_btn:
+		_info_toggle_btn.text = "▾ Thu gọn" if _info_expanded else "▸ Mục tiêu"
+	if _boss_panel:
+		_boss_panel.position.y = 128.0 if _info_expanded else 54.0
 
 
 func _build_boss_bar() -> void:
 	_boss_panel = PanelContainer.new()
 	_boss_panel.name = "BossHealthPanel"
 	_boss_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_boss_panel.position = Vector2(-210, 96)
+	_boss_panel.position = Vector2(-210, 54)
 	_boss_panel.custom_minimum_size = Vector2(420, 0)
 	_boss_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_boss_panel.visible = false
@@ -468,6 +584,7 @@ func _update_boss_bar() -> void:
 func _build_hotbar() -> void:
 	# tự canh giữa theo số ô -> thêm/bớt vật phẩm không phải sửa offset tay
 	var bar := HBoxContainer.new()
+	_hotbar_bar = bar
 	bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	bar.offset_top = -90
 	bar.offset_bottom = -90 + 54
@@ -631,7 +748,7 @@ func _on_chat_received(sender: String, text: String) -> void:
 
 
 func _build_hint() -> void:
-	_hint_label = _label("Chuột/E đánh·phá  ·  Chuột phải đặt khối  ·  G đổi Map  ·  R cưỡi thú  ·  Enter chat  ·  Tab túi  ·  C chế tạo", 14, C_TEXT)
+	_hint_label = _label("E đánh·phá  ·  Chuột phải đặt khối  ·  B đổi khối xây  ·  G bản đồ  ·  Tab túi  ·  C chế tạo  ·  ESC tạm dừng", 15, C_TEXT)
 	_hint_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	_hint_label.position = Vector2(-460, -34)
 	_hint_label.custom_minimum_size = Vector2(920, 0)
@@ -666,8 +783,14 @@ func _set_bar(key: String, value: float, max_value: float) -> void:
 	if bar:
 		bar.max_value = max_value
 		bar.value = value
+		var ratio := clampf(value / maxf(1.0, max_value), 0.0, 1.0)
+		# B1: thanh ẤM đổi màu theo thang nhiệt (đầy cam ấm #ffb347 -> vơi đỏ #ff5a3c)
+		if key == "warmth":
+			var fill_sb := bar.get_theme_stylebox("fill") as StyleBoxFlat
+			if fill_sb:
+				fill_sb.bg_color = Color("ff5a3c").lerp(Color("ffb347"), ratio)
 		# nhấp nháy khi nguy hiểm
-		var critical := value / max_value < 0.25
+		var critical := ratio < 0.25
 		bar.modulate.a = 0.55 if (critical and fmod(Time.get_ticks_msec() / 400.0, 2.0) < 1.0) else 1.0
 
 
@@ -724,6 +847,8 @@ func _refresh_objective() -> void:
 		var obj := GameState.get_objective()
 		if _objective_label.text != obj:
 			_objective_label.text = obj
+		if _info_panel:
+			_info_panel.tooltip_text = obj
 
 
 func _refresh_zone_banner() -> void:
@@ -739,51 +864,114 @@ func _refresh_zone_banner() -> void:
 		return
 	var p: Node2D = raw_p
 	var zid := ZoneDB.zone_at_world_pos(p.global_position)
-	var txt := "📍 %s  ·  [G] Bản đồ 7 Vùng" % ZoneDB.zone_name(zid)
+	var cfg: Dictionary = ZoneDB.ZONES.get(zid, ZoneDB.ZONES["pigeon_village"])
+	var txt := "📍 %s [G]" % String(cfg.get("short", ZoneDB.zone_name(zid)))
 	if _zone_label.text != txt:
 		_zone_label.text = txt
 		_zone_label.add_theme_color_override("font_color", ZoneDB.zone_color(zid))
+
+
+const WORLD_MAP_PINS := {
+	"pigeon_village": Vector2(280, 200),
+	"forest_map": Vector2(108, 88),
+	"mine_map": Vector2(280, 66),
+	"dino_map": Vector2(452, 88),
+	"ruins_map": Vector2(474, 212),
+	"mangrove_map": Vector2(122, 314),
+	"ice_age_map": Vector2(434, 318),
+}
 
 
 func _build_world_map_panel() -> void:
 	_world_map_panel = PanelContainer.new()
 	_world_map_panel.name = "WorldMapPanel"
 	_world_map_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_world_map_panel.position = Vector2(-295, -260)
-	_world_map_panel.custom_minimum_size = Vector2(590, 520)
+	_world_map_panel.position = Vector2(-298, -276)
+	_world_map_panel.custom_minimum_size = Vector2(596, 552)
 	_world_map_panel.add_theme_stylebox_override("panel", _panel_style())
 	_world_map_panel.visible = false
 	_root.add_child(_world_map_panel)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
+	vbox.add_theme_constant_override("separation", 8)
 	_world_map_panel.add_child(vbox)
 
-	var title := _label("BẢN ĐỒ 7 VÙNG ĐẤT (DỊCH CHUYỂN NHANH)", 20, C_GOLD)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(title)
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 8)
+	vbox.add_child(hdr)
 
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(552, 405)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	vbox.add_child(scroll)
+	var title := _label("BẢN ĐỒ 7 VÙNG ĐẤT (DỊCH CHUYỂN NHANH)", 17, C_GOLD)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hdr.add_child(title)
+
+	_world_map_mode_btn = Button.new()
+	_world_map_mode_btn.text = "📋 Danh sách"
+	_world_map_mode_btn.custom_minimum_size = Vector2(116, 28)
+	_world_map_mode_btn.add_theme_font_size_override("font_size", 12)
+	_world_map_mode_btn.pressed.connect(func() -> void:
+		_world_map_list_mode = not _world_map_list_mode
+		_apply_world_map_mode()
+	)
+	hdr.add_child(_world_map_mode_btn)
+
+	# B6: Hải đồ hình ảnh 560x400 với 7 ghim đảo bấm được trực tiếp
+	_world_map_canvas = Control.new()
+	_world_map_canvas.custom_minimum_size = Vector2(560, 400)
+	_world_map_canvas.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	vbox.add_child(_world_map_canvas)
+
+	var map_tex := TextureRect.new()
+	map_tex.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	map_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	map_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	map_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists("res://assets/ui_world_map.png"):
+		map_tex.texture = load("res://assets/ui_world_map.png") as Texture2D
+	_world_map_canvas.add_child(map_tex)
+
+	_world_map_pins = Control.new()
+	_world_map_pins.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_world_map_pins.mouse_filter = Control.MOUSE_FILTER_PASS
+	_world_map_canvas.add_child(_world_map_pins)
+
+	_world_map_scroll = ScrollContainer.new()
+	_world_map_scroll.custom_minimum_size = Vector2(560, 400)
+	_world_map_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_world_map_scroll.visible = false
+	vbox.add_child(_world_map_scroll)
 
 	var margin := MarginContainer.new()
 	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	margin.add_theme_constant_override("margin_right", 10)
-	scroll.add_child(margin)
+	_world_map_scroll.add_child(margin)
 
 	_world_map_list = VBoxContainer.new()
 	_world_map_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_world_map_list.add_theme_constant_override("separation", 8)
 	margin.add_child(_world_map_list)
 
+	_world_map_caption = _label("Bấm trực tiếp vào hòn đảo để dịch chuyển nhanh.", 12, C_DIM)
+	_world_map_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_world_map_caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_world_map_caption.custom_minimum_size = Vector2(552, 28)
+	vbox.add_child(_world_map_caption)
+
 	var close_btn := Button.new()
 	close_btn.text = "Đóng (G)"
-	close_btn.custom_minimum_size = Vector2(0, 36)
-	close_btn.add_theme_font_size_override("font_size", 15)
+	close_btn.custom_minimum_size = Vector2(0, 34)
+	close_btn.add_theme_font_size_override("font_size", 14)
 	close_btn.pressed.connect(_toggle_world_map)
 	vbox.add_child(close_btn)
+
+
+func _apply_world_map_mode() -> void:
+	if _world_map_canvas:
+		_world_map_canvas.visible = not _world_map_list_mode
+	if _world_map_scroll:
+		_world_map_scroll.visible = _world_map_list_mode
+	if _world_map_mode_btn:
+		_world_map_mode_btn.text = "🗺 Hải đồ" if _world_map_list_mode else "📋 Danh sách"
 
 
 func _toggle_world_map() -> void:
@@ -805,14 +993,49 @@ func _refresh_world_map_list() -> void:
 	for ch in _world_map_list.get_children():
 		_world_map_list.remove_child(ch)
 		ch.queue_free()
+	if _world_map_pins:
+		for ch in _world_map_pins.get_children():
+			_world_map_pins.remove_child(ch)
+			ch.queue_free()
 
 	var world := get_tree().get_first_node_in_group("world")
 	var raw_p: Variant = world.get("local_player") if world else null
 	var p: Node2D = raw_p if is_instance_valid(raw_p) else null
 	var cur_zid := ZoneDB.zone_at_world_pos(p.global_position) if p != null else "pigeon_village"
+	if _world_map_caption:
+		var ccfg: Dictionary = ZoneDB.ZONES.get(cur_zid, ZoneDB.ZONES["pigeon_village"])
+		_world_map_caption.text = "Đang ở: %s — %s" % [String(ccfg["name"]), String(ccfg["desc"])]
+	_apply_world_map_mode()
 
 	for zid in ZoneDB.ZONE_ORDER:
 		var cfg: Dictionary = ZoneDB.ZONES[zid]
+		# Ghim bấm trực tiếp trên Hải đồ 560x400
+		if _world_map_pins and WORLD_MAP_PINS.has(zid):
+			var pin_pos: Vector2 = WORLD_MAP_PINS[zid]
+			var pbtn := Button.new()
+			pbtn.text = ("★ " if zid == cur_zid else "📍 ") + String(cfg["short"])
+			pbtn.custom_minimum_size = Vector2(118, 26)
+			pbtn.position = pin_pos - Vector2(59, 13)
+			pbtn.add_theme_font_size_override("font_size", 11)
+			pbtn.add_theme_color_override("font_color", C_GOLD if zid == cur_zid else ZoneDB.zone_color(zid))
+			var psb := StyleBoxFlat.new()
+			psb.bg_color = Color(0.08, 0.11, 0.16, 0.92)
+			psb.set_corner_radius_all(6)
+			psb.set_border_width_all(2 if zid == cur_zid else 1)
+			psb.border_color = C_GOLD if zid == cur_zid else ZoneDB.zone_color(zid)
+			pbtn.add_theme_stylebox_override("normal", psb)
+			pbtn.add_theme_stylebox_override("hover", psb)
+			pbtn.mouse_entered.connect(func() -> void:
+				if _world_map_caption:
+					_world_map_caption.text = "%s — %s" % [String(cfg["name"]), String(cfg["desc"])]
+			)
+			pbtn.pressed.connect(func() -> void:
+				if zid != cur_zid and world and is_instance_valid(p) and world.has_method("teleport_player_to_zone"):
+					world.teleport_player_to_zone(p, zid)
+				_world_map_open = false
+				_world_map_panel.visible = false
+			)
+			_world_map_pins.add_child(pbtn)
 		var row_card := PanelContainer.new()
 		var rsb := StyleBoxFlat.new()
 		rsb.bg_color = Color(0.12, 0.16, 0.20, 0.92) if zid == cur_zid else Color(0.08, 0.10, 0.13, 0.88)
@@ -866,6 +1089,21 @@ func _on_interact_hint(text: String) -> void:
 
 
 func _show_toast(text: String, color: Color = C_TEXT) -> void:
+	if _toast_box == null:
+		return
+
+	# Chống trùng: cùng một thông báo lặp lại liên tiếp (vd. gieo 5 hạt) chỉ
+	# hiện một dòng và được làm mới thời gian, thay vì xếp 5 dòng giống hệt.
+	for child in _toast_box.get_children():
+		if child is Label and (child as Label).text == text:
+			var old_tw = child.get_meta("fade", null)
+			if old_tw is Tween and old_tw.is_valid():
+				old_tw.kill()
+			child.modulate.a = 1.0
+			child.add_theme_color_override("font_color", color)
+			_start_toast_fade(child)
+			return
+
 	var label := _label(text, 15, color)
 	label.add_theme_constant_override("outline_size", 5)
 	_toast_box.add_child(label)
@@ -875,19 +1113,32 @@ func _show_toast(text: String, color: Color = C_TEXT) -> void:
 		_toast_box.remove_child(oldest)
 		oldest.queue_free()
 
+	_start_toast_fade(label)
+
+
+func _start_toast_fade(label: Label) -> void:
 	var tw := create_tween()
 	tw.tween_interval(2.2)
 	tw.tween_property(label, "modulate:a", 0.0, 0.6)
 	tw.tween_callback(label.queue_free)
+	label.set_meta("fade", tw)
 
 
 # --- Bảng chế tạo ------------------------------------------------------------
 
 func _build_craft_panel() -> void:
 	_craft_panel = PanelContainer.new()
-	_craft_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
-	_craft_panel.position = Vector2(-464, -255)
-	_craft_panel.custom_minimum_size = Vector2(444, 510)
+	# Ghim bằng offset thay vì position: hàng 5 tab cần ~446px nên panel phình
+	# lên 481px, đặt bằng position = -464 làm mép phải tràn ra ngoài màn hình
+	# 17px và cắt mất viền. Giữ đúng 14px cách mép phải ở mọi độ phân giải.
+	_craft_panel.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_craft_panel.custom_minimum_size = Vector2(492, 0)
+	_craft_panel.offset_left = -506
+	_craft_panel.offset_right = -14
+	# Hạ panel xuống dưới banner mục tiêu: banner nằm ở đỉnh giữa màn hình,
+	# đặt panel cao 510px quanh tâm thì nó đè mất nửa phải banner.
+	_craft_panel.offset_top = -210
+	_craft_panel.offset_bottom = 252
 	_craft_panel.add_theme_stylebox_override("panel", _panel_style())
 	_craft_panel.visible = false
 	_root.add_child(_craft_panel)
@@ -925,9 +1176,41 @@ func _build_craft_panel() -> void:
 		_craft_tab_btns[tid] = tb
 	_refresh_craft_tab_styles()
 
+	# Hàng lọc nhanh: ô tìm kiếm không dấu + nút lọc chỉ hiện món đủ nguyên liệu
+	var filter_row := HBoxContainer.new()
+	filter_row.add_theme_constant_override("separation", 6)
+	vbox.add_child(filter_row)
+
+	_craft_search = LineEdit.new()
+	_craft_search.name = "CraftSearchEdit"
+	_craft_search.placeholder_text = "Tìm món (vd: riu, giap, ca)..."
+	_craft_search.clear_button_enabled = true
+	_craft_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_craft_search.custom_minimum_size = Vector2(0, 30)
+	_craft_search.add_theme_font_size_override("font_size", 13)
+	_craft_search.text_changed.connect(func(_t: String) -> void:
+		_refresh_craft_list(true)
+	)
+	filter_row.add_child(_craft_search)
+
+	_craft_affordable_btn = Button.new()
+	_craft_affordable_btn.name = "CraftAffordableBtn"
+	_craft_affordable_btn.text = "Đủ NL"
+	_craft_affordable_btn.custom_minimum_size = Vector2(74, 30)
+	_craft_affordable_btn.add_theme_font_size_override("font_size", 13)
+	_craft_affordable_btn.tooltip_text = "Chỉ hiện các món hiện đang đủ nguyên liệu để chế ngay"
+	_craft_affordable_btn.pressed.connect(func() -> void:
+		_craft_affordable_only = not _craft_affordable_only
+		_refresh_craft_filter_btn()
+		_refresh_craft_list(true)
+	)
+	filter_row.add_child(_craft_affordable_btn)
+	_refresh_craft_filter_btn()
+
 	# danh sách dài hơn bảng -> cho cuộn để không tràn màn hình
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(408, 360)
+	_craft_scroll = scroll
+	scroll.custom_minimum_size = Vector2(408, 286)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vbox.add_child(scroll)
 
@@ -938,7 +1221,7 @@ func _build_craft_panel() -> void:
 
 	_craft_list = VBoxContainer.new()
 	_craft_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_craft_list.add_theme_constant_override("separation", 10)
+	_craft_list.add_theme_constant_override("separation", 8)
 	margin.add_child(_craft_list)
 
 	var close := Button.new()
@@ -952,7 +1235,7 @@ func _build_craft_panel() -> void:
 func set_craft_tab(tab_id: String) -> void:
 	_craft_tab = tab_id
 	_refresh_craft_tab_styles()
-	_refresh_craft_list()
+	_refresh_craft_list(true)
 
 
 func _refresh_craft_tab_styles() -> void:
@@ -971,22 +1254,83 @@ func _refresh_craft_tab_styles() -> void:
 		btn.add_theme_color_override("font_color", C_GOLD if active else C_DIM)
 
 
+func _refresh_craft_filter_btn() -> void:
+	if not _craft_affordable_btn:
+		return
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.14, 0.28, 0.16, 0.96) if _craft_affordable_only else Color(0.11, 0.13, 0.16, 0.90)
+	sb.set_corner_radius_all(5)
+	sb.set_border_width_all(2 if _craft_affordable_only else 1)
+	sb.border_color = C_GOOD if _craft_affordable_only else Color(0.32, 0.35, 0.40, 0.7)
+	_craft_affordable_btn.add_theme_stylebox_override("normal", sb)
+	_craft_affordable_btn.add_theme_stylebox_override("hover", sb)
+	_craft_affordable_btn.add_theme_color_override("font_color", C_GOOD if _craft_affordable_only else C_DIM)
+
+
+static func _strip_vi_accents(raw: String) -> String:
+	var s := raw.to_lower()
+	var groups := [
+		["a", "àáạảãâầấậẩẫăằắặẳẵ"],
+		["e", "èéẹẻẽêềếệểễ"],
+		["i", "ìíịỉĩ"],
+		["o", "òóọỏõôồốộổỗơờớợởỡ"],
+		["u", "ùúụủũưừứựửữ"],
+		["y", "ỳýỵỷỹ"],
+		["d", "đ"],
+	]
+	for g in groups:
+		var rep: String = g[0]
+		var chars: String = g[1]
+		for i in chars.length():
+			s = s.replace(chars.substr(i, 1), rep)
+	return s
+
+
 func _recipe_matches_tab(id: String) -> bool:
-	if _craft_tab == "all":
-		return true
 	var recipe: Dictionary = ItemDB.RECIPES.get(id, {})
-	if bool(recipe.get("requires_fire", false)):
-		return _craft_tab == "cook"
-	if id in ["farm", "seed", "trough", "beehive", "fish_pond"]:
-		return _craft_tab == "farm"
-	if GameState.is_buildable(id):
-		return _craft_tab == "build"
-	return _craft_tab == "gear"
+	if _craft_tab != "all":
+		if bool(recipe.get("requires_fire", false)):
+			if _craft_tab != "cook":
+				return false
+		elif id in ["farm", "seed", "trough", "beehive", "fish_pond"]:
+			if _craft_tab != "farm":
+				return false
+		elif GameState.is_buildable(id):
+			if _craft_tab != "build":
+				return false
+		else:
+			if _craft_tab != "gear":
+				return false
+
+	if _craft_search != null:
+		var q := _strip_vi_accents(_craft_search.text.strip_edges())
+		if q != "":
+			var hay := _strip_vi_accents(ItemDB.item_name(id) + " " + String(recipe.get("desc", "")) + " " + id)
+			if hay.find(q) == -1:
+				return false
+
+	if _craft_affordable_only:
+		var cost: Dictionary = recipe.get("cost", {})
+		var req_nights := int(recipe.get("requires_nights", 0))
+		var need_fire := bool(recipe.get("requires_fire", false)) and not GameState.near_fire
+		var locked := (req_nights > 0 and GameState.nights_survived < req_nights) or need_fire
+		var already := bool(recipe.get("unique", false)) and GameState.count(id) > 0
+		if locked or already or not GameState.can_afford(cost):
+			return false
+
+	return true
 
 
-func _refresh_craft_list() -> void:
+func _refresh_craft_list(reset_scroll: bool = false) -> void:
 	if not _craft_list:
 		return
+
+	# Giữ vị trí cuộn: danh sách bị dựng lại sau mỗi lần chế nên trước đây
+	# chế một món là danh sách nhảy về đầu, phải cuộn lại từ trên.
+	var keep_scroll := 0
+	if _craft_scroll and not reset_scroll:
+		keep_scroll = _craft_scroll.scroll_vertical
+
 	for child in _craft_list.get_children():
 		_craft_list.remove_child(child)
 		child.queue_free()
@@ -994,6 +1338,14 @@ func _refresh_craft_list() -> void:
 	for id in ItemDB.recipe_ids():
 		if _recipe_matches_tab(id):
 			_craft_list.add_child(_make_recipe_row(id))
+
+	if reset_scroll and _craft_scroll:
+		_craft_scroll.scroll_vertical = 0
+	elif keep_scroll > 0 and _craft_scroll:
+		# chờ 1 frame để VBoxContainer tính lại chiều cao rồi mới cuộn lại
+		await get_tree().process_frame
+		if is_instance_valid(_craft_scroll):
+			_craft_scroll.scroll_vertical = keep_scroll
 
 
 func _make_recipe_row(id: String) -> Control:
@@ -1017,13 +1369,11 @@ func _make_recipe_row(id: String) -> Control:
 	var name_label := _label(ItemDB.item_name(id), 17, C_TEXT)
 	info.add_child(name_label)
 
-	var cost_parts: Array[String] = []
-	for mat in cost.keys():
-		var need := int(cost[mat])
-		var have := GameState.count(mat)
-		cost_parts.append("%s %d/%d" % [ItemDB.item_name(mat), have, need])
-	var cost_label := _label("  ·  ".join(cost_parts), 14, Color("e5ded2"))
-	info.add_child(cost_label)
+	# Nguyên liệu: tô xanh phần đã đủ, đỏ phần còn thiếu — trước đây tất cả
+	# cùng một màu nên người chơi phải tự đọc "0/3" rồi tự so sánh.
+	var cost_box := HBoxContainer.new()
+	cost_box.add_theme_constant_override("separation", 6)
+	info.add_child(cost_box)
 
 	var desc := _label(String(recipe.get("desc", "")), 13, Color("bdb6a8"))
 	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1035,19 +1385,33 @@ func _make_recipe_row(id: String) -> Control:
 	var need_fire := bool(recipe.get("requires_fire", false)) and not GameState.near_fire
 	var locked := (req_nights > 0 and GameState.nights_survived < req_nights) or need_fire
 	if req_nights > 0 and GameState.nights_survived < req_nights:
-		cost_label.text = "Cần sống qua %d đêm" % req_nights
-		cost_label.add_theme_color_override("font_color", C_BAD)
-	elif need_fire:
-		cost_label.text += "  ·  Đứng gần Lửa trại"
-		cost_label.add_theme_color_override("font_color", Color("ffb84d"))
+		cost_box.add_child(_label("Cần sống qua %d đêm" % req_nights, 14, C_BAD))
+	else:
+		var first_mat := true
+		for mat in cost.keys():
+			if not first_mat:
+				cost_box.add_child(_label("·", 14, Color("6f6a60")))
+			first_mat = false
+			var need := int(cost[mat])
+			var have := GameState.count(mat)
+			cost_box.add_child(_label(
+				"%s %d/%d" % [ItemDB.item_name(mat), have, need],
+				14,
+				C_GOOD if have >= need else C_BAD))
+		if need_fire:
+			cost_box.add_child(_label("·", 14, Color("6f6a60")))
+			cost_box.add_child(_label("Cần Lửa trại", 14, Color("ffb84d")))
 	row.add_child(info)
 
 	var btn := Button.new()
-	btn.text = "Làm"
-	btn.custom_minimum_size = Vector2(64, 38)
-	btn.add_theme_font_size_override("font_size", 15)
-	btn.disabled = locked or (recipe.get("unique", false) and GameState.count(id) > 0)
-	if can and not btn.disabled:
+	var already_owned := bool(recipe.get("unique", false)) and GameState.count(id) > 0
+	btn.text = "Đã có" if already_owned else "Làm"
+	btn.custom_minimum_size = Vector2(66, 36)
+	btn.add_theme_font_size_override("font_size", 14)
+	btn.disabled = locked or not can or already_owned
+	# Trước đây thiếu nguyên liệu thì nút vẫn sáng nhưng bấm không có gì xảy ra.
+	btn.add_theme_color_override("font_disabled_color", C_GOOD if already_owned else Color("8a8578"))
+	if not btn.disabled and can:
 		btn.add_theme_color_override("font_color", C_GOOD)
 	btn.pressed.connect(_on_craft_pressed.bind(id))
 	row.add_child(btn)
@@ -1090,8 +1454,11 @@ func _toggle_craft() -> void:
 func _build_inventory_panel() -> void:
 	_inv_panel = PanelContainer.new()
 	_inv_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_inv_panel.position = Vector2(-230, -190)
-	_inv_panel.custom_minimum_size = Vector2(460, 380)
+	_inv_panel.offset_left = -256
+	_inv_panel.offset_right = 256
+	_inv_panel.offset_top = -225
+	_inv_panel.offset_bottom = 225
+	_inv_panel.custom_minimum_size = Vector2(512, 450)
 	_inv_panel.add_theme_stylebox_override("panel", _panel_style())
 	_inv_panel.visible = false
 	_root.add_child(_inv_panel)
@@ -1104,12 +1471,27 @@ func _build_inventory_panel() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
 
-	var sub := _label("Bấm vào khối xây dựng để cầm · Bấm vào đồ ăn để ăn", 12, C_DIM)
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(sub)
+	var top_bar := HBoxContainer.new()
+	top_bar.add_theme_constant_override("separation", 8)
+	vbox.add_child(top_bar)
+
+	_inv_count_label = _label("Chọn vật phẩm để dùng hoặc vứt (X)", 12, C_DIM)
+	_inv_count_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_bar.add_child(_inv_count_label)
+
+	_inv_sort_btn = Button.new()
+	_inv_sort_btn.text = "Sắp xếp: Nhóm"
+	_inv_sort_btn.custom_minimum_size = Vector2(132, 26)
+	_inv_sort_btn.add_theme_font_size_override("font_size", 12)
+	_inv_sort_btn.pressed.connect(func() -> void:
+		_inv_sort_by_qty = not _inv_sort_by_qty
+		_inv_sort_btn.text = "Sắp xếp: Số lượng" if _inv_sort_by_qty else "Sắp xếp: Nhóm"
+		_refresh_inventory_panel()
+	)
+	top_bar.add_child(_inv_sort_btn)
 
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(424, 260)
+	scroll.custom_minimum_size = Vector2(468, 224)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vbox.add_child(scroll)
 
@@ -1119,8 +1501,81 @@ func _build_inventory_panel() -> void:
 	_inv_grid.add_theme_constant_override("v_separation", 8)
 	scroll.add_child(_inv_grid)
 
+	# Thanh chi tiết & thao tác món đang chọn (ăn an toàn, trang bị/đặt, vứt ra đất/chia đồ LAN)
+	var detail_panel := PanelContainer.new()
+	var dsb := StyleBoxFlat.new()
+	dsb.bg_color = Color(0.05, 0.06, 0.09, 0.92)
+	dsb.set_corner_radius_all(7)
+	dsb.set_border_width_all(1)
+	dsb.border_color = Color(0.45, 0.37, 0.24, 0.8)
+	dsb.content_margin_left = 10
+	dsb.content_margin_right = 10
+	dsb.content_margin_top = 8
+	dsb.content_margin_bottom = 8
+	detail_panel.add_theme_stylebox_override("panel", dsb)
+	vbox.add_child(detail_panel)
+
+	var dbox := VBoxContainer.new()
+	dbox.add_theme_constant_override("separation", 6)
+	detail_panel.add_child(dbox)
+
+	var dtop := HBoxContainer.new()
+	dtop.add_theme_constant_override("separation", 10)
+	dbox.add_child(dtop)
+
+	_inv_detail_icon = TextureRect.new()
+	_inv_detail_icon.custom_minimum_size = Vector2(36, 36)
+	_inv_detail_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_inv_detail_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	dtop.add_child(_inv_detail_icon)
+
+	var dinfo := VBoxContainer.new()
+	dinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dinfo.add_theme_constant_override("separation", 2)
+	dtop.add_child(dinfo)
+
+	_inv_detail_name = _label("Chưa chọn vật phẩm", 14, C_GOLD)
+	dinfo.add_child(_inv_detail_name)
+	_inv_detail_desc = _label("Bấm vào một ô ở trên để xem chi tiết, ăn hoặc vứt ra đất (chia đồ LAN).", 11, C_DIM)
+	_inv_detail_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	dinfo.add_child(_inv_detail_desc)
+
+	var dactions := HBoxContainer.new()
+	dactions.add_theme_constant_override("separation", 8)
+	dbox.add_child(dactions)
+
+	_inv_use_btn = Button.new()
+	_inv_use_btn.text = "Dùng"
+	_inv_use_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inv_use_btn.custom_minimum_size = Vector2(0, 30)
+	_inv_use_btn.add_theme_font_size_override("font_size", 13)
+	_inv_use_btn.add_theme_color_override("font_color", C_GOOD)
+	_inv_use_btn.pressed.connect(_use_selected_inv_item)
+	dactions.add_child(_inv_use_btn)
+
+	_inv_drop1_btn = Button.new()
+	_inv_drop1_btn.text = "Vứt 1 (X)"
+	_inv_drop1_btn.custom_minimum_size = Vector2(96, 30)
+	_inv_drop1_btn.add_theme_font_size_override("font_size", 13)
+	_inv_drop1_btn.add_theme_color_override("font_color", C_GOLD)
+	_inv_drop1_btn.pressed.connect(_drop_selected_inv_item.bind(1))
+	dactions.add_child(_inv_drop1_btn)
+
+	_inv_drop_all_btn = Button.new()
+	_inv_drop_all_btn.text = "Vứt hết"
+	_inv_drop_all_btn.custom_minimum_size = Vector2(88, 30)
+	_inv_drop_all_btn.add_theme_font_size_override("font_size", 13)
+	_inv_drop_all_btn.add_theme_color_override("font_color", C_BAD)
+	_inv_drop_all_btn.pressed.connect(func() -> void:
+		if _selected_inv_item != "":
+			_drop_selected_inv_item(GameState.count(_selected_inv_item))
+	)
+	dactions.add_child(_inv_drop_all_btn)
+
 	var close := Button.new()
 	close.text = "Đóng (Tab)"
+	close.custom_minimum_size = Vector2(0, 34)
+	close.add_theme_font_size_override("font_size", 14)
 	close.pressed.connect(_toggle_inventory)
 	vbox.add_child(close)
 
@@ -1135,6 +1590,24 @@ func _toggle_inventory() -> void:
 		EventBus.play_sfx.emit(load("res://assets/sfx_ui.wav"), 1.0, -6.0)
 
 
+func _inv_category_rank(id: String) -> int:
+	if id in ItemDB.HOTBAR:
+		return 0
+	for f in ItemDB.FOODS:
+		if String(f["id"]) == id:
+			return 1
+	if GameState.is_buildable(id):
+		return 2
+	return 3
+
+
+func _find_food_info(id: String) -> Dictionary:
+	for f in ItemDB.FOODS:
+		if String(f["id"]) == id:
+			return f
+	return {}
+
+
 func _refresh_inventory_panel() -> void:
 	if not _inv_grid:
 		return
@@ -1142,15 +1615,48 @@ func _refresh_inventory_panel() -> void:
 		_inv_grid.remove_child(c)
 		c.queue_free()
 
-	var shown := 0
+	var owned: Array[String] = []
 	for id in ItemDB.ITEMS.keys():
+		if GameState.count(String(id)) > 0:
+			owned.append(String(id))
+
+	if _inv_sort_by_qty:
+		owned.sort_custom(func(a: String, b: String) -> bool:
+			var ca := GameState.count(a)
+			var cb := GameState.count(b)
+			if ca != cb:
+				return ca > cb
+			return a < b
+		)
+	else:
+		owned.sort_custom(func(a: String, b: String) -> bool:
+			var ra := _inv_category_rank(a)
+			var rb := _inv_category_rank(b)
+			if ra != rb:
+				return ra < rb
+			return ItemDB.item_name(a) < ItemDB.item_name(b)
+		)
+
+	if _selected_inv_item == "" or GameState.count(_selected_inv_item) <= 0:
+		_selected_inv_item = owned[0] if not owned.is_empty() else ""
+
+	if _inv_count_label:
+		_inv_count_label.text = "Đang mang: %d loại vật phẩm" % owned.size()
+
+	for id in owned:
 		var n := GameState.count(id)
-		if n <= 0:
-			continue
-		shown += 1
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(76, 76)
+		btn.custom_minimum_size = Vector2(84, 72)
 		btn.tooltip_text = "%s (x%d)" % [ItemDB.item_name(id), n]
+
+		var selected := (id == _selected_inv_item)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.24, 0.20, 0.11, 0.96) if selected else Color(0.11, 0.13, 0.16, 0.92)
+		sb.set_corner_radius_all(6)
+		sb.set_border_width_all(2 if selected else 1)
+		sb.border_color = C_GOLD if selected else Color(0.32, 0.34, 0.38, 0.75)
+		btn.add_theme_stylebox_override("normal", sb)
+		btn.add_theme_stylebox_override("hover", sb)
 
 		var box := VBoxContainer.new()
 		box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1169,18 +1675,71 @@ func _refresh_inventory_panel() -> void:
 		var lbl := _label("%s x%d" % [ItemDB.item_name(id), n], 10, C_TEXT)
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lbl.clip_text = true
-		lbl.custom_minimum_size = Vector2(70, 0)
+		lbl.custom_minimum_size = Vector2(78, 0)
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		box.add_child(lbl)
 
 		btn.pressed.connect(_on_inv_item_clicked.bind(id))
 		_inv_grid.add_child(btn)
 
-	if shown == 0:
+	if owned.is_empty():
 		_inv_grid.add_child(_label("Túi đồ đang trống.", 14, C_DIM))
+
+	_refresh_inv_detail()
+
+
+func _refresh_inv_detail() -> void:
+	if not _inv_detail_name:
+		return
+	var id := _selected_inv_item
+	var n := GameState.count(id) if id != "" else 0
+	if id == "" or n <= 0:
+		_inv_detail_icon.texture = null
+		_inv_detail_name.text = "Chưa chọn vật phẩm"
+		_inv_detail_desc.text = "Bấm vào một ô ở trên để ăn an toàn, trang bị hoặc vứt ra đất."
+		_inv_use_btn.visible = false
+		_inv_drop1_btn.disabled = true
+		_inv_drop_all_btn.disabled = true
+		return
+
+	_inv_detail_icon.texture = ItemDB.item_icon(id)
+	_inv_detail_name.text = "%s (x%d)" % [ItemDB.item_name(id), n]
+	_inv_drop1_btn.disabled = false
+	_inv_drop_all_btn.disabled = false
+
+	var food := _find_food_info(id)
+	if not food.is_empty():
+		var parts: Array[String] = ["+%d Đói" % int(food["hunger"])]
+		if float(food["health"]) > 0.0:
+			parts.append("+%d Máu" % int(food["health"]))
+		if float(food.get("warmth", 0.0)) > 0.0:
+			parts.append("+%d Ấm" % int(food["warmth"]))
+		_inv_detail_desc.text = "Thức ăn · " + " · ".join(parts)
+		_inv_use_btn.text = "Ăn (%s)" % parts[0]
+		_inv_use_btn.visible = true
+	elif GameState.is_buildable(id):
+		_inv_detail_desc.text = "Công trình xây dựng · Chọn đặt trực tiếp ngoài bản đồ."
+		_inv_use_btn.text = "Đặt khối"
+		_inv_use_btn.visible = true
+	elif ItemDB.HOTBAR.find(id) != -1:
+		_inv_detail_desc.text = "Công cụ / Vũ khí trên thanh phím tắt."
+		_inv_use_btn.text = "Cầm trên tay"
+		_inv_use_btn.visible = true
+	else:
+		var recipe_desc := String(ItemDB.RECIPES.get(id, {}).get("desc", ""))
+		_inv_detail_desc.text = recipe_desc if recipe_desc != "" else "Nguyên liệu chế tạo · Có thể vứt ra đất để chia cho bạn."
+		_inv_use_btn.visible = false
 
 
 func _on_inv_item_clicked(id: String) -> void:
+	_selected_inv_item = id
+	_refresh_inventory_panel()
+
+
+func _use_selected_inv_item() -> void:
+	var id := _selected_inv_item
+	if id == "" or GameState.count(id) <= 0:
+		return
 	if GameState.is_buildable(id):
 		GameState.set_build_item(id)
 		_toggle_inventory()
@@ -1190,14 +1749,25 @@ func _on_inv_item_clicked(id: String) -> void:
 		GameState.select_slot(hb)
 		_toggle_inventory()
 		return
-	for f in ItemDB.FOODS:
-		if f["id"] == id and GameState.remove_item(id, 1):
-			GameState.hunger = minf(GameState.MAX_HUNGER, GameState.hunger + float(f["hunger"]))
-			GameState.health = minf(GameState.MAX_HEALTH, GameState.health + float(f["health"]))
-			GameState.stats_changed.emit()
-			GameState.message_requested.emit("Đã ăn %s (+%d đói)" % [f["name"], int(f["hunger"])], C_GOLD)
-			EventBus.play_sfx.emit(load("res://assets/sfx_eat.wav"), 1.0, -2.0)
-			return
+	var food := _find_food_info(id)
+	if not food.is_empty() and GameState.remove_item(id, 1):
+		GameState.hunger = minf(GameState.MAX_HUNGER, GameState.hunger + float(food["hunger"]))
+		GameState.health = minf(GameState.MAX_HEALTH, GameState.health + float(food["health"]))
+		GameState.warmth = minf(GameState.MAX_WARMTH, GameState.warmth + float(food.get("warmth", 0.0)))
+		GameState.stats_changed.emit()
+		GameState.message_requested.emit("Đã ăn %s (+%d đói)" % [food["name"], int(food["hunger"])], C_GOLD)
+		EventBus.play_sfx.emit(load("res://assets/sfx_eat.wav"), 1.0, -2.0)
+		_refresh_inventory_panel()
+
+
+func _drop_selected_inv_item(qty: int) -> void:
+	var id := _selected_inv_item
+	if id == "" or qty <= 0:
+		return
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("drop_player_item"):
+		if world.drop_player_item(id, qty):
+			_refresh_inventory_panel()
 
 
 # --- Rương cất đồ ------------------------------------------------------------
@@ -1344,31 +1914,129 @@ func _refresh_chest_panel() -> void:
 			_chest_box_grid.add_child(_make_chest_item_btn(String(id), nc, false))
 
 
-# --- Tạm dừng ----------------------------------------------------------------
+# --- Tạm dừng & Cài đặt ------------------------------------------------------
 
 func _build_pause_panel() -> void:
-	var o := _overlay_panel("TẠM DỪNG")
+	var o := _overlay_panel("TẠM DỪNG", 520.0)
 	_pause_panel = o.panel
 	var vbox: VBoxContainer = o.vbox
+	vbox.add_theme_constant_override("separation", 10)
 
-	vbox.add_child(_paragraph("Thế giới đang đợi bạn quay lại."))
+	# Bảng phím tắt gọn đầy đủ (bổ sung O mục tiêu, X vứt đồ, F11 toàn màn hình)
+	var keys := _label(
+		"1-0 chọn ô · B đổi khối · R cưỡi thú · Q ăn nhanh · X vứt đồ (trong Túi)\n" +
+		"Tab/I túi · C chế tạo · G bản đồ · O mục tiêu · M minimap · F3 máy yếu · F11 toàn màn",
+		12, C_DIM)
+	keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(keys)
 
-	var resume := _big_button("Tiếp tục")
+	# Khung Cài đặt Âm thanh & Hiển thị (lưu vĩnh viễn vào user://settings.cfg)
+	var cfg_panel := PanelContainer.new()
+	var csb := StyleBoxFlat.new()
+	csb.bg_color = Color(0.05, 0.06, 0.09, 0.90)
+	csb.set_corner_radius_all(8)
+	csb.set_border_width_all(1)
+	csb.border_color = Color(0.45, 0.37, 0.24, 0.8)
+	csb.content_margin_left = 14
+	csb.content_margin_right = 14
+	csb.content_margin_top = 10
+	csb.content_margin_bottom = 10
+	cfg_panel.add_theme_stylebox_override("panel", csb)
+	vbox.add_child(cfg_panel)
+
+	var cbox := VBoxContainer.new()
+	cbox.add_theme_constant_override("separation", 8)
+	cfg_panel.add_child(cbox)
+
+	var m_row := HBoxContainer.new()
+	m_row.add_theme_constant_override("separation", 10)
+	cbox.add_child(m_row)
+	_music_vol_label = _label("Nhạc nền: %d%%" % int(round(GameState.music_volume)), 13, C_TEXT)
+	_music_vol_label.custom_minimum_size = Vector2(150, 0)
+	m_row.add_child(_music_vol_label)
+	_music_vol_slider = HSlider.new()
+	_music_vol_slider.min_value = 0.0
+	_music_vol_slider.max_value = 100.0
+	_music_vol_slider.step = 5.0
+	_music_vol_slider.value = GameState.music_volume
+	_music_vol_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_music_vol_slider.value_changed.connect(func(v: float) -> void:
+		GameState.set_music_volume(v)
+		_music_vol_label.text = "Nhạc nền: %d%%" % int(round(v))
+	)
+	m_row.add_child(_music_vol_slider)
+
+	var s_row := HBoxContainer.new()
+	s_row.add_theme_constant_override("separation", 10)
+	cbox.add_child(s_row)
+	_sfx_vol_label = _label("Âm thanh (SFX): %d%%" % int(round(GameState.sfx_volume)), 13, C_TEXT)
+	_sfx_vol_label.custom_minimum_size = Vector2(150, 0)
+	s_row.add_child(_sfx_vol_label)
+	_sfx_vol_slider = HSlider.new()
+	_sfx_vol_slider.min_value = 0.0
+	_sfx_vol_slider.max_value = 100.0
+	_sfx_vol_slider.step = 5.0
+	_sfx_vol_slider.value = GameState.sfx_volume
+	_sfx_vol_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sfx_vol_slider.value_changed.connect(func(v: float) -> void:
+		GameState.set_sfx_volume(v)
+		_sfx_vol_label.text = "Âm thanh (SFX): %d%%" % int(round(v))
+	)
+	s_row.add_child(_sfx_vol_slider)
+
+	var toggle_row := HBoxContainer.new()
+	toggle_row.add_theme_constant_override("separation", 8)
+	cbox.add_child(toggle_row)
+
+	_fullscreen_btn = _big_button("Toàn màn hình (F11): TẮT")
+	_fullscreen_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fullscreen_btn.custom_minimum_size = Vector2(0, 36)
+	_fullscreen_btn.add_theme_font_size_override("font_size", 13)
+	_fullscreen_btn.pressed.connect(func() -> void:
+		GameState.toggle_fullscreen()
+		_refresh_pause_settings()
+	)
+	toggle_row.add_child(_fullscreen_btn)
+
+	_low_spec_btn = _big_button("Máy yếu (F3): TẮT")
+	_low_spec_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_low_spec_btn.custom_minimum_size = Vector2(0, 36)
+	_low_spec_btn.add_theme_font_size_override("font_size", 13)
+	_low_spec_btn.pressed.connect(func() -> void:
+		GameState.toggle_low_spec()
+		_refresh_pause_settings()
+	)
+	toggle_row.add_child(_low_spec_btn)
+
+	var resume := _big_button("Tiếp tục (ESC)")
 	resume.pressed.connect(_toggle_pause)
 	vbox.add_child(resume)
 
-	_low_spec_btn = _big_button("Chế độ Máy yếu (F3): TẮT")
-	_low_spec_btn.pressed.connect(func() -> void:
-		GameState.toggle_low_spec()
-		_refresh_low_spec_btn()
-	)
-	vbox.add_child(_low_spec_btn)
-
-	var menu := _big_button("Về menu chính")
+	var menu := _big_button("Lưu & Về menu chính")
 	menu.pressed.connect(_on_quit_to_menu)
 	vbox.add_child(menu)
 
 	_pause_panel.visible = false
+
+
+## Phím ESC phải đóng được đúng thứ đang mở, theo thứ tự ưu tiên.
+## Trước đây phím này do Player xử lý, mà Player bị dừng khi tree.paused
+## -> ESC mở được bảng Tạm dừng nhưng không tự đóng lại được.
+func _handle_pause_key() -> void:
+	if _paused:
+		_toggle_pause()
+		return
+	if _craft_open:
+		_toggle_craft()
+		return
+	if _inv_open:
+		_toggle_inventory()
+		return
+	if GameState.in_build_mode():
+		GameState.exit_build_mode()
+		return
+	_toggle_pause()
 
 
 func _toggle_pause() -> void:
@@ -1381,15 +2049,29 @@ func _toggle_pause() -> void:
 	get_tree().paused = _paused
 	_pause_panel.visible = _paused
 	if _paused:
-		_refresh_low_spec_btn()
+		_refresh_pause_settings()
 	if _paused and _craft_open:
 		_craft_open = false
 		_craft_panel.visible = false
 
 
+func _refresh_pause_settings() -> void:
+	_refresh_low_spec_btn()
+	if _fullscreen_btn:
+		_fullscreen_btn.text = "Toàn màn (F11): %s" % ("BẬT" if GameState.fullscreen else "TẮT")
+	if _music_vol_slider:
+		_music_vol_slider.set_value_no_signal(GameState.music_volume)
+	if _music_vol_label:
+		_music_vol_label.text = "Nhạc nền: %d%%" % int(round(GameState.music_volume))
+	if _sfx_vol_slider:
+		_sfx_vol_slider.set_value_no_signal(GameState.sfx_volume)
+	if _sfx_vol_label:
+		_sfx_vol_label.text = "Âm thanh (SFX): %d%%" % int(round(GameState.sfx_volume))
+
+
 func _refresh_low_spec_btn() -> void:
 	if _low_spec_btn:
-		_low_spec_btn.text = "Chế độ Máy yếu (F3): %s" % ("BẬT" if GameState.low_spec else "TẮT")
+		_low_spec_btn.text = "Máy yếu (F3): %s" % ("BẬT" if GameState.low_spec else "TẮT")
 
 
 # --- Màn hình mở đầu ---------------------------------------------------------
@@ -1412,9 +2094,22 @@ func _build_intro_panel() -> void:
 	start.pressed.connect(_on_intro_dismissed)
 	vbox.add_child(start)
 
+	# Ẩn HUD trong-game khi còn ở màn mở đầu: trước đây thanh máu, banner mục
+	# tiêu và hotbar vẫn sáng xuyên qua lớp phủ, chồng lên thẻ giới thiệu.
+	_set_gameplay_hud_visible(false)
+
+
+## Ẩn/hiện nhóm HUD chỉ có ý nghĩa khi đang chơi (không đụng tới toast,
+## gợi ý tương tác... vì chúng tự bật/tắt theo ngữ cảnh).
+func _set_gameplay_hud_visible(v: bool) -> void:
+	for n in [_stats_panel, _info_panel, _hotbar_bar, _hint_label, _minimap]:
+		if is_instance_valid(n):
+			n.visible = v
+
 
 func _on_intro_dismissed() -> void:
 	_intro_panel.visible = false
+	_set_gameplay_hud_visible(true)
 	GameState.active = true
 	TimeManager.active = true
 	EventBus.play_sfx.emit(load("res://assets/sfx_ui.wav"), 0.9, -4.0)
@@ -1424,6 +2119,7 @@ func _on_intro_dismissed() -> void:
 func skip_intro() -> void:
 	if _intro_panel:
 		_intro_panel.visible = false
+	_set_gameplay_hud_visible(true)
 	GameState.active = true
 	TimeManager.active = true
 
@@ -1431,10 +2127,36 @@ func skip_intro() -> void:
 # --- Chết / thắng ------------------------------------------------------------
 
 func _build_death_panel() -> void:
-	var o := _overlay_panel("BẠN ĐÃ GỤC NGÃ")
+	var o := _overlay_panel("BẠN ĐÃ GỤC NGÃ", 556)
 	_death_panel = o.panel
 	var vbox: VBoxContainer = o.vbox
+	vbox.add_theme_constant_override("separation", 10)
+
+	# B5: Minh hoạ màn chết (520x240 pixel-art)
+	if ResourceLoader.exists("res://assets/ui_death_banner.png"):
+		var art := TextureRect.new()
+		art.name = "DeathIllustration"
+		art.texture = load("res://assets/ui_death_banner.png") as Texture2D
+		art.custom_minimum_size = Vector2(520, 196)
+		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vbox.add_child(art)
+		vbox.move_child(art, 0)
+
 	vbox.add_child(_paragraph("Hòn đảo đã giữ bạn lại.\nNhưng lần này, bạn đã biết phải làm gì."))
+
+	# Nói rõ hậu quả: trước đây nút "Thử lại từ đầu" không hề cho biết file
+	# lưu đã bị xoá, người chơi tưởng vẫn còn đường quay lại ván cũ.
+	var warn := _paragraph("Lượt chơi này đã kết thúc — file lưu bị xoá.\nBấm \"Thử lại\" để bắt đầu lại từ Đêm 1.")
+	warn.add_theme_color_override("font_color", Color("ff8f7a"))
+	vbox.add_child(warn)
+
+	_death_stats_label = _label("", 13, C_GOLD)
+	_death_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_death_stats_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_death_stats_label.custom_minimum_size = Vector2(520, 0)
+	vbox.add_child(_death_stats_label)
 
 	var retry := _big_button("Thử lại từ đầu")
 	retry.pressed.connect(_on_restart)
@@ -1448,18 +2170,36 @@ func _build_death_panel() -> void:
 
 
 func _build_win_panel() -> void:
-	var o := _overlay_panel("KẾT THÚC SINH TỒN — ĐƯỢC CỨU", 600)
+	var o := _overlay_panel("KẾT THÚC SINH TỒN — ĐƯỢC CỨU", 580)
 	_win_panel = o.panel
 	var vbox: VBoxContainer = o.vbox
+	vbox.add_theme_constant_override("separation", 10)
 	_win_title_label = vbox.get_child(0) as Label
+
+	# B5: Minh hoạ màn thắng (520x240 pixel-art)
+	if ResourceLoader.exists("res://assets/ui_win_banner.png"):
+		var art := TextureRect.new()
+		art.name = "WinIllustration"
+		art.texture = load("res://assets/ui_win_banner.png") as Texture2D
+		art.custom_minimum_size = Vector2(520, 180)
+		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vbox.add_child(art)
+		vbox.move_child(art, 0)
 	_win_body_label = _paragraph("Ánh lửa bùng lên, soi đỏ cả mặt biển.\n\nXa ngoài khơi, một đốm sáng nhỏ nhấp nháy trả lời.\n\nCon tàu tuần tra sẽ đến trước bình minh.")
 	vbox.add_child(_win_body_label)
 
-	_win_stats_label = _label("", 15, C_GOLD)
+	_win_stats_label = _label("", 13, C_GOLD)
 	_win_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_win_stats_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_win_stats_label.custom_minimum_size = Vector2(540, 0)
 	vbox.add_child(_win_stats_label)
+
+	var freeplay := _big_button("Tiếp tục khám phá tự do")
+	freeplay.add_theme_color_override("font_color", C_GOOD)
+	freeplay.pressed.connect(_on_continue_freeplay)
+	vbox.add_child(freeplay)
 
 	var menu := _big_button("Về menu chính")
 	menu.pressed.connect(_on_quit_to_menu)
@@ -1468,9 +2208,25 @@ func _build_win_panel() -> void:
 	_win_panel.visible = false
 
 
+func _format_run_stats() -> String:
+	return "Độ khó: %s · Sống sót: %d đêm · Di chuyển: %dm · Quái hạ: %d\nCây chặt: %d · Đá/Quặng: %d · Chế tạo: %d · Thú thuần: %d · T-Rex: %d" % [
+		GameState.difficulty_name(),
+		GameState.nights_survived,
+		GameState.distance_meters(),
+		GameState.enemies_slain,
+		GameState.trees_chopped,
+		GameState.stones_mined,
+		GameState.items_crafted,
+		GameState.animals_tamed,
+		GameState.bosses_slain,
+	]
+
+
 func _show_death() -> void:
 	_craft_panel.visible = false
 	_craft_open = false
+	if _death_stats_label:
+		_death_stats_label.text = _format_run_stats()
 	_death_panel.visible = true
 	get_tree().paused = true
 
@@ -1489,14 +2245,18 @@ func _show_win() -> void:
 		else:
 			_win_body_label.text = "Ánh lửa bùng lên, soi đỏ cả mặt biển.\n\nXa ngoài khơi, một đốm sáng nhỏ nhấp nháy trả lời. Con tàu tuần tra đã nhìn thấy tín hiệu của bạn!\n(Mẹo: Hạ Chúa Tể T-Rex ở Đêm 3 để mở khoá Kết thúc Huyền Thoại!)"
 	if _win_stats_label:
-		_win_stats_label.text = "Độ khó: %s  ·  Sống sót: %d đêm  ·  Vật nuôi/Khủng long: %d\nRương Cổ Đại: %d  ·  Trùm T-Rex đã hạ: %d  ·  Nhật ký: %d" % [
-			GameState.difficulty_name(),
-			GameState.nights_survived,
-			GameState.animals_tamed,
-			GameState.ruins_opened,
-			GameState.bosses_slain,
-			GameState.lore_unlocked.size(),
-		]
+		_win_stats_label.text = _format_run_stats()
+
+
+func _on_continue_freeplay() -> void:
+	GameState.continue_freeplay()
+	_win_panel.visible = false
+	get_tree().paused = false
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("save_game"):
+		world.save_game()
+	_refresh_objective()
+	GameState.message_requested.emit("Đã mở Chế độ Tự Do — chúc bạn khám phá vui vẻ!", C_GOOD)
 
 
 func _on_restart() -> void:

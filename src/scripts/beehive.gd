@@ -32,6 +32,7 @@ func _build_visual() -> void:
 	_sprite.texture = load("res://assets/beehive.png")
 	_sprite.offset = Vector2(0, -14)
 	add_child(_sprite)
+	VFX.attach_sun_shadow(self, _sprite, 2.0)
 
 	# Đàn ong vàng bay lượn quanh tổ vào ban ngày
 	_bees = CPUParticles2D.new()

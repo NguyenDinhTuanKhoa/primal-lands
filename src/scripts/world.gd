@@ -152,8 +152,11 @@ var _hud: CanvasLayer
 var _wind: AudioStreamPlayer
 var _rain_audio: AudioStreamPlayer
 var _rain: CPUParticles2D
+var _rain_splashes: CPUParticles2D
 var _snow: CPUParticles2D
 var _fireflies: CPUParticles2D
+var _sun_motes: CPUParticles2D
+var _shadow_sync_t := 0.0
 var _save_timer := 0.0
 var _time_sync_timer := 0.0
 var _net_mob_timer := 0.0
@@ -277,6 +280,46 @@ func _setup_environment() -> void:
 	_rain.color = Color(0.68, 0.84, 1.0, 0.48)
 	add_child(_rain)
 
+	# Giọt mưa bắn toé nhẹ khi chạm xuống mặt đất
+	_rain_splashes = CPUParticles2D.new()
+	_rain_splashes.name = "RainSplashes"
+	_rain_splashes.texture = VFX.get_pixel_texture()
+	_rain_splashes.z_index = 1
+	_rain_splashes.emitting = false
+	_rain_splashes.amount = 30
+	_rain_splashes.lifetime = 0.24
+	_rain_splashes.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	_rain_splashes.emission_rect_extents = Vector2(360, 210)
+	_rain_splashes.direction = Vector2(0, -1)
+	_rain_splashes.spread = 80.0
+	_rain_splashes.gravity = Vector2(0, 90)
+	_rain_splashes.initial_velocity_min = 12.0
+	_rain_splashes.initial_velocity_max = 26.0
+	_rain_splashes.scale_amount_min = 0.40
+	_rain_splashes.scale_amount_max = 0.72
+	_rain_splashes.color = Color(0.78, 0.90, 1.0, 0.48)
+	add_child(_rain_splashes)
+
+	# Hạt phấn hoa / bụi nắng ban ngày bay dịu trong rừng và đồng cỏ
+	_sun_motes = CPUParticles2D.new()
+	_sun_motes.name = "SunMotes"
+	_sun_motes.texture = VFX.get_pixel_texture()
+	_sun_motes.z_index = 14
+	_sun_motes.emitting = false
+	_sun_motes.amount = 18
+	_sun_motes.lifetime = 4.5
+	_sun_motes.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	_sun_motes.emission_rect_extents = Vector2(380, 230)
+	_sun_motes.direction = Vector2(0.8, 0.2).normalized()
+	_sun_motes.spread = 35.0
+	_sun_motes.gravity = Vector2(2, -1)
+	_sun_motes.initial_velocity_min = 6.0
+	_sun_motes.initial_velocity_max = 15.0
+	_sun_motes.scale_amount_min = 0.45
+	_sun_motes.scale_amount_max = 0.85
+	_sun_motes.color = Color(1.0, 0.94, 0.72, 0.36)
+	add_child(_sun_motes)
+
 	# Hiệu ứng tuyết rơi mềm mại dành riêng cho Map Kỷ Băng Hà
 	var snow_img := Image.create(5, 5, false, Image.FORMAT_RGBA8)
 	snow_img.fill(Color(0, 0, 0, 0))
@@ -376,6 +419,10 @@ func _rpc_to_ready_peers(method: String, args: Array) -> void:
 
 func _process(delta: float) -> void:
 	_update_build_ghost()
+	_shadow_sync_t -= delta
+	if _shadow_sync_t <= 0.0:
+		_shadow_sync_t = 0.08
+		VFX.update_environment_shadows()
 	var is_sim_authority := (not _is_online()) or multiplayer.is_server()
 
 	if is_instance_valid(local_player):
@@ -394,6 +441,12 @@ func _process(delta: float) -> void:
 		if _rain.amount != want_rain_amt:
 			_rain.amount = want_rain_amt
 		_rain.emitting = GameState.is_raining and GameState.active and not GameState.in_cold_biome
+	if _rain_splashes and is_instance_valid(local_player):
+		_rain_splashes.global_position = local_player.global_position
+		_rain_splashes.emitting = GameState.is_raining and GameState.active and not GameState.in_cold_biome and not GameState.low_spec
+	if _sun_motes and is_instance_valid(local_player):
+		_sun_motes.global_position = local_player.global_position
+		_sun_motes.emitting = GameState.active and not TimeManager.is_night and not GameState.is_raining and not GameState.in_cold_biome and not GameState.low_spec
 
 	if _snow and is_instance_valid(local_player):
 		_snow.global_position = local_player.global_position + Vector2(60, -140)
@@ -812,6 +865,12 @@ func save_game() -> bool:
 		"has_farm": GameState.has_farm,
 		"has_animal": GameState.has_animal,
 		"animals_tamed": GameState.animals_tamed,
+		"trees_chopped": GameState.trees_chopped,
+		"stones_mined": GameState.stones_mined,
+		"items_crafted": GameState.items_crafted,
+		"enemies_slain": GameState.enemies_slain,
+		"distance_traveled": GameState.distance_traveled,
+		"freeplay_after_win": GameState.freeplay_after_win,
 		"health": GameState.health,
 		"hunger": GameState.hunger,
 		"warmth": GameState.warmth,
@@ -862,6 +921,12 @@ func _load_from_disk() -> void:
 	GameState.has_farm = bool(data.get("has_farm", false))
 	GameState.has_animal = bool(data.get("has_animal", false))
 	GameState.animals_tamed = int(data.get("animals_tamed", 0))
+	GameState.trees_chopped = int(data.get("trees_chopped", 0))
+	GameState.stones_mined = int(data.get("stones_mined", 0))
+	GameState.items_crafted = int(data.get("items_crafted", 0))
+	GameState.enemies_slain = int(data.get("enemies_slain", 0))
+	GameState.distance_traveled = float(data.get("distance_traveled", 0.0))
+	GameState.freeplay_after_win = bool(data.get("freeplay_after_win", false))
 
 	TimeManager.day = int(data.get("day", 1))
 	TimeManager.time_in_day = float(data.get("time_in_day", 0.0))
@@ -973,13 +1038,20 @@ func _restore_structure(script_res: Script, data: Dictionary, pos: Vector2) -> N
 		tile = Vector2i(int(data["tile"][0]), int(data["tile"][1]))
 
 	node.set("tile_pos", tile)
-	_occupied[tile] = node
+	# Sàn gỗ nằm ở lớp riêng: nếu ghi nhầm vào _occupied thì sau khi nạp lại
+	# sẽ không còn được tính là "trong nhà" (mất buff chắn lạnh) và chặn việc
+	# đặt tường/cửa lên trên sàn.
+	if script_res == FLOOR_SCRIPT:
+		_floor_occupied[tile] = node
+	else:
+		_occupied[tile] = node
 	return node
 
 
 func _on_run_ended() -> void:
-	# chết hoặc thắng -> lượt chơi kết thúc, xoá file lưu
-	SaveGame.erase()
+	# chết -> lượt chơi kết thúc, xoá file lưu (thắng thì giữ để còn chọn Chơi tiếp tự do)
+	if GameState.is_dead:
+		SaveGame.erase()
 
 
 func _spawn_initial_players() -> void:
@@ -1206,17 +1278,19 @@ func _rpc_despawn_player(peer_id: int) -> void:
 
 # --- Vật phẩm rơi ------------------------------------------------------------
 
-func spawn_pickup(item_id: String, amount: int, world_pos: Vector2, net_id: String = "", broadcast: bool = true) -> void:
+func spawn_pickup(item_id: String, amount: int, world_pos: Vector2, net_id: String = "", broadcast: bool = true, drop_delay: float = 0.0, toss_vec: Vector2 = Vector2.ZERO) -> Pickup:
 	var pid := net_id
 	if pid == "":
 		_pickup_seq += 1
 		var uid := multiplayer.get_unique_id() if _is_online() else 1
 		pid = "pk_%d_%d" % [uid, _pickup_seq]
 	if _pickups_by_id.has(pid) and is_instance_valid(_pickups_by_id[pid]):
-		return
+		return _pickups_by_id[pid] as Pickup
 	var p := Pickup.new()
 	p.pickup_id = pid
 	p.setup(item_id, amount)
+	if drop_delay > 0.0:
+		p.set_drop_grace(drop_delay, toss_vec)
 	p.global_position = world_pos
 	add_child(p)
 	_pickups_by_id[pid] = p
@@ -1226,6 +1300,26 @@ func spawn_pickup(item_id: String, amount: int, world_pos: Vector2, net_id: Stri
 	)
 	if broadcast and _is_online():
 		_rpc_to_ready_peers("_rpc_spawn_pickup", [pid, item_id, amount, world_pos.x, world_pos.y])
+	return p
+
+
+func drop_player_item(item_id: String, qty: int = 1) -> bool:
+	if qty <= 0 or not is_instance_valid(local_player):
+		return false
+	var have := GameState.count(item_id)
+	var drop_qty := mini(qty, have)
+	if drop_qty <= 0 or not GameState.remove_item(item_id, drop_qty):
+		return false
+	var dir := Vector2.DOWN
+	if "last_direction" in local_player:
+		var ld: Vector2 = local_player.get("last_direction")
+		if ld.length() > 0.1:
+			dir = ld.normalized()
+	var origin := local_player.global_position + dir * 36.0
+	spawn_pickup(item_id, drop_qty, origin, "", true, 2.4, dir * 22.0)
+	EventBus.play_sfx_2d.emit(load("res://assets/sfx_pickup.wav"), origin, 0.85, -8.0)
+	GameState.message_requested.emit("Đã vứt %dx %s ra đất." % [drop_qty, ItemDB.item_name(item_id)], Color("d8d2c5"))
+	return true
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -1447,7 +1541,11 @@ func _update_build_ghost() -> void:
 		_ghost_rect.color = Color(1.0, 0.72, 0.20, 0.40)    # cam: có khối, phá được (chuột trái)
 	else:
 		_ghost_rect.color = Color(0.95, 0.25, 0.25, 0.38)   # đỏ: không làm gì được
-	_ghost_icon.texture = ItemDB.item_icon(item_id)
+	var gtex := ItemDB.item_icon(item_id)
+	_ghost_icon.texture = gtex
+	if gtex:
+		var gs := 46.0 / float(maxi(32, maxi(gtex.get_width(), gtex.get_height())))
+		_ghost_icon.scale = Vector2(gs, gs)
 	_ghost_icon.visible = valid
 
 
@@ -1666,7 +1764,13 @@ func _place_at_player(script_res: Script, item_id: String) -> void:
 	node.global_position = pos
 	if "tile_pos" in node:
 		node.set("tile_pos", pt)
-	_occupied[pt] = node
+	# Sàn gỗ thuộc lớp riêng — ghi vào _occupied sẽ làm hỏng kiểm tra
+	# "trong nhà" và chặn việc dựng tường lên trên sàn.
+	if item_id == "wood_floor":
+		_floor_occupied[pt] = node
+	else:
+		_occupied[pt] = node
+		refresh_neighbors(pt)
 
 	if item_id == "campfire":
 		GameState.has_built_fire = true

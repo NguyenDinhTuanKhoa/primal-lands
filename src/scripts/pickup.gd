@@ -17,11 +17,19 @@ var _delay := 0.25
 var _life := 0.0
 var _collected := false
 var _spawn_offset := Vector2.ZERO
+var _custom_toss := Vector2.ZERO
+var _has_custom_toss := false
 
 
 func setup(id: String, qty: int) -> void:
 	item_id = id
 	amount = qty
+
+
+func set_drop_grace(delay_sec: float, toss_offset: Vector2) -> void:
+	_delay = maxf(0.25, delay_sec)
+	_custom_toss = toss_offset
+	_has_custom_toss = true
 
 
 func _ready() -> void:
@@ -32,19 +40,27 @@ func _ready() -> void:
 
 	_sprite = Sprite2D.new()
 	_sprite.texture = ItemDB.item_icon(item_id)
-	_sprite.scale = Vector2(0.55, 0.55)
+	var max_d := 32.0
+	if _sprite.texture:
+		max_d = float(maxi(24, maxi(_sprite.texture.get_width(), _sprite.texture.get_height())))
+	var target_s := 24.0 / max_d
+	var start_s := target_s * 0.72
+	_sprite.scale = Vector2(start_s, start_s)
 	_sprite.position = Vector2(0, -10)
 	add_child(_sprite)
 
-	# hiệu ứng bật ra khỏi nguồn
-	var dir := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, -0.4)).normalized()
-	_spawn_offset = dir * randf_range(14.0, 26.0)
+	# hiệu ứng bật ra khỏi nguồn (hoặc ném thẳng ra trước mặt khi người chơi vứt đồ)
+	if _has_custom_toss:
+		_spawn_offset = _custom_toss
+	else:
+		var dir := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, -0.4)).normalized()
+		_spawn_offset = dir * randf_range(14.0, 26.0)
 
 	var tw := create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(self, "position", position + _spawn_offset, 0.28) \
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_property(_sprite, "scale", Vector2(0.75, 0.75), 0.28)
+	tw.tween_property(_sprite, "scale", Vector2(target_s, target_s), 0.28)
 
 	# nhấp nhô nhẹ để dễ thấy
 	var bob := create_tween().set_loops()

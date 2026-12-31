@@ -33,6 +33,12 @@ var _hit_timer := 0.0
 var _lunge_tween: Tween
 var _torch_light: PointLight2D
 var _dust: CPUParticles2D
+var _drop_shadow: Sprite2D
+var _sun_shadow: Sprite2D
+var _breath_t := 0.8
+var _idle_breath_t := 0.0
+var _step_side := 1.0
+var _fire_shadow_t := 0.0
 var _shake_strength := 0.0
 var _shake_timer := 0.0
 var _last_health := 100.0
@@ -48,6 +54,7 @@ var _last_build_tile := Vector2i(2147483647, 2147483647)
 var _tool_pivot: Node2D
 var _tool: Sprite2D
 var _recolor_mat: ShaderMaterial
+var _audio_listener: AudioListener2D
 var _swinging := false
 var _swing_tween: Tween
 var _last_hint := ""
@@ -59,16 +66,25 @@ func _enter_tree() -> void:
 
 func _ready() -> void:
 	add_to_group("player")
+	collision_layer = 2   # tầng tương tác không cản đường (vẫn bấm E cứu đồng đội qua _interact_area mask 31)
 	_build_name_label()
+	_build_shadows()
 
 	if not is_multiplayer_authority():
+		collision_mask = 0
 		if camera:
 			camera.enabled = false
 		set_physics_process(false)
+		set_process(true)
 		return
 
 	if camera:
 		camera.enabled = true
+
+	_audio_listener = AudioListener2D.new()
+	_audio_listener.name = "AudioListener2D"
+	add_child(_audio_listener)
+	_audio_listener.make_current()
 
 	var sync := get_node_or_null("MultiplayerSynchronizer") as MultiplayerSynchronizer
 	if sync and multiplayer.has_multiplayer_peer() and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer) and multiplayer.is_server():
@@ -221,16 +237,30 @@ func _build_tool() -> void:
 	_tool = Sprite2D.new()
 	_tool.name = "ToolSprite"
 	var tex := load("res://assets/item_axe.png") as Texture2D
-	_tool.texture = tex
-	if tex:
-		_tool.offset = Vector2(0, -tex.get_height() * 0.5)   # cán nằm ở gốc pivot
-	_tool.scale = Vector2(0.6, 0.6)
+	_apply_tool_texture(tex)
 	_tool_pivot.add_child(_tool)
 
 
-func _build_vfx() -> void:
-	VFX.add_drop_shadow(self, Vector2(22, 10), Vector2(0, 1))
+var _tool_base_scale := 0.6
 
+
+func _apply_tool_texture(tex: Texture2D) -> void:
+	if not _tool:
+		return
+	_tool.texture = tex
+	if tex:
+		_tool_base_scale = 25.0 / float(maxi(25, tex.get_height()))
+		_tool.offset = Vector2(0, -tex.get_height() * 0.48)
+		_tool.scale = Vector2(_tool_base_scale, _tool_base_scale)
+
+
+func _build_shadows() -> void:
+	_drop_shadow = VFX.add_drop_shadow(self, Vector2(22, 10), Vector2(0, 1))
+	if sprite:
+		_sun_shadow = VFX.attach_sun_shadow(self, sprite, 2.0, -1, 0.0, true)
+
+
+func _build_vfx() -> void:
 	_dust = CPUParticles2D.new()
 	_dust.name = "RunDust"
 	_dust.texture = VFX.get_pixel_texture()
@@ -275,9 +305,7 @@ func _refresh_tool_visibility() -> void:
 	if sel == "torch" and GameState.count("torch") > 0:
 		path = "res://assets/item_torch.png"
 	elif sel == "fishing_rod" and GameState.count("fishing_rod") > 0:
-		_tool.texture = ItemDB.item_icon("fishing_rod")
-		if _tool.texture:
-			_tool.offset = Vector2(0, -_tool.texture.get_height() * 0.5)
+		_apply_tool_texture(ItemDB.item_icon("fishing_rod"))
 		_tool_pivot.visible = not GameState.is_dead
 		return
 	elif sel == "bow" and GameState.count("bow") > 0:
@@ -309,9 +337,7 @@ func _refresh_tool_visibility() -> void:
 
 	if path != "" and ResourceLoader.exists(path):
 		var tex := load(path) as Texture2D
-		_tool.texture = tex
-		if tex:
-			_tool.offset = Vector2(0, -tex.get_height() * 0.5)
+		_apply_tool_texture(tex)
 		_tool_pivot.visible = not GameState.is_dead
 	else:
 		_tool_pivot.visible = false
@@ -340,7 +366,7 @@ func _update_tool_pose() -> void:
 	if not _swinging:
 		_tool_pivot.position = base_pos
 		_tool_pivot.rotation = base_rot
-		_tool.scale.x = absf(_tool.scale.x) * flip
+		_tool.scale = Vector2(_tool_base_scale * flip, _tool_base_scale)
 
 
 func _play_swing() -> void:
@@ -363,6 +389,61 @@ func _play_swing() -> void:
 	_swing_tween.tween_property(_tool_pivot, "rotation", start_rot, 0.16) \
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 	_swing_tween.tween_callback(func() -> void: _swinging = false)
+
+
+func _process(delta: float) -> void:
+	_update_player_shadow(delta)
+	if sprite and not GameState.is_dead and not is_downed and not GameState.low_spec:
+		if velocity.length() < 5.0:
+			var rate := 3.4 if GameState.health < 35.0 else 2.2
+			_idle_breath_t += delta * rate
+			var b := sin(_idle_breath_t)
+			sprite.scale = Vector2(1.0 - b * 0.012, 1.0 + b * 0.020)
+		else:
+			sprite.scale = sprite.scale.lerp(Vector2.ONE, clampf(delta * 12.0, 0.0, 1.0))
+
+
+func _update_player_shadow(delta: float) -> void:
+	if _drop_shadow:
+		_drop_shadow.visible = not is_riding()
+	if not _sun_shadow or not sprite:
+		return
+	VFX.sync_sun_shadow(_sun_shadow, sprite, is_riding() or is_downed)
+	if not _sun_shadow.visible:
+		return
+	_fire_shadow_t -= delta
+	if _fire_shadow_t > 0.0:
+		return
+	_fire_shadow_t = 0.08
+	var mat := _sun_shadow.material as ShaderMaterial
+	if mat == null:
+		return
+	var params := TimeManager.get_sun_shadow_params()
+	var skew_x := float(params["skew_x"])
+	var scale_y := float(params["scale_y"])
+	var col: Color = params["color"]
+	# Ban đêm đứng gần Lửa trại / Cột đuốc -> bóng đổ động ngược hướng ngọn lửa!
+	if TimeManager.is_night:
+		var best_d := 195.0
+		var best_fire: Node2D = null
+		for grp in ["fire", "torch_post"]:
+			for fn in get_tree().get_nodes_in_group(grp):
+				if not is_instance_valid(fn) or not (fn is Node2D):
+					continue
+				var d := global_position.distance_to((fn as Node2D).global_position)
+				if d < best_d:
+					best_d = d
+					best_fire = fn as Node2D
+		if best_fire != null:
+			var away := global_position - best_fire.global_position
+			var strength := clampf(1.0 - best_d / 195.0, 0.0, 1.0)
+			var fire_skew := clampf(away.x / maxf(24.0, best_d) * 1.15, -0.95, 0.95)
+			skew_x = lerpf(skew_x, fire_skew, strength)
+			scale_y = lerpf(scale_y, 0.44 + strength * 0.16, strength)
+			col = Color(0.03, 0.02, 0.07, lerpf(col.a, 0.40, strength))
+	mat.set_shader_parameter("sun_skew_x", skew_x)
+	mat.set_shader_parameter("sun_scale_y", scale_y)
+	mat.set_shader_parameter("shadow_color", col)
 
 
 func _physics_process(delta: float) -> void:
@@ -395,6 +476,12 @@ func _physics_process(delta: float) -> void:
 	if _warmth_scan_t <= 0.0:
 		_warmth_scan_t = 0.15
 		_update_warmth()
+	if not GameState.low_spec and (GameState.in_cold_biome or (TimeManager.is_night and GameState.warmth < 60.0)):
+		_breath_t -= delta
+		if _breath_t <= 0.0:
+			_breath_t = randf_range(2.0, 2.8)
+			var fx := -1.0 if (sprite and sprite.flip_h) else 1.0
+			VFX.spawn_cold_breath(get_parent(), global_position + Vector2(fx * 5.0, -18.0), fx)
 	_handle_actions()
 	_refresh_torch_light()
 
@@ -435,6 +522,7 @@ func handle_movement(delta: float) -> void:
 		var rate := MOVE_ACCEL * 1.25 if input_direction != Vector2.ZERO else MOVE_FRICTION
 		velocity = velocity.move_toward(target_vel, rate * delta)
 		move_and_slide()
+		GameState.distance_traveled += velocity.length() * delta
 		_sync_mounted_dino(delta)
 		if _dust:
 			_dust.emitting = (not GameState.low_spec) and velocity.length() > 55.0
@@ -448,6 +536,7 @@ func handle_movement(delta: float) -> void:
 	var rate := MOVE_ACCEL if input_direction != Vector2.ZERO else MOVE_FRICTION
 	velocity = velocity.move_toward(target_vel, rate * delta)
 	move_and_slide()
+	GameState.distance_traveled += velocity.length() * delta
 
 	if _dust:
 		_dust.emitting = (not GameState.low_spec) and want_sprint and velocity.length() > 40.0
@@ -517,6 +606,7 @@ func dismount() -> void:
 		if mounted_dino._sprite:
 			mounted_dino._sprite.position.y = 0.0
 			mounted_dino._sprite.rotation = 0.0
+			mounted_dino._sprite.frame = 0
 		var wm := get_tree().get_first_node_in_group("world")
 		if wm and wm.has_method("sync_mounted_animal"):
 			wm.sync_mounted_animal(dname, false, mounted_dino.global_position, dflip)
@@ -537,14 +627,20 @@ func _sync_mounted_dino(delta: float) -> void:
 			mounted_dino._sprite.flip_h = last_direction.x > 0
 		if velocity.length() > 8.0:
 			_mount_walk_t += delta * 15.0
-			var bob := -absf(sin(_mount_walk_t)) * 3.5
+			var bob := -absf(sin(_mount_walk_t)) * 3.0
 			mounted_dino._sprite.position.y = bob
-			mounted_dino._sprite.rotation = sin(_mount_walk_t) * 0.05
+			mounted_dino._sprite.rotation = sin(_mount_walk_t) * 0.045
+			if mounted_dino._sprite.hframes > 1:
+				mounted_dino._sprite.frame = int(_mount_walk_t * 0.9) % mounted_dino._sprite.hframes
 			if sprite and not (_lunge_tween and _lunge_tween.is_valid()):
 				sprite.position = Vector2(0, -13.0 + bob)
 		else:
 			mounted_dino._sprite.position.y = 0.0
 			mounted_dino._sprite.rotation = 0.0
+			if mounted_dino._sprite.hframes > 1:
+				mounted_dino._sprite.frame = 0
+		if mounted_dino._sun_shadow:
+			VFX.sync_sun_shadow(mounted_dino._sun_shadow, mounted_dino._sprite)
 
 	if mounted_dino.species in ["triceratops", "ankylosaurus", "stegosaurus", "mammoth"] and velocity.length() > 50.0:
 		_ram_timer -= delta
@@ -630,7 +726,9 @@ func _update_target() -> void:
 			best = body
 
 	# lửa trại không có va chạm nên phải quét theo nhóm
-	if best_pri > 2:
+	# (>= 2 để lửa trại còn so được khoảng cách với cửa/rương cùng hạng 2;
+	#  trước đây điều kiện > 2 làm nhánh so sánh bên trong thành code chết)
+	if best_pri >= 2:
 		for fire in get_tree().get_nodes_in_group("fire"):
 			if not is_instance_valid(fire):
 				continue
@@ -818,11 +916,8 @@ func _handle_actions() -> void:
 	if Input.is_action_just_pressed("craft"):
 		EventBus.request_toggle_craft.emit()
 
-	if Input.is_action_just_pressed("pause"):
-		if GameState.in_build_mode():
-			GameState.exit_build_mode()
-		else:
-			EventBus.request_toggle_pause.emit()
+	# Phím Tạm dừng (ESC) do HUD xử lý: HUD chạy cả khi tree.paused nên mới
+	# đóng được bảng pause. Xử lý ở đây nữa sẽ toggle 2 lần mỗi lần bấm.
 
 
 func _try_hit() -> void:
@@ -887,7 +982,7 @@ func _shoot_spear(dir: Vector2) -> void:
 	var use_dino := GameState.count("dino_spear") > 0
 	var sp_tex := "res://assets/item_dino_spear.png" if use_dino else "res://assets/item_spear.png"
 	var sp_dmg := 5.5 if use_dino else 3.5
-	_spawn_projectile(sp_tex, dir, 250.0, 0.32, sp_dmg, dir.angle() + PI * 0.25 if use_dino else dir.angle() + PI * 0.5)
+	_spawn_projectile(sp_tex, dir, 250.0, 0.32, sp_dmg, dir.angle() + PI * 0.5)
 
 
 func _spawn_projectile(tex_path: String, dir: Vector2, dist: float, dur: float, dmg: float, rot: float) -> void:
@@ -900,7 +995,8 @@ func _spawn_projectile(tex_path: String, dir: Vector2, dist: float, dur: float, 
 
 	var spr := Sprite2D.new()
 	spr.texture = load(tex_path)
-	spr.scale = Vector2(0.8, 0.8)
+	var ps := 28.0 / float(maxi(28, spr.texture.get_height())) if spr.texture else 0.8
+	spr.scale = Vector2(ps, ps)
 	spr.rotation = rot
 	proj.add_child(spr)
 
@@ -978,3 +1074,26 @@ func play_footstep_sfx() -> void:
 	if velocity != Vector2.ZERO and sfx_footstep:
 		var random_pitch := randf_range(0.9, 1.1)
 		EventBus.play_sfx_2d.emit(sfx_footstep, global_position, random_pitch, -10.0)
+	if velocity.length() > 15.0 and not GameState.low_spec and not is_riding():
+		_step_side = -_step_side
+		var zid := ZoneDB.zone_at_world_pos(global_position)
+		var fp_col := Color(0.10, 0.12, 0.16, 0.18)
+		var dust_col := Color(0.85, 0.80, 0.70, 0.45)
+		match zid:
+			"ice_age_map":
+				fp_col = Color(0.32, 0.46, 0.62, 0.34)
+				dust_col = Color(0.92, 0.96, 1.0, 0.65)
+			"mangrove_map":
+				fp_col = Color(0.12, 0.18, 0.14, 0.30)
+				dust_col = Color(0.45, 0.56, 0.42, 0.50)
+				if randf() < 0.35:
+					VFX.spawn_water_ripple(get_parent(), global_position + Vector2(0, 2))
+			"ruins_map":
+				fp_col = Color(0.45, 0.35, 0.20, 0.28)
+				dust_col = Color(0.92, 0.82, 0.58, 0.50)
+			"mine_map":
+				fp_col = Color(0.14, 0.16, 0.20, 0.22)
+				dust_col = Color(0.68, 0.72, 0.78, 0.45)
+		if _dust:
+			_dust.color = dust_col
+		VFX.spawn_footprint(get_parent(), global_position, last_direction, _step_side, fp_col)
