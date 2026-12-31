@@ -55,6 +55,16 @@ var _tool_pivot: Node2D
 var _tool: Sprite2D
 var _recolor_mat: ShaderMaterial
 var _audio_listener: AudioListener2D
+var _gun_pivot: Node2D
+var _gun_sprite: Sprite2D
+var _gun_id := ""
+var _gun_kick := 0.0
+var _reload_t := 0.0
+var _reload_total := 1.0
+var _reload_gun := ""
+var _semi_ready := true
+var _cursor_aim_on := false
+var _muzzle_light: PointLight2D
 var _swinging := false
 var _swing_tween: Tween
 var _last_hint := ""
@@ -239,6 +249,7 @@ func _build_tool() -> void:
 	var tex := load("res://assets/item_axe.png") as Texture2D
 	_apply_tool_texture(tex)
 	_tool_pivot.add_child(_tool)
+	_build_gun_nodes()
 
 
 var _tool_base_scale := 0.6
@@ -301,6 +312,11 @@ func _refresh_tool_visibility() -> void:
 		return
 
 	var sel := GameState.selected_item()
+	if GunDB.is_gun(sel) and GameState.count(sel) > 0:
+		_equip_gun_visual(sel)
+		_tool_pivot.visible = false
+		return
+	_unequip_gun_visual()
 	var path := ""
 	if sel == "torch" and GameState.count("torch") > 0:
 		path = "res://assets/item_torch.png"
@@ -392,6 +408,7 @@ func _play_swing() -> void:
 
 
 func _process(delta: float) -> void:
+	_update_gun(delta)
 	_update_player_shadow(delta)
 	if sprite and not GameState.is_dead and not is_downed and not GameState.low_spec:
 		if velocity.length() < 5.0:
@@ -511,11 +528,14 @@ func handle_movement(delta: float) -> void:
 		GameState.sprinting = false
 		var raw_spd := 158.0
 		match mounted_dino.species:
+			"horse": raw_spd = 232.0
 			"parasaur": raw_spd = 215.0
+			"reindeer": raw_spd = 214.0
 			"deer": raw_spd = 208.0
 			"stegosaurus": raw_spd = 168.0
 			"triceratops": raw_spd = 158.0
 			"mammoth": raw_spd = 152.0
+			"brachiosaurus": raw_spd = 148.0
 			"ankylosaurus": raw_spd = 146.0
 		var mount_spd := raw_spd * (1.10 if amulet_mult > 1.0 else 1.0)
 		var target_vel := input_direction * mount_spd
@@ -591,6 +611,9 @@ func toggle_mount() -> bool:
 		"ankylosaurus": perk = "Chùy đá ủi vỡ CẢ Mỏ Quặng Sắt lẫn Đá tảng!"
 		"stegosaurus": perk = "Đuôi gai quật ngã mọi kẻ địch áp sát!"
 		"mammoth": perk = "Ngà voi khổng lồ húc đổ cây, băng tinh thể & quái!"
+		"brachiosaurus": perk = "Bước chân khổng lồ húc đổ cây, đá & quái vật!"
+		"horse": perk = "Phi nước đại thần tốc nhanh nhất vùng đất!"
+		"reindeer": perk = "Lướt băng tuyết siêu tốc!"
 		"deer": perk = "Phi nước đại xuyên rừng!"
 	GameState.message_requested.emit("Đang cưỡi %s — %s (R để xuống)" % [mounted_dino.display_name, perk], Color("8ee88e"))
 	return true
@@ -642,7 +665,7 @@ func _sync_mounted_dino(delta: float) -> void:
 		if mounted_dino._sun_shadow:
 			VFX.sync_sun_shadow(mounted_dino._sun_shadow, mounted_dino._sprite)
 
-	if mounted_dino.species in ["triceratops", "ankylosaurus", "stegosaurus", "mammoth"] and velocity.length() > 50.0:
+	if mounted_dino.species in ["triceratops", "ankylosaurus", "stegosaurus", "mammoth", "brachiosaurus"] and velocity.length() > 50.0:
 		_ram_timer -= delta
 		if _ram_timer <= 0.0:
 			_try_triceratops_ram()
@@ -854,6 +877,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _mouse_place_held:
 				_try_drag_place(true)
 		elif event.button_index == MOUSE_BUTTON_LEFT:
+			if not event.pressed:
+				_semi_ready = true
 			# Minecraft: chuột trái = PHÁ khối khi đang cầm khối, ngược lại là đánh/chặt
 			if GameState.in_build_mode():
 				_mouse_break_held = event.pressed
@@ -868,6 +893,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			GameState.cycle_build_item()
 		elif event.keycode == KEY_R:
 			toggle_mount()
+		elif event.keycode == KEY_V:
+			GameState.cycle_gun()
+		elif event.keycode == KEY_T:
+			start_reload()
 		elif event.keycode >= KEY_1 and event.keycode <= KEY_9:
 			GameState.select_slot(event.keycode - KEY_1)
 		elif event.keycode == KEY_0:
@@ -944,6 +973,11 @@ func _try_mouse_attack() -> void:
 		else:
 			last_direction = Vector2(0, signf(n.y))
 		sprite.flip_h = last_direction.x < 0
+
+	var gun_sel := GameState.selected_item()
+	if GunDB.is_gun(gun_sel) and GameState.count(gun_sel) > 0:
+		_fire_gun(gun_sel)
+		return
 
 	if GameState.selected_item() == "bow" and GameState.count("bow") > 0 and aim.length() > 4.0:
 		_hit_timer = 0.34
@@ -1062,6 +1096,9 @@ func _on_died() -> void:
 	anim_player.stop()
 	if _tool_pivot:
 		_tool_pivot.visible = false
+	if _gun_pivot:
+		_gun_pivot.visible = false
+	_set_aim_cursor(false)
 	EventBus.interact_hint_changed.emit("")
 	if sprite:
 		var tw := create_tween()
@@ -1097,3 +1134,440 @@ func play_footstep_sfx() -> void:
 		if _dust:
 			_dust.color = dust_col
 		VFX.spawn_footprint(get_parent(), global_position, last_direction, _step_side, fp_col)
+
+
+# =============================================================================
+# SÚNG: cầm tay, bắn tia (hitscan), giật, nạp đạn, vỏ đạn, hiệu ứng & âm thanh
+# =============================================================================
+
+func _build_gun_nodes() -> void:
+	_gun_pivot = Node2D.new()
+	_gun_pivot.name = "GunPivot"
+	_gun_pivot.position = Vector2(0, -12)
+	_gun_pivot.visible = false
+	add_child(_gun_pivot)
+	_gun_sprite = Sprite2D.new()
+	_gun_sprite.name = "GunSprite"
+	_gun_pivot.add_child(_gun_sprite)
+
+
+func _equip_gun_visual(gid: String) -> void:
+	if not _gun_pivot:
+		return
+	var path := "res://assets/gun_%s.png" % gid
+	if not ResourceLoader.exists(path):
+		return
+	var tex := load(path) as Texture2D
+	var g: Dictionary = GunDB.GUNS[gid]
+	_gun_sprite.texture = tex
+	_gun_sprite.scale = Vector2.ONE * float(g["scale"])
+	_gun_sprite.offset = Vector2(tex.get_width() * 0.5 - float(g["grip_x"]), 0.0)
+	_gun_id = gid
+	_gun_pivot.visible = not GameState.is_dead
+	GameState.gun_changed.emit()
+
+
+func _unequip_gun_visual() -> void:
+	if _gun_pivot:
+		_gun_pivot.visible = false
+	_gun_id = ""
+	_set_aim_cursor(false)
+
+
+func _set_aim_cursor(on: bool) -> void:
+	if on == _cursor_aim_on:
+		return
+	if DisplayServer.get_name() == "headless" or not is_multiplayer_authority():
+		_cursor_aim_on = on
+		return
+	_cursor_aim_on = on
+	if on and ResourceLoader.exists("res://assets/ui_crosshair.png"):
+		Input.set_custom_mouse_cursor(load("res://assets/ui_crosshair.png"), Input.CURSOR_ARROW, Vector2(16, 16))
+	else:
+		Input.set_custom_mouse_cursor(null, Input.CURSOR_ARROW)
+
+
+func _ui_modal_open() -> bool:
+	if get_tree().paused:
+		return true
+	var w := get_tree().get_first_node_in_group("world")
+	var hud := w.get_node_or_null("HUD") if w else null
+	return hud != null and hud.has_method("is_modal_open") and bool(hud.call("is_modal_open"))
+
+
+func _muzzle_local(g: Dictionary) -> Vector2:
+	var tex := _gun_sprite.texture
+	if tex == null:
+		return Vector2(14, 0)
+	var sc := float(g["scale"])
+	var mx := (float(tex.get_width()) - 2.0 - float(g["grip_x"])) * sc
+	var my := (float(g["barrel_y"]) - float(tex.get_height()) * 0.5) * sc
+	if _gun_sprite.flip_v:
+		my = -my
+	return Vector2(mx, my)
+
+
+func _muzzle_world(g: Dictionary) -> Vector2:
+	return _gun_pivot.global_position + _muzzle_local(g).rotated(_gun_pivot.rotation)
+
+
+func _update_gun(delta: float) -> void:
+	if not is_physics_processing():
+		return
+	if multiplayer.has_multiplayer_peer() and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer) \
+			and multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
+		return
+	if not is_multiplayer_authority():
+		return
+	if _reload_t > 0.0:
+		if GameState.selected_item() != _reload_gun or GameState.is_dead:
+			_cancel_reload()
+		else:
+			_reload_t -= delta
+			if _reload_t <= 0.0:
+				_finish_reload()
+	if not _gun_pivot or not _gun_pivot.visible or _gun_id == "":
+		return
+	var g: Dictionary = GunDB.GUNS.get(_gun_id, {})
+	if g.is_empty():
+		return
+	# Hết đạn trong băng mà còn dự trữ -> tự nạp sau khi hết nhịp bắn
+	if _reload_t <= 0.0 and _hit_timer <= 0.0 and GameState.gun_mag(_gun_id) <= 0 \
+			and GameState.count(String(g["ammo"])) > 0:
+		start_reload()
+	var origin := _gun_pivot.global_position
+	var aim := get_global_mouse_position() - origin
+	if aim.length() < 1.0:
+		aim = Vector2.LEFT if (sprite and sprite.flip_h) else Vector2.RIGHT
+	var left := aim.x < 0.0
+	_gun_pivot.rotation = aim.angle()
+	_gun_sprite.flip_v = left
+	_gun_pivot.z_index = -1 if aim.y < -absf(aim.x) * 1.3 else 1
+	if sprite and not GameState.is_dead and not is_downed:
+		sprite.flip_h = left
+	_gun_kick = lerpf(_gun_kick, 0.0, clampf(delta * 15.0, 0.0, 1.0))
+	_gun_sprite.position = Vector2(-_gun_kick, 0.0)
+	var tilt := 0.0
+	if _reload_t > 0.0:
+		var frac := 1.0 - _reload_t / maxf(0.01, _reload_total)
+		tilt = sin(frac * PI) * 0.62 * (1.0 if left else -1.0)
+		_gun_sprite.position.y += sin(frac * PI * 6.0) * 0.5
+	_gun_sprite.rotation = lerpf(_gun_sprite.rotation, tilt, clampf(delta * 14.0, 0.0, 1.0))
+	_set_aim_cursor(not _ui_modal_open() and not GameState.is_dead)
+
+
+func start_reload() -> void:
+	var gid := GameState.selected_item()
+	if not GunDB.is_gun(gid) or _reload_t > 0.0 or GameState.is_dead:
+		return
+	var g: Dictionary = GunDB.GUNS[gid]
+	if GameState.gun_mag(gid) >= int(g["mag"]):
+		return
+	var ammo_id := String(g["ammo"])
+	if GameState.count(ammo_id) <= 0:
+		GameState.message_requested.emit("Hết %s — mua thêm ở Cửa Hàng Súng Đạn (Làng Bồ Câu)!" % ItemDB.item_name(ammo_id), Color("ff6b6b"))
+		EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_gun_dry(), global_position, 1.0, -4.0)
+		return
+	_reload_gun = gid
+	_reload_total = float(g["reload"])
+	_reload_t = _reload_total
+	GameState.gun_reloading = true
+	GameState.gun_changed.emit()
+	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_gun_reload(gid), global_position, 1.0, -5.0)
+
+
+func _finish_reload() -> void:
+	var gid := _reload_gun
+	_reload_t = 0.0
+	_reload_gun = ""
+	GameState.gun_reloading = false
+	if GunDB.is_gun(gid) and GameState.count(gid) > 0:
+		var g: Dictionary = GunDB.GUNS[gid]
+		var ammo_id := String(g["ammo"])
+		var need := int(g["mag"]) - GameState.gun_mag(gid)
+		var take := mini(need, GameState.count(ammo_id))
+		if take > 0:
+			GameState.remove_item(ammo_id, take)
+			GameState.gun_mags[gid] = GameState.gun_mag(gid) + take
+	GameState.gun_changed.emit()
+
+
+func _cancel_reload() -> void:
+	_reload_t = 0.0
+	_reload_gun = ""
+	GameState.gun_reloading = false
+	GameState.gun_changed.emit()
+
+
+func _fire_gun(gid: String) -> void:
+	if _ui_modal_open() or not _gun_pivot or not _gun_pivot.visible or _gun_id != gid:
+		return
+	var g: Dictionary = GunDB.GUNS[gid]
+	if _reload_t > 0.0:
+		return
+	if not bool(g["auto"]) and not _semi_ready:
+		return
+	_semi_ready = false
+	var mag := GameState.gun_mag(gid)
+	if mag <= 0:
+		_hit_timer = 0.28
+		EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_gun_dry(), global_position, 1.0, -3.0)
+		if GameState.count(String(g["ammo"])) > 0:
+			start_reload()
+		else:
+			GameState.message_requested.emit("Hết %s — mua thêm ở Cửa Hàng Súng Đạn (Làng Bồ Câu)!" % ItemDB.item_name(String(g["ammo"])), Color("ff6b6b"))
+		return
+
+	GameState.gun_mags[gid] = mag - 1
+	GameState.gun_changed.emit()
+	_hit_timer = float(g["cooldown"])
+	_gun_kick = float(g["kick"])
+
+	var aim := get_global_mouse_position() - _gun_pivot.global_position
+	if aim.length() < 1.0:
+		aim = Vector2.LEFT if sprite.flip_h else Vector2.RIGHT
+	var base_ang := aim.angle()
+	var muzzle := _muzzle_world(g)
+	var pellets := int(g["pellets"])
+	var solid_hit_pos := Vector2.ZERO
+	var any_solid := false
+	var first_end := muzzle + Vector2.from_angle(base_ang) * float(g["range"])
+	for i in pellets:
+		var ang := base_ang + randf_range(-1.0, 1.0) * float(g["spread"])
+		var res := _gun_trace(muzzle, Vector2.from_angle(ang), g, pellets == 1)
+		if i == 0:
+			first_end = res["end"]
+		if String(res["kind"]) == "solid" and not any_solid:
+			any_solid = true
+			solid_hit_pos = res["end"]
+
+	var w_net := get_tree().get_first_node_in_group("world")
+	if w_net and w_net.has_method("broadcast_gun_shot"):
+		w_net.broadcast_gun_shot(gid, muzzle, first_end)
+
+	# Âm thanh nổ (to, thay đổi cao độ nhẹ), tiếng đạn găm, lên đạn pump
+	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_gun(gid), muzzle, randf_range(0.97, 1.04), -1.0)
+	if any_solid:
+		var tmr := get_tree().create_timer(clampf(muzzle.distance_to(solid_hit_pos) / 2600.0, 0.02, 0.3))
+		tmr.timeout.connect(func() -> void:
+			EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_bullet_impact(), solid_hit_pos, randf_range(0.9, 1.1), -9.0)
+		)
+	if bool(g.get("pump", false)) and mag - 1 > 0:
+		var pump_t := get_tree().create_timer(minf(0.42, float(g["cooldown"]) * 0.45))
+		pump_t.timeout.connect(func() -> void:
+			if is_instance_valid(self):
+				EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_gun_pump(), global_position, 1.0, -4.0)
+				_eject_shell(Color("d9483b") if pellets > 1 else Color("e0b24a"), true)
+		)
+	elif not bool(g.get("pump", false)):
+		_eject_shell(Color("e0b24a"), false)
+
+	_spawn_muzzle_flash(g)
+	shake_camera(float(g["recoil"]), 0.09)
+
+
+## Bắn tia: trả về điểm kết thúc + loại va chạm. Tự bỏ qua nước, thú đã thuần, vật chết.
+func _gun_trace(from_pos: Vector2, dir: Vector2, g: Dictionary, show_numbers: bool) -> Dictionary:
+	var space := get_world_2d().direct_space_state
+	var max_range := float(g["range"])
+	var to_pos := from_pos + dir * max_range
+	var dmg := float(g["damage"])
+	var pierce_left := int(g["pierce"])
+	var excl: Array[RID] = [get_rid()]
+	var cursor := from_pos
+	var end_pos := to_pos
+	var kind := "none"
+	for _i in 10:
+		var q := PhysicsRayQueryParameters2D.create(cursor, to_pos, 1 | 4 | 8 | 16, excl)
+		var hit := space.intersect_ray(q)
+		if hit.is_empty():
+			end_pos = to_pos
+			break
+		var col: Object = hit["collider"]
+		var pos: Vector2 = hit["position"]
+		var rid: RID = hit["rid"]
+		if col is TileMapLayer:
+			excl.append(rid)          # mặt nước: đạn bay qua
+			cursor = pos
+			continue
+		if col is Enemy:
+			var en := col as Enemy
+			if en.is_dead():
+				excl.append(rid)
+				cursor = pos
+				continue
+			en.hurt(dmg, global_position)
+			_gun_hit_fx(pos, true, dmg, show_numbers)
+			kind = "flesh"
+			pierce_left -= 1
+			if pierce_left <= 0:
+				end_pos = pos
+				break
+			excl.append(rid)
+			cursor = pos
+			continue
+		if col is Animal:
+			var an := col as Animal
+			if an.is_dead() or an.is_tamed():
+				excl.append(rid)
+				cursor = pos
+				continue
+			an.hurt(dmg * 1.5, global_position)
+			_gun_hit_fx(pos, true, dmg * 1.5, show_numbers)
+			kind = "flesh"
+			pierce_left -= 1
+			if pierce_left <= 0:
+				end_pos = pos
+				break
+			excl.append(rid)
+			cursor = pos
+			continue
+		# Cây / đá / công trình
+		end_pos = pos
+		kind = "solid"
+		_gun_hit_fx(pos, false, 0.0, false)
+		break
+	_spawn_tracer(from_pos, end_pos, g)
+	return {"end": end_pos, "kind": kind}
+
+
+func _gun_hit_fx(pos: Vector2, flesh: bool, dmg: float, show_number: bool) -> void:
+	var parent := get_parent()
+	if parent == null or GameState.low_spec:
+		return
+	if flesh:
+		VFX.spawn_burst(parent, pos, Color(0.85, 0.22, 0.22, 0.95), 6, 85.0, 0.8, 120.0)
+		VFX.spawn_hit_ring(parent, pos)
+		if show_number:
+			VFX.spawn_floating_text(parent, pos + Vector2(0, -10), "-%d" % int(round(dmg)), Color("ffd166"))
+	else:
+		VFX.spawn_sparks(parent, pos, Color("ffd9a0"), 5)
+		VFX.spawn_burst(parent, pos, Color(0.72, 0.64, 0.52, 0.8), 3, 45.0, 0.7, 90.0)
+
+
+func _spawn_tracer(a: Vector2, b: Vector2, g: Dictionary) -> void:
+	var parent := get_parent()
+	if parent == null:
+		return
+	var heavy := float(g["damage"]) >= 20.0
+	var line := Line2D.new()
+	line.top_level = true
+	line.z_index = 12
+	line.width = 2.4 if heavy else (1.0 if int(g["pellets"]) > 1 else 1.6)
+	line.default_color = Color(1.0, 0.94, 0.7, 0.9)
+	var grad := Gradient.new()
+	grad.set_color(0, Color(1.0, 0.92, 0.6, 0.0))
+	grad.set_color(1, Color(1.0, 0.97, 0.82, 0.95))
+	line.gradient = grad
+	line.points = PackedVector2Array([a, b])
+	parent.add_child(line)
+	var tw := line.create_tween()
+	tw.tween_property(line, "modulate:a", 0.0, 0.14 if heavy else 0.07)
+	tw.tween_callback(line.queue_free)
+
+
+func _spawn_muzzle_flash(g: Dictionary) -> void:
+	if GameState.low_spec or not _gun_pivot:
+		return
+	var mp := _muzzle_local(g)
+	var big := 1.55 if int(g["pellets"]) > 1 else (1.25 if float(g["damage"]) >= 20.0 else 1.0)
+	var mat := CanvasItemMaterial.new()
+	mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	var outer := Polygon2D.new()
+	outer.polygon = PackedVector2Array([
+		Vector2(-1, -3.2), Vector2(3, -1.8), Vector2(9, -2.6), Vector2(12, -0.6), Vector2(18, 0.0),
+		Vector2(12, 0.6), Vector2(9, 2.6), Vector2(3, 1.8), Vector2(-1, 3.2), Vector2(1, 0)])
+	outer.color = Color(1.0, 0.72, 0.28, 0.95)
+	outer.material = mat
+	outer.position = mp
+	outer.scale = Vector2(big, big) * randf_range(0.85, 1.15)
+	outer.z_index = 3
+	_gun_pivot.add_child(outer)
+	var inner := Polygon2D.new()
+	inner.polygon = PackedVector2Array([
+		Vector2(-1, -1.6), Vector2(4, -1.0), Vector2(10, 0.0), Vector2(4, 1.0), Vector2(-1, 1.6)])
+	inner.color = Color(1.0, 0.97, 0.80, 1.0)
+	inner.material = mat
+	inner.position = mp
+	inner.scale = Vector2(big, big)
+	inner.z_index = 4
+	_gun_pivot.add_child(inner)
+	for f in [outer, inner]:
+		var tw: Tween = f.create_tween()
+		tw.tween_property(f, "modulate:a", 0.0, 0.065)
+		tw.tween_callback(f.queue_free)
+	# Ánh chớp đầu nòng chiếu sáng cảnh xung quanh (rõ nhất ban đêm)
+	if _muzzle_light == null and ResourceLoader.exists("res://assets/light_soft.png"):
+		_muzzle_light = PointLight2D.new()
+		_muzzle_light.texture = load("res://assets/light_soft.png")
+		_muzzle_light.color = Color(1.0, 0.78, 0.45)
+		_muzzle_light.texture_scale = 1.35
+		_muzzle_light.energy = 0.0
+		add_child(_muzzle_light)
+	if _muzzle_light:
+		_muzzle_light.global_position = _muzzle_world(g)
+		_muzzle_light.energy = 1.25 * big
+		var lt := _muzzle_light.create_tween()
+		lt.tween_property(_muzzle_light, "energy", 0.0, 0.09)
+	# Khói thuốc súng mảnh tản lên từ đầu nòng
+	var parent := get_parent()
+	if parent != null:
+		var smoke := CPUParticles2D.new()
+		smoke.texture = VFX.get_pixel_texture()
+		smoke.global_position = _muzzle_world(g)
+		smoke.z_index = 12
+		smoke.emitting = true
+		smoke.one_shot = true
+		smoke.explosiveness = 0.82
+		smoke.amount = 6 if int(g["pellets"]) > 1 else 4
+		smoke.lifetime = 0.46
+		var fdir := Vector2.from_angle(_gun_pivot.rotation)
+		smoke.direction = (fdir * 0.75 + Vector2(0, -0.55)).normalized()
+		smoke.spread = 32.0
+		smoke.gravity = Vector2(0, -24)
+		smoke.initial_velocity_min = 14.0
+		smoke.initial_velocity_max = 34.0
+		smoke.scale_amount_min = 0.9
+		smoke.scale_amount_max = 1.8 * big
+		smoke.color = Color(0.86, 0.88, 0.92, 0.36)
+		parent.add_child(smoke)
+		smoke.finished.connect(smoke.queue_free)
+
+
+## Vỏ đạn văng ra, rơi xuống đất kêu "tinh" nhẹ
+func _eject_shell(shell_color: Color, big: bool) -> void:
+	var parent := get_parent()
+	if parent == null or GameState.low_spec or not _gun_pivot:
+		return
+	var spr := Sprite2D.new()
+	spr.texture = VFX.get_pixel_texture()
+	spr.top_level = true
+	spr.z_index = 11
+	spr.scale = Vector2(2.6, 1.5) if big else Vector2(1.8, 1.1)
+	spr.modulate = shell_color
+	var aim_v := Vector2.from_angle(_gun_pivot.rotation)
+	var side := Vector2(-aim_v.y, aim_v.x)
+	if side.y > 0.0:
+		side = -side        # ưu tiên văng lên phía trên
+	var start := _gun_pivot.global_position + aim_v * 5.0
+	spr.global_position = start
+	parent.add_child(spr)
+	var apex := start + side * randf_range(7.0, 12.0) + Vector2(0, -9)
+	var land := start + side * randf_range(12.0, 24.0) + Vector2(0, randf_range(10.0, 17.0))
+	var rot_tw := spr.create_tween()
+	rot_tw.tween_property(spr, "rotation", randf_range(-9.0, 9.0), 0.34)
+	var tw := spr.create_tween()
+	tw.tween_property(spr, "global_position", apex, 0.11).set_ease(Tween.EASE_OUT)
+	tw.tween_property(spr, "global_position", land, 0.17).set_ease(Tween.EASE_IN)
+	tw.tween_callback(func() -> void:
+		var now := Time.get_ticks_msec()
+		if now - _last_tink_msec > 110 and randf() < 0.75:
+			_last_tink_msec = now
+			EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_shell_drop(), land, randf_range(0.9, 1.15), -13.0)
+	)
+	tw.tween_interval(0.5)
+	tw.tween_property(spr, "modulate:a", 0.0, 0.7)
+	tw.tween_callback(spr.queue_free)
+
+
+var _last_tink_msec := 0

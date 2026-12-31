@@ -86,6 +86,15 @@ var _chest_panel: PanelContainer
 var _chest_bag_grid: GridContainer
 var _chest_box_grid: GridContainer
 var _active_chest: Node = null
+var _shop_panel: PanelContainer
+var _shop_coin_label: Label
+var _shop_list: VBoxContainer
+var _shop_buy_tab_btn: Button
+var _shop_sell_tab_btn: Button
+var _shop_tab := "buy"
+var _shop_open := false
+var _active_shop: Node = null
+var _coin_ammo_label: Label
 var _pause_panel: Control
 var _low_spec_btn: Button
 var _fullscreen_btn: Button
@@ -115,6 +124,7 @@ func _ready() -> void:
 	GameState.stats_changed.connect(_refresh_stats)
 	GameState.inventory_changed.connect(_refresh_inventory)
 	GameState.hotbar_changed.connect(_on_hotbar_changed)
+	GameState.gun_changed.connect(_refresh_inventory)
 	GameState.build_item_changed.connect(_refresh_build_banner)
 	GameState.message_requested.connect(_show_toast)
 	GameState.chat_received.connect(_on_chat_received)
@@ -124,6 +134,7 @@ func _ready() -> void:
 	EventBus.request_toggle_craft.connect(_toggle_craft)
 	EventBus.request_toggle_pause.connect(_toggle_pause)
 	EventBus.request_open_chest.connect(_open_chest)
+	EventBus.request_open_shop.connect(_open_shop)
 	EventBus.interact_hint_changed.connect(_on_interact_hint)
 
 	_refresh_stats()
@@ -224,6 +235,17 @@ func _process(delta: float) -> void:
 			_status_label.visible = not tags.is_empty()
 	_update_boss_bar()
 	_update_vignette()
+	if _shop_open and is_instance_valid(_active_shop):
+		var w := get_tree().get_first_node_in_group("world")
+		var lp: Node2D = w.get("local_player") if w else null
+		if is_instance_valid(lp) and lp.global_position.distance_to((_active_shop as Node2D).global_position) > 220.0:
+			_close_shop()
+
+
+func is_modal_open() -> bool:
+	return _paused or _craft_open or _inv_open or _world_map_open or _shop_open \
+		or (_chest_panel != null and _chest_panel.visible) \
+		or (_intro_panel != null and _intro_panel.visible)
 
 
 # --- Dựng giao diện ----------------------------------------------------------
@@ -250,6 +272,7 @@ func _build() -> void:
 	_build_inventory_panel()
 	_build_world_map_panel()
 	_build_chest_panel()
+	_build_shop_panel()
 	_build_pause_panel()
 	_build_intro_panel()
 	_build_death_panel()
@@ -282,6 +305,9 @@ func _build_stats() -> void:
 	_bars["health"] = _make_bar(box, "MÁU", Color("d84a4a"))
 	_bars["hunger"] = _make_bar(box, "ĐÓI", Color("e0913c"))
 	_bars["warmth"] = _make_bar(box, "ẤM", Color("ffb347"))
+	_coin_ammo_label = _label("🪙 0 Xu", 12, C_GOLD)
+	_coin_ammo_label.add_theme_constant_override("outline_size", 3)
+	box.add_child(_coin_ammo_label)
 
 
 func _make_bar(parent: Control, title: String, color: Color) -> ProgressBar:
@@ -658,7 +684,7 @@ func _build_toasts() -> void:
 	# neo dưới bảng chỉ số, phát triển xuống dưới -> không bao giờ đè lên hotbar
 	_toast_box = VBoxContainer.new()
 	_toast_box.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	_toast_box.position = Vector2(18, 168)
+	_toast_box.position = Vector2(18, 192)
 	_toast_box.add_theme_constant_override("separation", 4)
 	_toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_toast_box)
@@ -806,21 +832,53 @@ func _refresh_inventory() -> void:
 			continue
 		var holder := panel.get_child(0)
 		var count_label: Label = holder.get_node("Count")
-		var n := GameState.count(id)
-		count_label.text = str(n) if n > 0 else ""
 		var is_sel := (i == GameState.selected_slot)
-		panel.modulate = Color.WHITE if (n > 0 or is_sel) else Color(1, 1, 1, 0.45)
+		if id == "gun":
+			GameState.ensure_equipped_gun()
+			var eq := GameState.equipped_gun
+			var icon_rect := holder.get_child(0) as TextureRect
+			if icon_rect:
+				icon_rect.texture = ItemDB.item_icon(eq if eq != "" else "pistol")
+			if eq != "" and GunDB.GUNS.has(eq):
+				var ammo_id := String(GunDB.GUNS[eq]["ammo"])
+				count_label.text = "NẠP" if GameState.gun_reloading else ("%d/%d" % [GameState.gun_mag(eq), GameState.count(ammo_id)])
+				panel.tooltip_text = "%s (V đổi súng · T nạp đạn)" % ItemDB.item_name(eq)
+				panel.modulate = Color.WHITE
+			else:
+				count_label.text = ""
+				panel.tooltip_text = "Súng (mua tại Cửa Hàng Súng Đạn Làng Bồ Câu)"
+				panel.modulate = Color.WHITE if is_sel else Color(1, 1, 1, 0.45)
+		else:
+			var n := GameState.count(id)
+			count_label.text = str(n) if n > 0 else ""
+			panel.modulate = Color.WHITE if (n > 0 or is_sel) else Color(1, 1, 1, 0.45)
 		var sb := panel.get_theme_stylebox("panel") as StyleBoxFlat
 		if sb:
 			sb.border_color = C_GOLD if is_sel else Color(0, 0, 0, 0.65)
 			sb.set_border_width_all(3 if is_sel else 2)
+	_refresh_coin_ammo_hud()
 	if _craft_open:
 		_refresh_craft_list()
 	if _inv_open:
 		_refresh_inventory_panel()
 	if _chest_panel and _chest_panel.visible:
 		_refresh_chest_panel()
+	if _shop_open:
+		_refresh_shop_panel()
 	_refresh_build_banner(GameState.build_item)
+
+
+func _refresh_coin_ammo_hud() -> void:
+	if not _coin_ammo_label:
+		return
+	var coins := GameState.count("coin")
+	var sel := GameState.selected_item()
+	if GunDB.is_gun(sel) and GameState.count(sel) > 0:
+		var ammo_id := String(GunDB.GUNS[sel]["ammo"])
+		var st := "ĐANG NẠP..." if GameState.gun_reloading else ("%d/%d" % [GameState.gun_mag(sel), GameState.count(ammo_id)])
+		_coin_ammo_label.text = "🪙 %d Xu  ·  🔫 %s (%s)" % [coins, ItemDB.item_name(sel), st]
+	else:
+		_coin_ammo_label.text = "🪙 %d Xu" % coins
 
 
 func _refresh_build_banner(_id: String) -> void:
@@ -1725,6 +1783,16 @@ func _refresh_inv_detail() -> void:
 		_inv_detail_desc.text = "Công cụ / Vũ khí trên thanh phím tắt."
 		_inv_use_btn.text = "Cầm trên tay"
 		_inv_use_btn.visible = true
+	elif GunDB.is_gun(id):
+		_inv_detail_desc.text = "%s\n%s" % [GunDB.stats_line(id), String(GunDB.GUNS[id]["desc"])]
+		_inv_use_btn.text = "Cầm súng này"
+		_inv_use_btn.visible = true
+	elif GunDB.is_ammo(id):
+		_inv_detail_desc.text = "Đạn dùng cho súng · Bấm phím T khi cầm súng để nạp đạn."
+		_inv_use_btn.visible = false
+	elif id == "coin":
+		_inv_detail_desc.text = "Đồng Xu vàng · Dùng mua Súng & Đạn tại Cửa Hàng Súng Đạn ở Làng Bồ Câu."
+		_inv_use_btn.visible = false
 	else:
 		var recipe_desc := String(ItemDB.RECIPES.get(id, {}).get("desc", ""))
 		_inv_detail_desc.text = recipe_desc if recipe_desc != "" else "Nguyên liệu chế tạo · Có thể vứt ra đất để chia cho bạn."
@@ -1747,6 +1815,12 @@ func _use_selected_inv_item() -> void:
 	var hb := ItemDB.HOTBAR.find(id)
 	if hb != -1:
 		GameState.select_slot(hb)
+		_toggle_inventory()
+		return
+	if GunDB.is_gun(id):
+		GameState.equipped_gun = id
+		GameState.select_slot(ItemDB.HOTBAR.find("gun"))
+		GameState.gun_changed.emit()
 		_toggle_inventory()
 		return
 	var food := _find_food_info(id)
@@ -1914,6 +1988,244 @@ func _refresh_chest_panel() -> void:
 			_chest_box_grid.add_child(_make_chest_item_btn(String(id), nc, false))
 
 
+# --- Cửa Hàng Súng Đạn Làng Bồ Câu -------------------------------------------
+
+func _build_shop_panel() -> void:
+	_shop_panel = PanelContainer.new()
+	_shop_panel.name = "GunShopPanel"
+	_shop_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_shop_panel.position = Vector2(-320, -215)
+	_shop_panel.custom_minimum_size = Vector2(640, 430)
+	_shop_panel.add_theme_stylebox_override("panel", _panel_style())
+	_shop_panel.visible = false
+	_root.add_child(_shop_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	_shop_panel.add_child(vbox)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 10)
+	vbox.add_child(hdr)
+
+	var title := _label("🔫 CỬA HÀNG SÚNG ĐẠN LÀNG BỒ CÂU", 19, C_GOLD)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(title)
+
+	_shop_coin_label = _label("🪙 Xu của bạn: 0", 15, C_GOLD)
+	hdr.add_child(_shop_coin_label)
+
+	var sub := _label("Chuột trái: Bắn  ·  Phím T: Nạp đạn  ·  Phím V: Đổi nhanh giữa các súng đã mua", 12, C_DIM)
+	vbox.add_child(sub)
+
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 8)
+	vbox.add_child(tabs)
+
+	_shop_buy_tab_btn = Button.new()
+	_shop_buy_tab_btn.text = "🔫 Mua Súng & Đạn"
+	_shop_buy_tab_btn.custom_minimum_size = Vector2(190, 32)
+	_shop_buy_tab_btn.pressed.connect(func() -> void:
+		_shop_tab = "buy"
+		_refresh_shop_panel()
+	)
+	tabs.add_child(_shop_buy_tab_btn)
+
+	_shop_sell_tab_btn = Button.new()
+	_shop_sell_tab_btn.text = "💰 Bán Nguyên Liệu Lấy Xu"
+	_shop_sell_tab_btn.custom_minimum_size = Vector2(215, 32)
+	_shop_sell_tab_btn.pressed.connect(func() -> void:
+		_shop_tab = "sell"
+		_refresh_shop_panel()
+	)
+	tabs.add_child(_shop_sell_tab_btn)
+
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(600, 268)
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(sc)
+
+	_shop_list = VBoxContainer.new()
+	_shop_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_shop_list.add_theme_constant_override("separation", 6)
+	sc.add_child(_shop_list)
+
+	var close := Button.new()
+	close.text = "Đóng Cửa Hàng (ESC)"
+	close.custom_minimum_size = Vector2(0, 34)
+	close.pressed.connect(_close_shop)
+	vbox.add_child(close)
+
+
+func _open_shop(shop_node: Node = null) -> void:
+	if GameState.is_dead or GameState.has_won or _paused:
+		return
+	if _craft_open:
+		_toggle_craft()
+	if _inv_open:
+		_toggle_inventory()
+	if _world_map_open:
+		_toggle_world_map()
+	_active_shop = shop_node
+	_shop_open = true
+	_shop_panel.visible = true
+	_refresh_shop_panel()
+
+
+func _close_shop() -> void:
+	_shop_open = false
+	_active_shop = null
+	if _shop_panel:
+		_shop_panel.visible = false
+
+
+func _refresh_shop_panel() -> void:
+	if not _shop_panel or not _shop_list:
+		return
+	var coins := GameState.count("coin")
+	if _shop_coin_label:
+		_shop_coin_label.text = "🪙 Xu của bạn: %d" % coins
+	if _shop_buy_tab_btn:
+		_shop_buy_tab_btn.add_theme_color_override("font_color", C_GOLD if _shop_tab == "buy" else C_DIM)
+	if _shop_sell_tab_btn:
+		_shop_sell_tab_btn.add_theme_color_override("font_color", C_GOLD if _shop_tab == "sell" else C_DIM)
+
+	for c in _shop_list.get_children():
+		_shop_list.remove_child(c)
+		c.queue_free()
+
+	if _shop_tab == "buy":
+		for id in GunDB.SHOP_STOCK:
+			_shop_list.add_child(_make_shop_buy_row(id, coins))
+	else:
+		var any_sellable := false
+		for id in GunDB.SELL_PRICE.keys():
+			var s_id := String(id)
+			var qty := GameState.count(s_id)
+			if qty > 0:
+				any_sellable = true
+				_shop_list.add_child(_make_shop_sell_row(s_id, qty, int(GunDB.SELL_PRICE[id])))
+		if not any_sellable:
+			var empty_lbl := _label("Túi đồ chưa có nguyên liệu để bán. Hãy chặt gỗ, đào quặng, câu cá hoặc săn quái kiếm Xu!", 13, C_DIM)
+			empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			empty_lbl.custom_minimum_size = Vector2(560, 0)
+			_shop_list.add_child(empty_lbl)
+
+
+func _make_shop_row_card() -> PanelContainer:
+	var card := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.11, 0.12, 0.16, 0.94)
+	sb.set_corner_radius_all(7)
+	sb.set_border_width_all(1)
+	sb.border_color = Color(0.42, 0.36, 0.24, 0.78)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 7
+	sb.content_margin_bottom = 7
+	card.add_theme_stylebox_override("panel", sb)
+	return card
+
+
+func _make_shop_buy_row(id: String, coins: int) -> PanelContainer:
+	var card := _make_shop_row_card()
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	card.add_child(row)
+
+	var ic := TextureRect.new()
+	ic.texture = ItemDB.item_icon(id)
+	ic.custom_minimum_size = Vector2(44, 44)
+	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	row.add_child(ic)
+
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.add_theme_constant_override("separation", 2)
+	row.add_child(info)
+
+	var price := int(GunDB.SHOP_PRICE[id])
+	var is_gun := GunDB.is_gun(id)
+	var owned := GameState.count(id) > 0
+	if is_gun:
+		var ammo_name := ItemDB.item_name(String(GunDB.GUNS[id]["ammo"]))
+		var tag := "  [Đã sở hữu]" if owned else ""
+		info.add_child(_label("%s%s" % [ItemDB.item_name(id), tag], 14, C_GOOD if owned else C_GOLD))
+		info.add_child(_label("%s · Dùng %s" % [GunDB.stats_line(id), ammo_name], 11, Color("80ffdb")))
+		info.add_child(_label(String(GunDB.GUNS[id]["desc"]), 11, C_DIM))
+	else:
+		var pack_amt := int(GunDB.AMMO[id]["amount"])
+		var cur_ammo := GameState.count(id)
+		info.add_child(_label("%s (Gói +%d viên)  ·  Đang có: %d" % [ItemDB.item_name(id), pack_amt, cur_ammo], 14, C_TEXT))
+		info.add_child(_label("Bấm T khi cầm súng để nạp băng đạn mới.", 11, C_DIM))
+
+	var btn := Button.new()
+	btn.custom_minimum_size = Vector2(132, 36)
+	if is_gun and owned:
+		var eq_now: bool = (GameState.equipped_gun == id and String(ItemDB.HOTBAR[GameState.selected_slot]) == "gun")
+		btn.text = "Đang cầm" if eq_now else "Cầm ngay"
+		btn.disabled = eq_now
+		btn.add_theme_color_override("font_color", C_GOOD)
+		btn.pressed.connect(func() -> void:
+			GameState.equipped_gun = id
+			GameState.select_slot(ItemDB.HOTBAR.find("gun"))
+			GameState.gun_changed.emit()
+			_refresh_shop_panel()
+		)
+	else:
+		btn.text = "Mua (%d Xu)" % price
+		btn.add_theme_color_override("font_color", C_GOLD if coins >= price else C_BAD)
+		btn.pressed.connect(func() -> void:
+			GameState.shop_buy(id)
+			_refresh_shop_panel()
+		)
+	row.add_child(btn)
+	return card
+
+
+func _make_shop_sell_row(id: String, qty: int, unit_price: int) -> PanelContainer:
+	var card := _make_shop_row_card()
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	card.add_child(row)
+
+	var ic := TextureRect.new()
+	ic.texture = ItemDB.item_icon(id)
+	ic.custom_minimum_size = Vector2(38, 38)
+	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	row.add_child(ic)
+
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.add_theme_constant_override("separation", 2)
+	info.add_child(_label("%s  (Đang có: %d)" % [ItemDB.item_name(id), qty], 14, C_TEXT))
+	info.add_child(_label("Giá thu mua: +%d Xu / món" % unit_price, 11, C_GOLD))
+	row.add_child(info)
+
+	var b1 := Button.new()
+	b1.text = "Bán 1 (+%d)" % unit_price
+	b1.custom_minimum_size = Vector2(102, 34)
+	b1.pressed.connect(func() -> void:
+		GameState.shop_sell(id, 1)
+		_refresh_shop_panel()
+	)
+	row.add_child(b1)
+
+	var ball := Button.new()
+	ball.text = "Bán hết (+%d)" % (unit_price * qty)
+	ball.custom_minimum_size = Vector2(118, 34)
+	ball.add_theme_color_override("font_color", C_GOLD)
+	ball.pressed.connect(func() -> void:
+		GameState.shop_sell(id, qty)
+		_refresh_shop_panel()
+	)
+	row.add_child(ball)
+	return card
+
+
 # --- Tạm dừng & Cài đặt ------------------------------------------------------
 
 func _build_pause_panel() -> void:
@@ -1924,7 +2236,7 @@ func _build_pause_panel() -> void:
 
 	# Bảng phím tắt gọn đầy đủ (bổ sung O mục tiêu, X vứt đồ, F11 toàn màn hình)
 	var keys := _label(
-		"1-0 chọn ô · B đổi khối · R cưỡi thú · Q ăn nhanh · X vứt đồ (trong Túi)\n" +
+		"1-0 chọn ô · V đổi súng · T nạp đạn · B đổi khối · R cưỡi thú · Q ăn nhanh · X vứt đồ\n" +
 		"Tab/I túi · C chế tạo · G bản đồ · O mục tiêu · M minimap · F3 máy yếu · F11 toàn màn",
 		12, C_DIM)
 	keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2026,6 +2338,15 @@ func _build_pause_panel() -> void:
 func _handle_pause_key() -> void:
 	if _paused:
 		_toggle_pause()
+		return
+	if _shop_open:
+		_close_shop()
+		return
+	if _chest_panel and _chest_panel.visible:
+		_close_chest()
+		return
+	if _world_map_open:
+		_toggle_world_map()
 		return
 	if _craft_open:
 		_toggle_craft()

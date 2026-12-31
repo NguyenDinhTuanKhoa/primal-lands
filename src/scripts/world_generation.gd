@@ -21,10 +21,19 @@ const MANGROVE_TREE_SCENE := preload("res://scenes/MangroveTree.tscn")
 const MANGROVE_BUSH_SCENE := preload("res://scenes/MangroveBush.tscn")
 const SNOW_PINE_SCENE := preload("res://scenes/SnowPine.tscn")
 const ICE_CRYSTAL_SCENE := preload("res://scenes/IceCrystal.tscn")
+const CHERRY_SCENE := preload("res://scenes/CherryTree.tscn")
+const BIRCH_SCENE := preload("res://scenes/BirchTree.tscn")
+const BAMBOO_SCENE := preload("res://scenes/BambooClump.tscn")
+const BANANA_SCENE := preload("res://scenes/BananaTree.tscn")
+const CYCAD_SCENE := preload("res://scenes/CycadTree.tscn")
+const LOTUS_SCENE := preload("res://scenes/LotusBush.tscn")
+const FROST_BUSH_SCENE := preload("res://scenes/FrostBerryBush.tscn")
 const ANCIENT_CHEST_SCENE := preload("res://scenes/AncientChest.tscn")
 const SHIPWRECK_SCRIPT := preload("res://scripts/shipwreck.gd")
 const PORTAL_SCRIPT := preload("res://scripts/map_portal.gd")
 const FOUNTAIN_SCRIPT := preload("res://scripts/village_fountain.gd")
+const GUN_SHOP_SCRIPT := preload("res://scripts/gun_shop.gd")
+const GUN_SHOP_TILE := Vector2i(-5, 8) # Góc Tây-Nam quảng trường Làng Bồ Câu (hiện ngay trên Minimap, không đụng 14 tượng)
 const STATUE_SCRIPT := preload("res://scripts/memorial_statue.gd")
 const AQUATIC_SCRIPT := preload("res://scripts/aquatic_creature.gd")
 const SHIPWRECK_TILE := Vector2i(6, 3) # Xác tàu đắm Rạng Đông nằm sát bờ hồ khởi đầu
@@ -542,6 +551,11 @@ func _is_village_road_tile(tile: Vector2i) -> bool:
 		return true
 	if Vector2(tile - Vector2i(-11, 10)).length() <= 1.3 or Vector2(tile - Vector2i(11, 10)).length() <= 1.3:
 		return true
+	# Lối lát đá nối trục đường chính Nam vào sân trước Cửa Hàng Súng Đạn (-5, 8)
+	if tile.y == 9 and tile.x >= -6 and tile.x <= 0:
+		return true
+	if tile.y == 8 and tile.x >= -6 and tile.x <= -4:
+		return true
 	return false
 
 
@@ -558,6 +572,8 @@ func _is_reserved_landmark_tile(tile: Vector2i) -> bool:
 	if _is_village_road_tile(tile):
 		return true
 	if Vector2(tile - ZoneDB.FOUNTAIN_TILE).length() <= 1.6:
+		return true
+	if Vector2(tile - GUN_SHOP_TILE).length() <= 2.2:
 		return true
 	if tile == SHIPWRECK_TILE or tile == SHIPWRECK_TILE + Vector2i(-1, 0):
 		return true
@@ -640,6 +656,14 @@ func generate_chunk_entities(chunk_pos: Vector2i) -> void:
 		fountain.global_position = tilemap_layer.map_to_local(ZoneDB.FOUNTAIN_TILE)
 		tile_nodes[ZoneDB.FOUNTAIN_TILE] = fountain
 
+	if GUN_SHOP_TILE.x >= cmin.x and GUN_SHOP_TILE.x < cmax.x and GUN_SHOP_TILE.y >= cmin.y and GUN_SHOP_TILE.y < cmax.y:
+		var shop := GUN_SHOP_SCRIPT.new()
+		shop.name = "GunShop"
+		shop.tile_pos = GUN_SHOP_TILE
+		container.add_child(shop)
+		shop.global_position = tilemap_layer.map_to_local(GUN_SHOP_TILE)
+		tile_nodes[GUN_SHOP_TILE] = shop
+
 	for st_var in ZoneDB.STATUE_TILES.keys():
 		var st_tile: Vector2i = st_var
 		if st_tile.x >= cmin.x and st_tile.x < cmax.x and st_tile.y >= cmin.y and st_tile.y < cmax.y:
@@ -711,18 +735,33 @@ func _spawn_zone_resource(zid: String, tile: Vector2i, pr: float, sr: float, par
 
 	match zid:
 		"pigeon_village":
-			# Làng Bồ Câu thoáng đãng dễ xây nhà: gần tâm mọc Sồi/Thông lấy gỗ sạch, vòng ngoài có vườn Táo, Hoa dại & Đá
-			if pr < 0.09:
-				var use_apple := (sr < 0.38 and Vector2(tile).length() > 9.0)
-				_spawn_entity(APPLE_SCENE if use_apple else (OAK_SCENE if sr < 0.72 else tree_sc), tile, parent)
-			elif pr < 0.115 and rock_sc:
+			# Làng Bồ Câu thoáng đãng dễ xây nhà: Sồi, Hoa Anh Đào, Táo, Hoa dại, Sen hồng & Đá
+			if pr < 0.095:
+				var far_ring := Vector2(tile).length() > 9.0
+				if far_ring and sr < 0.28:
+					_spawn_entity(CHERRY_SCENE, tile, parent)
+				elif far_ring and sr < 0.54:
+					_spawn_entity(APPLE_SCENE, tile, parent)
+				else:
+					_spawn_entity(OAK_SCENE if sr < 0.80 else tree_sc, tile, parent)
+			elif pr < 0.12 and rock_sc:
 				_spawn_entity(rock_sc, tile, parent)
-			elif pr < 0.165:
-				_spawn_entity(FLOWER_SCENE if sr < 0.55 else bush_sc, tile, parent)
+			elif pr < 0.17:
+				_spawn_entity(LOTUS_SCENE if sr < 0.25 else (FLOWER_SCENE if sr < 0.65 else bush_sc), tile, parent)
 		"forest_map":
-			# Map Rừng Nguyên Sinh dày đặc gỗ, táo, nấm rừng & bụi quả
+			# Map Rừng Nguyên Sinh dày đặc: Sồi, Bạch Dương vàng, Tre Trúc, Táo, Hoa Anh Đào & Nấm
 			if pr < 0.24:
-				var tsc := APPLE_SCENE if sr < 0.22 else (OAK_SCENE if sr < 0.62 else tree_sc)
+				var tsc: PackedScene = tree_sc
+				if sr < 0.20:
+					tsc = BIRCH_SCENE
+				elif sr < 0.36:
+					tsc = BAMBOO_SCENE
+				elif sr < 0.50:
+					tsc = APPLE_SCENE
+				elif sr < 0.60:
+					tsc = CHERRY_SCENE
+				elif sr < 0.84:
+					tsc = OAK_SCENE
 				_spawn_entity(tsc, tile, parent)
 			elif pr < 0.31:
 				_spawn_entity(MUSHROOM_SCENE if sr < 0.48 else bush_sc, tile, parent)
@@ -739,40 +778,61 @@ func _spawn_zone_resource(zid: String, tile: Vector2i, pr: float, sr: float, par
 			elif pr < 0.355:
 				_spawn_entity(MUSHROOM_SCENE, tile, parent)
 		"dino_map":
-			# Map Kỷ Khủng Long phủ đầy Dương Xỉ Khổng Lồ, Bụi Dương Xỉ & Cây Dừa
-			if pr < 0.18:
-				_spawn_entity(PALM_SCENE if sr < 0.22 else GIANT_FERN_SCENE, tile, parent)
-			elif pr < 0.29:
+			# Map Kỷ Khủng Long: Dương Xỉ Khổng Lồ, Cây Tuế Cổ Đại, Cây Chuối Rừng & Cây Dừa
+			if pr < 0.19:
+				var dsc: PackedScene = GIANT_FERN_SCENE
+				if sr < 0.26:
+					dsc = CYCAD_SCENE
+				elif sr < 0.44:
+					dsc = BANANA_SCENE
+				elif sr < 0.60:
+					dsc = PALM_SCENE
+				_spawn_entity(dsc, tile, parent)
+			elif pr < 0.295:
 				_spawn_entity(FERN_BUSH_SCENE, tile, parent)
-			elif pr < 0.32 and rock_sc:
+			elif pr < 0.325 and rock_sc:
 				_spawn_entity(rock_sc, tile, parent)
 		"ruins_map":
-			# Đảo Tàn Tích Cổ Đại: Cây Dừa nhiệt đới, Hoa hướng dương & Đá quanh đền
-			if pr < 0.12:
-				_spawn_entity(PALM_SCENE, tile, parent)
-			elif pr < 0.17:
-				_spawn_entity(FLOWER_SCENE, tile, parent)
-			elif pr < 0.21 and rock_sc:
+			# Đảo Tàn Tích Cổ Đại: Dừa, Chuối rừng, Hoa Anh Đào, Cây Tuế, Sen hồng & Hoa dại
+			if pr < 0.14:
+				var rsc: PackedScene = PALM_SCENE
+				if sr < 0.28:
+					rsc = BANANA_SCENE
+				elif sr < 0.52:
+					rsc = CHERRY_SCENE
+				elif sr < 0.72:
+					rsc = CYCAD_SCENE
+				_spawn_entity(rsc, tile, parent)
+			elif pr < 0.19:
+				_spawn_entity(LOTUS_SCENE if sr < 0.45 else FLOWER_SCENE, tile, parent)
+			elif pr < 0.23 and rock_sc:
 				_spawn_entity(rock_sc, tile, parent)
 		"mangrove_map":
-			# Map Rừng Ngập Mặn: dày đặc Cây Đước rễ chống, Bụi Lác ngập mặn, Dương Xỉ & Nấm ẩm
+			# Map Rừng Ngập Mặn: Cây Đước, Khóm Tre Trúc, Cây Chuối Rừng, Bụi Lác & Khóm Sen Hồng
 			if pr < 0.23:
-				_spawn_entity(MANGROVE_TREE_SCENE, tile, parent)
-			elif pr < 0.32:
-				_spawn_entity(MANGROVE_BUSH_SCENE if sr < 0.68 else FERN_BUSH_SCENE, tile, parent)
+				var msc: PackedScene = MANGROVE_TREE_SCENE
+				if sr < 0.18:
+					msc = BAMBOO_SCENE
+				elif sr < 0.32:
+					msc = BANANA_SCENE
+				_spawn_entity(msc, tile, parent)
+			elif pr < 0.325:
+				_spawn_entity(LOTUS_SCENE if sr < 0.30 else (MANGROVE_BUSH_SCENE if sr < 0.75 else FERN_BUSH_SCENE), tile, parent)
 			elif pr < 0.355:
 				_spawn_entity(MUSHROOM_SCENE, tile, parent)
 			elif pr < 0.375 and rock_sc:
 				_spawn_entity(rock_sc, tile, parent)
 		"ice_age_map":
-			# Map Kỷ Băng Hà: Cây Thông Tuyết, Tinh Thể Băng Vĩnh Cửu, Quặng Sắt & Đá băng
+			# Map Kỷ Băng Hà: Thông Tuyết, Bạch Dương vàng vùng ven, Tinh Thể Băng & Bụi Quả Tuyết
 			if pr < 0.18:
-				_spawn_entity(SNOW_PINE_SCENE, tile, parent)
-			elif pr < 0.28:
+				_spawn_entity(BIRCH_SCENE if sr < 0.16 else SNOW_PINE_SCENE, tile, parent)
+			elif pr < 0.275:
 				_spawn_entity(ICE_CRYSTAL_SCENE, tile, parent)
-			elif pr < 0.315:
+			elif pr < 0.31:
 				_spawn_entity(IRON_SCENE, tile, parent)
-			elif pr < 0.345 and rock_sc:
+			elif pr < 0.35:
+				_spawn_entity(FROST_BUSH_SCENE, tile, parent)
+			elif pr < 0.375 and rock_sc:
 				_spawn_entity(rock_sc, tile, parent)
 
 
@@ -792,17 +852,17 @@ func _try_spawn_aquatic(zid: String, tile: Vector2i, pr: float, sr: float, paren
 	var sp := "koi_fish"
 	match zid:
 		"pigeon_village":
-			sp = "koi_fish" if is_inland_pond else ("sea_turtle" if sr < 0.35 else ("crab" if sr < 0.72 else "koi_fish"))
+			sp = ("otter" if sr < 0.32 else "koi_fish") if is_inland_pond else ("dolphin" if sr < 0.30 else ("sea_turtle" if sr < 0.58 else ("crab" if sr < 0.80 else "koi_fish")))
 		"forest_map":
-			sp = "koi_fish" if sr < 0.70 else "sea_turtle"
+			sp = "otter" if sr < 0.38 else ("koi_fish" if sr < 0.78 else "sea_turtle")
 		"mine_map":
 			sp = "glow_jelly"
 		"dino_map":
-			sp = "plesiosaur" if (is_inland_pond and sr < 0.55) or sr < 0.32 else ("crab" if sr < 0.65 else "koi_fish")
+			sp = "plesiosaur" if (is_inland_pond and sr < 0.52) or sr < 0.30 else ("dolphin" if sr < 0.52 else ("crab" if sr < 0.78 else "koi_fish"))
 		"ruins_map":
-			sp = "sea_turtle" if sr < 0.45 else ("crab" if sr < 0.82 else "koi_fish")
+			sp = "dolphin" if sr < 0.34 else ("sea_turtle" if sr < 0.62 else ("crab" if sr < 0.84 else "koi_fish"))
 		"mangrove_map":
-			sp = "mudskipper" if sr < 0.56 else ("crab" if sr < 0.86 else "koi_fish")
+			sp = "mudskipper" if sr < 0.44 else ("otter" if sr < 0.70 else ("crab" if sr < 0.88 else "koi_fish"))
 		"ice_age_map":
 			sp = "narwhal" if (is_inland_pond and sr < 0.42) or sr < 0.28 else "seal"
 

@@ -13,6 +13,7 @@ signal request_restart_game
 signal request_toggle_craft
 signal request_toggle_pause
 signal request_open_chest(chest_node: Node)
+signal request_open_shop(shop_node: Node)
 signal interact_hint_changed(text: String)
 
 

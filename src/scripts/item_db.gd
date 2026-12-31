@@ -35,6 +35,11 @@ const ITEMS := {
 		"icon": "res://assets/item_apple.png",
 		"color": Color("e03c4a"),
 	},
+	"banana": {
+		"name": "Chuối rừng",
+		"icon": "res://assets/item_banana.png",
+		"color": Color("ffd166"),
+	},
 	"coconut": {
 		"name": "Quả dừa",
 		"icon": "res://assets/item_coconut.png",
@@ -295,10 +300,60 @@ const ITEMS := {
 		"icon": "res://assets/item_beacon.png",
 		"color": Color("ffd45e"),
 	},
+	"coin": {
+		"name": "Xu",
+		"icon": "res://assets/item_coin.png",
+		"color": Color("ffd966"),
+	},
+	"gun": {
+		"name": "Súng (V đổi súng)",
+		"icon": "res://assets/item_pistol.png",
+		"color": Color("9aa5b8"),
+	},
+	"pistol": {
+		"name": "Súng lục M1911",
+		"icon": "res://assets/item_pistol.png",
+		"color": Color("9aa5b8"),
+	},
+	"smg": {
+		"name": "Tiểu liên Uzi",
+		"icon": "res://assets/item_smg.png",
+		"color": Color("8b94a6"),
+	},
+	"shotgun": {
+		"name": "Súng săn Pump",
+		"icon": "res://assets/item_shotgun.png",
+		"color": Color("a07040"),
+	},
+	"rifle": {
+		"name": "Súng trường AK",
+		"icon": "res://assets/item_rifle.png",
+		"color": Color("8a6a44"),
+	},
+	"sniper": {
+		"name": "Súng bắn tỉa Kar98",
+		"icon": "res://assets/item_sniper.png",
+		"color": Color("6e7a52"),
+	},
+	"ammo_pistol": {
+		"name": "Đạn súng lục",
+		"icon": "res://assets/item_ammo_pistol.png",
+		"color": Color("d9a441"),
+	},
+	"ammo_shell": {
+		"name": "Đạn ghém",
+		"icon": "res://assets/item_ammo_shell.png",
+		"color": Color("d9483b"),
+	},
+	"ammo_rifle": {
+		"name": "Đạn trường",
+		"icon": "res://assets/item_ammo_rifle.png",
+		"color": Color("c9a85a"),
+	},
 }
 
 ## Thứ tự hiển thị trên hotbar (tài nguyên · công cụ/vũ khí · khối xây dựng như Minecraft)
-const HOTBAR := ["wood", "stone", "berry", "cooked_fish", "axe", "pickaxe", "spear", "iron_sword", "bow", "fishing_rod", "torch", "wood_floor", "house_wall", "door", "wall", "fence_gate", "farm", "campfire"]
+const HOTBAR := ["wood", "stone", "berry", "cooked_fish", "axe", "pickaxe", "spear", "iron_sword", "bow", "fishing_rod", "gun", "torch", "wood_floor", "house_wall", "door", "wall", "fence_gate", "farm", "campfire"]
 
 ## Thứ tự hiển thị trong bảng chế tạo
 const RECIPE_ORDER := [
@@ -617,6 +672,7 @@ const FOODS := [
 	{"id": "fish", "hunger": 30.0, "health": 12.0, "warmth": 0.0, "name": "Cá tươi"},
 	{"id": "carrot", "hunger": 28.0, "health": 10.0, "warmth": 0.0, "name": "Cà rốt"},
 	{"id": "veg", "hunger": 26.0, "health": 14.0, "warmth": 0.0, "name": "Rau xanh"},
+	{"id": "banana", "hunger": 26.0, "health": 10.0, "warmth": 0.0, "name": "Chuối rừng"},
 	{"id": "coconut", "hunger": 24.0, "health": 10.0, "warmth": 0.0, "name": "Quả dừa"},
 	{"id": "milk", "hunger": 22.0, "health": 9.0, "warmth": 4.0, "name": "Sữa dê"},
 	{"id": "apple", "hunger": 22.0, "health": 8.0, "warmth": 0.0, "name": "Táo đỏ"},

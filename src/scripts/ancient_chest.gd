@@ -81,6 +81,7 @@ func interact(_player: Node2D) -> void:
 		["arrow", 8],
 		["honey", 1],
 		["apple", 2],
+		["coin", 30],
 	]
 	for entry in loot:
 		var off := Vector2(randf_range(-16.0, 16.0), randf_range(-16.0, -4.0))

@@ -25,6 +25,8 @@ func _init() -> void:
 	_bake_player_sheet()
 	_bake_realistic_flora()
 	_bake_realistic_fauna()
+	_bake_guns_and_shop()
+	_bake_extra_biodiversity()
 	# Lưu ý: 14 tượng kỷ niệm (statue_*.png) là đặc trưng nhận diện của game,
 	# TUYỆT ĐỐI không chạy _bake_memorial_statues() để giữ nguyên byte-for-byte.
 	print("=== DONE BAKING HD ASSETS ===")
@@ -3447,8 +3449,8 @@ func _deform_creature_frame(src: Image, species: String, anim_kind: String, phas
 	if phase == 0:
 		return src.duplicate()
 	var dst := _new_img(w, h)
-	var leg_y := int(float(h) * (0.74 if species in ["crocodile", "mole", "tortoise"] else (0.63 if anim_kind == "quadruped" else 0.65)))
-	var split_x := int(float(w) * (0.48 if anim_kind == "quadruped" else 0.45))
+	var leg_y := int(float(h) * (0.74 if species in ["crocodile", "mole", "tortoise", "brachiosaurus", "panda"] else (0.63 if anim_kind == "quadruped" else 0.68)))
+	var split_x := int(float(w) * (0.39 if species == "peacock" else (0.48 if anim_kind == "quadruped" else 0.45)))
 	var tail_x := int(float(w) * 0.72)
 	var head_x := int(float(w) * 0.34)
 	var head_y := int(float(h) * 0.56)
@@ -4491,3 +4493,793 @@ func _bake_realistic_fauna() -> void:
 	_pset(bt, 19, 19, Color.WHITE)
 	_pset(bt, 23, 19, Color.WHITE)
 	_save_creature_with_sheet(bt, "cave_bat", "flyer")
+
+
+# --- 15. Cửa Hàng Súng Đạn, 5 Khẩu Súng Thép-Gỗ Chân Thực, Đạn & Xu (64x64) ---
+
+## Tạo icon 64x64 sắc nét bằng cách phóng 2x Nearest và căn nghiêng/giữa từ sprite súng gốc
+func _gun_to_icon64(gun_raw: Image, scale_f: int = 2, rot_deg: float = -24.0) -> Image:
+	var ic := _new_img(64, 64)
+	var gw := gun_raw.get_width()
+	var gh := gun_raw.get_height()
+	var rad := deg_to_rad(rot_deg)
+	var ca := cos(-rad)
+	var sa := sin(-rad)
+	var cx_src := float(gw) * 0.5
+	var cy_src := float(gh) * 0.5
+	for y in range(4, 60):
+		for x in range(4, 60):
+			var dx := (float(x) - 32.0) / float(scale_f)
+			var dy := (float(y) - 32.0) / float(scale_f)
+			var sx := int(round(dx * ca - dy * sa + cx_src))
+			var sy := int(round(dx * sa + dy * ca + cy_src))
+			if sx >= 0 and sx < gw and sy >= 0 and sy < gh:
+				var c := gun_raw.get_pixel(sx, sy)
+				if c.a > 0.2:
+					ic.set_pixel(x, y, c)
+	return ic
+
+
+func _bake_guns_and_shop() -> void:
+	print("  -- Baking realistic Gun Shop, 5 firearms, 3 ammo types, Coin & Crosshair --")
+	# Bảng màu thép súng (Blued Gunmetal Steel 5 sắc độ) & gỗ óc chó (Oiled Walnut 4 sắc độ)
+	var st_blk := Color("1c2029")
+	var st_dk := Color("333b4a")
+	var st_md := Color("556178")
+	var st_lt := Color("8897b3")
+	var st_sp := Color("cfd9ed")
+	var wd_dk := Color("3b2110")
+	var wd_md := Color("693b1d")
+	var wd_lt := Color("995a30")
+	var wd_hi := Color("c7824e")
+	var br_dk := Color("8f6214")
+	var br_md := Color("d69e2e")
+	var br_lt := Color("ffe07d")
+
+	# 1. Súng lục M1911 (gun_pistol.png 26x16, grip_x=8, barrel_y=4)
+	var pis := _new_img(26, 16)
+	# Tay cầm gỗ óc chó nhám + băng đạn đế thép + vành cò
+	_line(pis, 8, 6, 6, 13, st_dk, 5)
+	_line(pis, 8, 7, 6, 12, wd_md, 3)
+	_line(pis, 8, 7, 7, 11, wd_lt, 1)
+	_rect(pis, 4, 13, 5, 1, st_md)              # đế băng đạn
+	_rect(pis, 10, 7, 4, 3, st_blk)             # vành bảo vệ cò
+	_rect(pis, 11, 8, 2, 1, Color(0, 0, 0, 0))  # khe cò rỗng thật
+	_pset(pis, 11, 7, br_md)                    # cò súng
+	# Khung trượt thép (Slide) + rãnh kéo + cửa thoát vỏ đạn + thước ngắm
+	_rect(pis, 5, 3, 19, 4, st_dk)
+	_rect(pis, 6, 3, 17, 2, st_md)
+	_rect(pis, 7, 3, 15, 1, st_lt)              # sống sáng trên nòng
+	_rect(pis, 13, 4, 3, 1, st_sp)              # cửa thoát vỏ đạn bạc bóng
+	for sx in [6, 8]:
+		_line(pis, sx, 4, sx, 5, st_blk, 1)     # khía kéo khóa nòng
+	_pset(pis, 4, 4, st_md)                     # búa đập
+	_pset(pis, 6, 2, st_lt)                     # thước ngắm sau
+	_pset(pis, 22, 2, st_sp)                    # đầu ruồi trước
+	_rect(pis, 23, 4, 2, 2, st_blk)             # lỗ đầu nòng
+	_save_asset(_outline(pis), "gun_pistol.png")
+	_save_icon64(_gun_to_icon64(pis, 2, -26.0), "item_pistol.png")
+
+	# 2. Tiểu liên Uzi (gun_smg.png 30x18, grip_x=11, barrel_y=5)
+	var smg := _new_img(30, 18)
+	# Báng gấp kim loại phía sau
+	_line(smg, 3, 6, 7, 5, st_dk, 2)
+	_pset(smg, 2, 7, st_md)
+	# Tay cầm giữa + băng đạn thẳng dài nhô xuống dưới đặc trưng Uzi
+	_rect(smg, 10, 8, 5, 5, st_dk)
+	_rect(smg, 11, 8, 3, 4, wd_dk)
+	_rect(smg, 11, 12, 3, 5, st_md)             # băng đạn dài 30 viên
+	_rect(smg, 12, 12, 1, 4, st_lt)
+	_rect(smg, 15, 8, 3, 3, st_blk)             # vành cò
+	_pset(smg, 16, 8, br_md)
+	# Thân hộp dập thép vuông vắn + núm lên đạn đỉnh + ốp lót tay & nòng ngắn
+	_rect(smg, 6, 4, 17, 5, st_dk)
+	_rect(smg, 7, 4, 15, 3, st_md)
+	_rect(smg, 8, 4, 13, 1, st_lt)
+	_rect(smg, 13, 2, 3, 2, st_md)              # núm kéo khoá nòng trên đỉnh
+	_pset(smg, 14, 2, st_sp)
+	_rect(smg, 17, 6, 5, 3, st_blk)             # ốp lót tay khía
+	_rect(smg, 23, 5, 5, 2, st_md)              # đai ốc & nòng thép
+	_pset(smg, 24, 5, st_sp)
+	_pset(smg, 7, 3, st_lt)
+	_pset(smg, 21, 3, st_sp)
+	_save_asset(_outline(smg), "gun_smg.png")
+	_save_icon64(_gun_to_icon64(smg, 2, -25.0), "item_smg.png")
+
+	# 3. Súng săn Pump-Action (gun_shotgun.png 42x16, grip_x=18, barrel_y=4)
+	var shg := _new_img(42, 16)
+	# Báng gỗ óc chó cổ điển + đệm vai cao su đen
+	_poly_tri(shg, Vector2(2, 8), Vector2(2, 13), Vector2(14, 7), wd_dk)
+	_poly_tri(shg, Vector2(3, 8), Vector2(14, 7), Vector2(14, 10), wd_md)
+	_line(shg, 4, 9, 13, 7, wd_lt, 2)
+	_line(shg, 2, 8, 2, 13, st_blk, 2)          # đệm báng
+	_line(shg, 14, 7, 17, 9, wd_md, 3)          # cổ báng cầm tay
+	# Hộp khoá nòng thép + cửa nạp đạn bạc
+	_rect(shg, 15, 4, 9, 5, st_dk)
+	_rect(shg, 16, 4, 8, 3, st_md)
+	_rect(shg, 16, 4, 7, 1, st_lt)
+	_rect(shg, 18, 5, 3, 2, st_sp)              # cửa thoát vỏ ghém
+	_rect(shg, 17, 9, 3, 2, st_blk)             # vành cò
+	_pset(shg, 18, 9, br_md)
+	# Nòng dài trên + ống đạn dưới + tay kéo Pump gỗ có rãnh khía
+	_rect(shg, 24, 3, 16, 2, st_md)             # nòng trên
+	_rect(shg, 24, 3, 15, 1, st_lt)
+	_rect(shg, 24, 5, 13, 2, st_dk)             # ống chứa đạn ghém dưới
+	_rect(shg, 26, 5, 8, 4, wd_md)              # ốp tay kéo Pump gỗ
+	_rect(shg, 26, 6, 8, 2, wd_lt)
+	for px in [27, 29, 31, 33]:
+		_line(shg, px, 5, px, 8, wd_dk, 1)      # rãnh chống trượt tay kéo
+	_pset(shg, 39, 2, br_lt)                    # hạt ngắm đồng đầu nòng
+	_save_asset(_outline(shg), "gun_shotgun.png")
+	_save_icon64(_gun_to_icon64(shg, 1, -24.0), "item_shotgun.png")
+
+	# 4. Súng trường AK-47 (gun_rifle.png 44x18, grip_x=19, barrel_y=5)
+	var ak := _new_img(44, 18)
+	# Báng gỗ AK + tay cầm gỗ + băng đạn cong hình quả chuối đặc trưng
+	_poly_tri(ak, Vector2(2, 7), Vector2(2, 12), Vector2(13, 6), wd_dk)
+	_poly_tri(ak, Vector2(3, 7), Vector2(13, 6), Vector2(13, 9), wd_md)
+	_line(ak, 4, 8, 12, 6, wd_lt, 2)
+	_line(ak, 2, 7, 2, 12, st_blk, 1)
+	_line(ak, 15, 9, 14, 14, wd_md, 3)          # tay cầm sau
+	_line(ak, 15, 9, 14, 13, wd_lt, 1)
+	# Băng đạn cong cam-thép Bakelite
+	_line(ak, 22, 9, 24, 14, Color("9e4718"), 4)
+	_line(ak, 24, 14, 27, 16, Color("c45b22"), 3)
+	_line(ak, 22, 10, 25, 15, Color("e07838"), 1)
+	# Thân hộp khoá nòng thép + nắp che bụi có gân
+	_rect(ak, 13, 4, 13, 5, st_dk)
+	_rect(ak, 14, 4, 11, 3, st_md)
+	_rect(ak, 15, 4, 9, 1, st_lt)
+	_pset(ak, 20, 6, st_sp)                     # tay kéo bệ khoá nòng
+	_rect(ak, 17, 9, 3, 2, st_blk)
+	# Ốp lót tay gỗ đôi + ống trích khí + nòng & thước ngắm chữ A đầu nòng
+	_rect(ak, 26, 4, 8, 5, wd_dk)
+	_rect(ak, 26, 5, 8, 3, wd_lt)
+	_rect(ak, 26, 4, 8, 1, wd_hi)
+	_rect(ak, 34, 4, 4, 2, st_dk)               # khâu trích khí chéo
+	_rect(ak, 34, 6, 8, 2, st_md)               # nòng chính
+	_rect(ak, 34, 6, 7, 1, st_lt)
+	_poly_tri(ak, Vector2(39, 6), Vector2(40, 2), Vector2(41, 6), st_dk) # chân đầu ruồi chữ A
+	_pset(ak, 40, 2, st_sp)
+	_pset(ak, 25, 3, st_lt)                     # thước ngắm sau
+	_save_asset(_outline(ak), "gun_rifle.png")
+	_save_icon64(_gun_to_icon64(ak, 1, -24.0), "item_rifle.png")
+
+	# 5. Súng bắn tỉa Kar98k Ống Ngắm (gun_sniper.png 52x18, grip_x=21, barrel_y=5)
+	var snp := _new_img(52, 18)
+	# Thân gỗ dài nguyên khối cổ điển từ báng tới nửa thân nòng
+	_poly_tri(snp, Vector2(2, 8), Vector2(2, 14), Vector2(16, 7), wd_dk)
+	_poly_tri(snp, Vector2(3, 8), Vector2(16, 7), Vector2(16, 11), wd_md)
+	_line(snp, 4, 9, 15, 7, wd_lt, 2)
+	_line(snp, 2, 8, 2, 14, st_blk, 2)
+	_rect(snp, 16, 6, 20, 4, wd_dk)
+	_rect(snp, 16, 6, 20, 3, wd_md)
+	_rect(snp, 17, 6, 18, 1, wd_lt)
+	_rect(snp, 29, 6, 2, 4, st_dk)              # đai thép kẹp thân gỗ
+	# Nòng bắn tỉa siêu dài + chụp bù giật đầu nòng (Muzzle Brake)
+	_rect(snp, 18, 5, 30, 2, st_md)
+	_rect(snp, 18, 5, 29, 1, st_lt)
+	_rect(snp, 47, 4, 3, 4, st_dk)              # đầu bù giật lớn
+	_pset(snp, 48, 4, st_lt)
+	# Cần lên đạn Bolt-Action bạc + cò súng
+	_line(snp, 21, 7, 20, 9, st_sp, 2)
+	_pset(snp, 19, 9, Color.WHITE)
+	_rect(snp, 20, 10, 3, 2, st_blk)
+	_pset(snp, 21, 10, br_lt)
+	# Ống ngắm quang học gắn trên thân súng (Telescopic Scope có thấu kính xanh ngọc)
+	_rect(snp, 19, 3, 2, 3, st_dk)              # chân kính sau
+	_rect(snp, 27, 3, 2, 3, st_dk)              # chân kính trước
+	_rect(snp, 16, 2, 15, 2, st_blk)            # thân ống ngắm
+	_rect(snp, 17, 2, 13, 1, st_md)
+	_rect(snp, 15, 1, 2, 3, st_dk)              # thị kính sau
+	_rect(snp, 30, 1, 3, 3, st_dk)              # vật kính trước loe to
+	_rect(snp, 32, 1, 1, 3, Color("64dfdf"))    # ánh phản quang thấu kính
+	_pset(snp, 23, 1, br_md)                    # núm chỉnh tâm ngắm
+	_save_asset(_outline(snp), "gun_sniper.png")
+	_save_icon64(_gun_to_icon64(snp, 1, -24.0), "item_sniper.png")
+
+	# --- Phóng to 5 icon súng 64x64 bằng bản vẽ chéo độ phân giải cao (56x56 full khung!) ---
+	# Vẽ lại 5 icon súng ở tỷ lệ 64x64 chi tiết để lên Hotbar & Cửa Hàng to rõ, sắc nét như bộ 58 icon B4
+	for entry in [
+		["item_pistol.png", pis, 2.2],
+		["item_smg.png", smg, 2.0],
+		["item_shotgun.png", shg, 1.48],
+		["item_rifle.png", ak, 1.44],
+		["item_sniper.png", snp, 1.24],
+	]:
+		var ic_g := _new_img(64, 64)
+		var src_g: Image = entry[1]
+		var sf: float = float(entry[2])
+		var gw := src_g.get_width()
+		var gh := src_g.get_height()
+		var rad := deg_to_rad(-28.0)
+		var ca := cos(-rad)
+		var sa := sin(-rad)
+		for y in range(4, 60):
+			for x in range(4, 60):
+				var dx := (float(x) - 32.0) / sf
+				var dy := (float(y) - 32.0) / sf
+				var sx := int(round(dx * ca - dy * sa + float(gw) * 0.5))
+				var sy := int(round(dx * sa + dy * ca + float(gh) * 0.5))
+				if sx >= 0 and sx < gw and sy >= 0 and sy < gh:
+					var c := src_g.get_pixel(sx, sy)
+					if c.a > 0.2:
+						ic_g.set_pixel(x, y, c)
+		_save_icon64(ic_g, String(entry[0]))
+
+	# 6. Đồng Xu Vàng (item_coin.png 64x64) — chồng xu vàng khắc ngôi sao lấp lánh
+	var ic_coin := _new_img(64, 64)
+	# Đồng xu phụ phía sau tạo chiều sâu
+	_ellipse(ic_coin, 24, 36, 15, 15, Color("7a510c"))
+	_ellipse(ic_coin, 24, 35, 13, 13, br_dk)
+	_ellipse(ic_coin, 23, 34, 10, 10, br_md)
+	# Đồng xu chính to sáng ở tiền cảnh
+	_ellipse(ic_coin, 36, 31, 18, 18, Color("7a510c"))
+	_ellipse(ic_coin, 36, 30, 16.5, 16.5, br_dk)
+	_ellipse(ic_coin, 35, 29, 14.5, 14.5, Color("f0b429"))
+	_ellipse(ic_coin, 35, 29, 11.5, 11.5, br_dk)
+	_ellipse(ic_coin, 35, 29, 10.0, 10.0, Color("ffd166"))
+	# Viền ánh kim trắng vàng & biểu tượng ngôi sao chạm nổi giữa đồng xu
+	_line(ic_coin, 26, 18, 34, 15, Color("fff6cc"), 3)
+	_rect(ic_coin, 34, 22, 3, 14, Color("fff3b0"))
+	_rect(ic_coin, 29, 27, 13, 4, Color("fff3b0"))
+	_rect(ic_coin, 35, 23, 2, 12, Color("b87d14"))
+	_rect(ic_coin, 24, 19, 3, 3, Color.WHITE)
+	_save_icon64(ic_coin, "item_coin.png")
+
+	# 7. Đạn súng lục (item_ammo_pistol.png 64x64) — 3 viên đạn đồng 9mm/.45 đầu đồng đỏ FMJ
+	var ic_ap := _new_img(64, 64)
+	for cx in [18, 32, 46]:
+		var oy := 2 if cx != 32 else 0
+		# Vỏ đồng thau sáng bóng
+		_rect(ic_ap, cx - 5, 26 + oy, 10, 26, br_dk)
+		_rect(ic_ap, cx - 4, 26 + oy, 7, 25, br_md)
+		_rect(ic_ap, cx - 3, 27 + oy, 3, 23, br_lt)
+		_rect(ic_ap, cx - 5, 49 + oy, 10, 3, br_dk) # gờ móc vỏ đạn
+		# Đầu đạn đồng đỏ bo tròn (FMJ)
+		_ellipse(ic_ap, cx, 24 + oy, 4.8, 7.5, Color("8f411d"))
+		_ellipse(ic_ap, cx - 0.5, 24 + oy, 3.6, 6.5, Color("cf6a38"))
+		_rect(ic_ap, cx - 2, 20 + oy, 2, 5, Color("ffad80"))
+	_save_icon64(ic_ap, "item_ammo_pistol.png")
+
+	# 8. Đạn ghém Shotgun (item_ammo_shell.png 64x64) — 2 quả đạn ghém vỏ nhựa đỏ đế đồng cao
+	var ic_sh := _new_img(64, 64)
+	for cx in [23, 41]:
+		var oy := 0 if cx == 23 else 3
+		# Thân vỏ nhựa đỏ có gân dọc
+		_rect(ic_sh, cx - 7, 13 + oy, 14, 26, Color("8c1c24"))
+		_rect(ic_sh, cx - 6, 14 + oy, 11, 24, Color("d62839"))
+		_rect(ic_sh, cx - 4, 14 + oy, 3, 24, Color("ff6b7a"))
+		_line(ic_sh, cx, 15 + oy, cx, 37 + oy, Color("9e1f28"), 1)
+		_line(ic_sh, cx + 4, 15 + oy, cx + 4, 37 + oy, Color("9e1f28"), 1)
+		_rect(ic_sh, cx - 6, 12 + oy, 12, 2, Color("6b141a")) # mép gấp sao đầu đạn
+		# Đế đồng cao (High-Brass Base)
+		_rect(ic_sh, cx - 7, 39 + oy, 14, 13, br_dk)
+		_rect(ic_sh, cx - 6, 39 + oy, 11, 11, br_md)
+		_rect(ic_sh, cx - 4, 40 + oy, 3, 10, br_lt)
+		_rect(ic_sh, cx - 8, 50 + oy, 16, 3, br_dk)
+	_save_icon64(ic_sh, "item_ammo_shell.png")
+
+	# 9. Đạn trường / bắn tỉa 7.62mm (item_ammo_rifle.png 64x64) — 3 viên đạn nhọn cổ chai trên kẹp thép
+	var ic_rf := _new_img(64, 64)
+	# Thanh kẹp đạn thép (Stripper Clip) dưới đáy
+	_rect(ic_rf, 10, 49, 44, 7, st_dk)
+	_rect(ic_rf, 11, 50, 42, 4, st_md)
+	_rect(ic_rf, 12, 50, 40, 2, st_lt)
+	for cx in [19, 32, 45]:
+		# Thân vỏ đồng cổ chai
+		_rect(ic_rf, cx - 5, 29, 10, 20, br_dk)
+		_rect(ic_rf, cx - 4, 29, 7, 20, br_md)
+		_rect(ic_rf, cx - 3, 30, 2, 18, br_lt)
+		# Cổ chai thuôn + đầu đạn nhọn xuyên giáp
+		_rect(ic_rf, cx - 3, 23, 6, 6, br_md)
+		_poly_tri(ic_rf, Vector2(cx, 8), Vector2(cx - 3, 23), Vector2(cx + 3, 23), Color("9e4720"))
+		_poly_tri(ic_rf, Vector2(cx, 9), Vector2(cx - 2, 23), Vector2(cx + 1, 23), Color("e07b48"))
+		_line(ic_rf, cx - 1, 12, cx - 1, 21, Color("ffc299"), 1)
+	_save_icon64(ic_rf, "item_ammo_rifle.png")
+
+	# 10. Tâm ngắm bắn súng chuẩn xác (ui_crosshair.png 32x32, hotspot 16,16)
+	var xh := _new_img(32, 32)
+	var xh_col := Color("ffe066")
+	# 4 vạch ngắm + chấm tâm trắng vàng có viền đen nổi bật trên mọi nền đất/tuyết/đêm
+	_rect(xh, 15, 3, 2, 7, xh_col)
+	_rect(xh, 15, 22, 2, 7, xh_col)
+	_rect(xh, 3, 15, 7, 2, xh_col)
+	_rect(xh, 22, 15, 7, 2, xh_col)
+	_rect(xh, 15, 15, 2, 2, Color.WHITE)
+	_save_asset(_outline(xh, Color(0.06, 0.06, 0.09, 0.96)), "ui_crosshair.png")
+
+	# 11. Toà nhà Cửa Hàng Súng Đạn Làng Bồ Câu (gun_shop.png 116x104)
+	var gs := _new_img(116, 104)
+	# Nền móng bậc đá xám vững chãi
+	_rect(gs, 8, 82, 100, 15, st_blk)
+	_rect(gs, 10, 83, 96, 12, Color("565e6e"))
+	_rect(gs, 10, 83, 96, 3, Color("848e9f"))
+	for sx in range(18, 102, 14):
+		_line(gs, sx, 84, sx, 94, st_blk, 1)
+	# Bậc tam cấp gỗ trước quầy
+	_rect(gs, 40, 91, 36, 8, wd_dk)
+	_rect(gs, 42, 92, 32, 5, wd_lt)
+
+	# Vách gỗ cabin 4 cột trụ dày
+	_rect(gs, 14, 44, 88, 40, wd_dk)
+	_rect(gs, 16, 45, 84, 38, wd_md)
+	for py in range(49, 82, 6):
+		_line(gs, 16, py, 99, py, wd_dk, 1)
+		_line(gs, 16, py + 1, 99, py + 1, wd_lt, 1)
+	for px in [14, 96]:
+		_rect(gs, px, 42, 6, 42, wd_dk)
+		_rect(gs, px + 1, 43, 4, 40, wd_lt)
+
+	# Ô quầy trưng bày súng rộng sáng đèn ấm ở mặt tiền
+	_rect(gs, 25, 50, 48, 25, st_blk)
+	_rect(gs, 27, 52, 44, 21, Color("38281c"))
+	_rect(gs, 28, 53, 42, 19, Color("5c4028"))
+	# Ánh đèn vàng ấm hắt trong tủ trưng bày + 2 khẩu súng treo trên giá gỗ
+	_rect(gs, 29, 54, 40, 6, Color("ffb84d"))
+	_rect(gs, 31, 55, 36, 3, Color("ffe8a3"))
+	# Giá treo 2 khẩu súng trường nhỏ bên trong quầy
+	_line(gs, 33, 62, 51, 62, st_lt, 2)
+	_line(gs, 32, 63, 37, 64, wd_hi, 2)
+	_line(gs, 36, 68, 56, 68, st_sp, 2)
+	_line(gs, 35, 69, 40, 70, wd_hi, 2)
+	# Người thợ súng đội mũ cao bồi đứng sau quầy!
+	_ellipse(gs, 61, 61, 4.0, 4.0, Color("f0c29c"))
+	_rect(gs, 56, 57, 10, 2, wd_dk)             # vành mũ thợ súng
+	_rect(gs, 58, 55, 6, 2, wd_lt)
+	_rect(gs, 57, 65, 8, 7, Color("2b4c7e"))    # áo gile xanh
+	_pset(gs, 59, 61, OUT_LINE)
+	_pset(gs, 62, 61, OUT_LINE)
+	# Mặt bàn quầy gỗ dày phía trước
+	_rect(gs, 23, 72, 52, 5, wd_dk)
+	_rect(gs, 24, 73, 50, 3, wd_hi)
+
+	# Cửa gỗ kho đạn bên phải + đèn lồng đồng treo sáng rực
+	_rect(gs, 77, 53, 16, 30, wd_dk)
+	_rect(gs, 79, 55, 12, 27, wd_lt)
+	_line(gs, 85, 55, 85, 81, wd_dk, 1)
+	_rect(gs, 88, 68, 2, 2, br_lt)              # nắm đấm đồng
+	# Đèn lồng treo cạnh quầy
+	_rect(gs, 21, 53, 3, 2, st_dk)
+	_rect(gs, 20, 55, 5, 6, br_md)
+	_rect(gs, 21, 56, 3, 4, Color("fff3b0"))
+
+	# Mái tôn thép xanh đen giật cấp + mái hiên sọc đỏ-kem che quầy
+	_poly_tri(gs, Vector2(6, 44), Vector2(58, 17), Vector2(110, 44), st_dk)
+	_poly_tri(gs, Vector2(10, 43), Vector2(58, 19), Vector2(106, 43), st_md)
+	for rx in range(16, 102, 8):
+		_line(gs, 58, 19, rx, 43, st_blk, 1)
+	_line(gs, 8, 44, 58, 18, st_lt, 2)
+	_line(gs, 58, 18, 108, 44, st_dk, 2)
+	# Mái hiên che nắng trước quầy
+	for ax in range(22, 74, 6):
+		var acol := Color("b83227") if ((ax / 6) % 2 == 0) else Color("f0e6d2")
+		_rect(gs, ax, 45, 6, 6, acol)
+		_rect(gs, ax, 50, 6, 2, acol.darkened(0.25))
+
+	# Biển hiệu lớn trên nóc mái: khung gỗ bọc đồng + hình khẩu súng trường sáng rõ!
+	_rect(gs, 31, 10, 54, 18, wd_dk)
+	_rect(gs, 33, 12, 50, 14, Color("242b38"))
+	_rect(gs, 33, 12, 50, 2, br_md)
+	_rect(gs, 33, 24, 50, 2, br_md)
+	# Hình khẩu súng trường vàng-bạc chạm nổi trên biển hiệu
+	_poly_tri(gs, Vector2(38, 19), Vector2(38, 22), Vector2(46, 18), br_md)
+	_rect(gs, 46, 17, 16, 3, st_sp)
+	_rect(gs, 62, 17, 16, 2, Color.WHITE)
+	_line(gs, 53, 20, 55, 23, br_lt, 2)         # băng đạn cong trên biển
+	_rect(gs, 50, 15, 9, 2, br_lt)              # ống ngắm trên biển
+
+	# Hòm đạn quân dụng & bia tập bắn dựng bên ngoài cửa hàng
+	_rect(gs, 12, 76, 14, 10, Color("3a4f32"))  # thùng đạn xanh lính
+	_rect(gs, 13, 77, 12, 8, Color("526e47"))
+	_rect(gs, 14, 79, 10, 2, br_lt)
+	# Bia tập bắn tròn đỏ-trắng bên phải
+	_line(gs, 100, 82, 98, 92, wd_dk, 2)
+	_line(gs, 104, 82, 106, 92, wd_dk, 2)
+	_ellipse(gs, 102, 77, 7.0, 7.0, Color("e63946"))
+	_ellipse(gs, 102, 77, 4.6, 4.6, Color("f8f9fa"))
+	_ellipse(gs, 102, 77, 2.2, 2.2, Color("e63946"))
+
+	_save_asset(_outline(gs), "gun_shop.png")
+
+
+# --- 16. Mở rộng Hệ Sinh Thái: 9 Động Vật Mới (4-Frame) + 7 Cây Cối Mới ------
+
+func _bake_extra_biodiversity() -> void:
+	print("  -- Baking 9 new realistic 4-frame creatures & 7 new layered trees/plants --")
+
+	# === A. 9 LOÀI ĐỘNG VẬT MỚI (4-FRAME SHEET + ẢNH GỐC) ===
+
+	# 1. Bò Sữa Đốm (cow.png 48x40) — lông trắng đốm đen Holstein, sừng ngà, bầu sữa hồng & chuông cổ vàng
+	var cow := _new_img(48, 40)
+	_line(cow, 38, 19, 44, 28, Color("292b36"), 2) # đuôi bò
+	_ellipse(cow, 44, 29, 2.2, 2.2, Color("1c1e26"))
+	for lx in [19, 34]:
+		_rect(cow, lx, 26, 4, 10, Color("b8b5c2"))
+		_rect(cow, lx, 34, 4, 2, Color("2b2629"))
+	for lx in [14, 29]:
+		_rect(cow, lx, 26, 4, 10, Color("ebe8f0"))
+		_rect(cow, lx + 1, 26, 2, 8, Color("ffffff"))
+		_rect(cow, lx, 34, 4, 2, Color("3b3438"))
+	_ellipse(cow, 27, 28, 4.2, 2.6, Color("f7b5c4")) # bầu sữa hồng
+	_ellipse(cow, 25, 21, 13.5, 8.2, Color("d4d0db"))
+	_ellipse(cow, 25, 19, 12.2, 6.8, Color("f7f5fa"))
+	_ellipse(cow, 24, 16, 9.0, 3.6, Color("ffffff"))
+	# Đốm đen đặc trưng bò sữa Holstein
+	_ellipse(cow, 21, 18, 4.2, 3.4, Color("232530"))
+	_ellipse(cow, 32, 20, 4.5, 3.6, Color("232530"))
+	_ellipse(cow, 27, 14, 3.0, 2.2, Color("2d303d"))
+	# Cổ + chuông cổ vàng + đầu + sừng + mõm hồng
+	_ellipse(cow, 12, 16, 5.8, 5.2, Color("f7f5fa"))
+	_ellipse(cow, 13, 14, 3.2, 2.8, Color("232530"))
+	_rect(cow, 13, 21, 3, 3, Color("ffd166"))       # chuông cổ
+	_ellipse(cow, 6, 18, 3.4, 2.8, Color("f7b5c4")) # mõm hồng
+	_pset(cow, 4, 17, Color("8c4d5c"))
+	_pset(cow, 6, 17, Color("8c4d5c"))
+	_line(cow, 10, 11, 7, 7, Color("f0e6d2"), 2)    # sừng trái
+	_line(cow, 14, 11, 17, 7, Color("d9ccb2"), 2)   # sừng phải
+	_ellipse(cow, 16, 13, 2.8, 1.6, Color("f7b5c4"))
+	_rect(cow, 8, 14, 2, 2, OUT_LINE)
+	_pset(cow, 8, 14, Color.WHITE)
+	_save_creature_with_sheet(cow, "cow", "quadruped")
+
+	# 2. Ngựa Thảo Nguyên (horse.png 52x46) — lông nâu đỏ bóng, bờm & đuôi đen mượt, vệt trán trắng, cưỡi siêu nhanh!
+	var hrs := _new_img(52, 46)
+	# Đuôi dài đen mượt tung gió
+	_line(hrs, 38, 22, 47, 29, Color("1f1816"), 4)
+	_line(hrs, 40, 23, 48, 33, Color("382924"), 3)
+	# 4 chân dài khoẻ có vớ trắng & móng đen
+	for lx in [21, 36]:
+		_rect(hrs, lx, 27, 3, 14, Color("5c2d18"))
+		_rect(hrs, lx, 36, 3, 3, Color("d9d4cc"))
+		_rect(hrs, lx, 39, 3, 2, Color("1f1c1d"))
+	for lx in [17, 32]:
+		_rect(hrs, lx, 27, 3, 14, Color("8f4624"))
+		_rect(hrs, lx, 27, 1, 9, Color("b86137"))
+		_rect(hrs, lx, 36, 3, 3, Color("f7f5f0"))
+		_rect(hrs, lx, 39, 3, 2, Color("292526"))
+	# Thân ngựa cơ bắp 3 tông nâu hạt dẻ
+	_ellipse(hrs, 27, 23, 12.2, 6.8, Color("6e341a"))
+	_ellipse(hrs, 27, 21, 11.0, 5.6, Color("9e4e27"))
+	_ellipse(hrs, 26, 18, 8.2, 2.8, Color("c76f3e"))
+	# Cổ cao + bờm đen dày + đầu thon + vệt sao trắng trên trán
+	_line(hrs, 18, 21, 13, 11, Color("9e4e27"), 6)
+	_line(hrs, 19, 19, 16, 9, Color("241b19"), 3)   # bờm cổ đen
+	_ellipse(hrs, 10, 11, 5.2, 3.6, Color("a65229"))
+	_ellipse(hrs, 6, 13, 3.0, 2.2, Color("853f1f"))
+	_line(hrs, 6, 11, 10, 9, Color("ffffff"), 1)    # vệt trắng sống mũi
+	_poly_tri(hrs, Vector2(11, 8), Vector2(13, 4), Vector2(14, 8), Color("853f1f"))
+	_rect(hrs, 8, 10, 2, 2, OUT_LINE)
+	_pset(hrs, 8, 10, Color.WHITE)
+	_save_creature_with_sheet(hrs, "horse", "quadruped")
+
+	# 3. Gấu Trúc Lớn (panda.png 44x38) — lông kem trắng & đai vai đen, tai tròn, mảng mắt đen dễ thương
+	var pd := _new_img(44, 38)
+	_ellipse(pd, 35, 22, 2.8, 2.6, Color("ffffff")) # đuôi trắng nhỏ
+	for lx in [18, 30]:
+		_rect(pd, lx, 25, 5, 9, Color("1a1b24"))
+	for lx in [13, 25]:
+		_rect(pd, lx, 25, 5, 9, Color("2b2d3b"))
+		_rect(pd, lx + 1, 25, 2, 7, Color("3e4254"))
+	# Thân tròn mập mạp có dải đai vai đen
+	_ellipse(pd, 24, 21, 11.8, 8.2, Color("d4d0dc"))
+	_ellipse(pd, 24, 19, 10.6, 7.0, Color("f5f3f7"))
+	_ellipse(pd, 24, 17, 7.5, 4.0, Color("ffffff"))
+	_ellipse(pd, 18, 20, 4.8, 7.6, Color("242633")) # đai vai đen
+	_ellipse(pd, 17, 19, 3.2, 5.5, Color("363a4d"))
+	# Đầu tròn trắng + tai tròn đen + mảng mắt đen + mũi đen
+	_ellipse(pd, 11, 15, 6.4, 5.8, Color("ebe8f0"))
+	_ellipse(pd, 10, 14, 5.4, 4.8, Color("ffffff"))
+	_ellipse(pd, 8, 9, 2.6, 2.5, Color("242633"))
+	_ellipse(pd, 15, 9, 2.6, 2.5, Color("242633"))
+	_ellipse(pd, 8, 15, 2.4, 2.0, Color("1f212b"))  # mảng mắt trái
+	_ellipse(pd, 13, 15, 2.2, 2.0, Color("1f212b")) # mảng mắt phải
+	_pset(pd, 8, 14, Color.WHITE)
+	_pset(pd, 13, 14, Color.WHITE)
+	_ellipse(pd, 10, 17, 1.8, 1.2, Color("1f212b")) # mũi
+	_save_creature_with_sheet(pd, "panda", "quadruped")
+
+	# 4. Chim Công Ngũ Sắc (peacock.png 44x40) — cổ xanh hoàng gia & đuôi xoè quạt có mắt công ngọc lục bảo
+	var pc := _new_img(44, 40)
+	# Đuôi quạt lộng lẫy phía sau có 5 đốm mắt công vàng-ngọc
+	_ellipse(pc, 29, 17, 12.0, 11.2, Color("145e4b"))
+	_ellipse(pc, 29, 17, 10.2, 9.2, Color("228f6e"))
+	_ellipse(pc, 28, 17, 7.6, 6.8, Color("3bbf8c"))
+	for eye_pt: Vector2 in [Vector2(25, 10), Vector2(32, 9), Vector2(37, 14), Vector2(37, 21), Vector2(30, 24)]:
+		_ellipse(pc, eye_pt.x, eye_pt.y, 2.4, 2.4, Color("f4a236"))
+		_ellipse(pc, eye_pt.x, eye_pt.y, 1.5, 1.5, Color("2ec4b6"))
+		_pset(pc, int(eye_pt.x), int(eye_pt.y), Color("14286e"))
+	# Chân chim mảnh
+	_line(pc, 15, 27, 14, 35, Color("8f6840"), 1)
+	_line(pc, 12, 35, 16, 35, Color("8f6840"), 1)
+	_line(pc, 19, 27, 18, 35, Color("b88b58"), 1)
+	_line(pc, 16, 35, 21, 35, Color("b88b58"), 1)
+	# Thân & cổ xanh coban óng ánh + mào vương miện
+	_ellipse(pc, 18, 23, 7.2, 5.2, Color("153b8a"))
+	_ellipse(pc, 17, 22, 6.0, 4.0, Color("2262c7"))
+	_ellipse(pc, 20, 23, 4.2, 2.6, Color("1b4ea3"))
+	_line(pc, 13, 21, 10, 12, Color("2262c7"), 4)
+	_ellipse(pc, 10, 11, 3.8, 3.4, Color("2d7be8"))
+	_line(pc, 10, 7, 11, 4, Color("3bf2c5"), 1)
+	_line(pc, 12, 7, 14, 5, Color("ffd166"), 1)
+	_poly_tri(pc, Vector2(4, 12), Vector2(7, 10), Vector2(7, 13), Color("e6b032"))
+	_rect(pc, 8, 10, 2, 2, OUT_LINE)
+	_pset(pc, 8, 10, Color.WHITE)
+	_save_creature_with_sheet(pc, "peacock", "biped")
+
+	# 5. Khủng Long Cổ Dài Brachiosaurus (brachiosaurus.png 68x64) — vóc dáng cao vút, da vảy vàng-rêu, cưỡi được!
+	var brac := _new_img(68, 64)
+	# Đuôi dài thuôn dần
+	_line(brac, 46, 38, 64, 46, Color("4c6b3b"), 7)
+	_line(brac, 46, 37, 63, 45, Color("729c56"), 4)
+	# 4 chân cột trụ (chân trước cao hơn chân sau — đặc trưng Brachiosaurus!)
+	for lx in [30, 46]:
+		_rect(brac, lx, 40, 6, 18, Color("3e5930"))
+		_rect(brac, lx, 56, 6, 2, Color("b8b09c"))
+	for lx in [24, 40]:
+		_rect(brac, lx, 38 if lx == 24 else 42, 6, 20 if lx == 24 else 16, Color("5c8246"))
+		_rect(brac, lx + 1, 38 if lx == 24 else 42, 2, 16 if lx == 24 else 13, Color("84b366"))
+		_rect(brac, lx, 56, 6, 2, Color("f0ead8"))
+	# Thân vòm nghiêng cao về phía vai + bụng kem + đốm vảy
+	_ellipse(brac, 36, 36, 14.5, 9.8, Color("4c6b3b"))
+	_ellipse(brac, 35, 34, 13.0, 8.2, Color("729c56"))
+	_ellipse(brac, 33, 30, 9.5, 4.4, Color("99c774"))
+	_ellipse(brac, 36, 42, 10.0, 3.0, Color("d4deb0"))
+	for sp_pt in [Vector2i(30, 32), Vector2i(36, 31), Vector2i(41, 34), Vector2i(34, 36)]:
+		_rect(brac, sp_pt.x, sp_pt.y, 2, 2, Color("4c6b3b"))
+	# Cổ siêu cao vươn vút lên trời + đầu mào mũi tròn hiền lành
+	_line(brac, 26, 31, 14, 11, Color("5c8246"), 9)
+	_line(brac, 25, 30, 14, 11, Color("84b366"), 5)
+	_line(brac, 24, 32, 15, 14, Color("d4deb0"), 2)
+	_ellipse(brac, 11, 10, 6.0, 4.2, Color("84b366"))
+	_ellipse(brac, 12, 7, 3.2, 2.5, Color("99c774")) # mào trán đặc trưng
+	_ellipse(brac, 6, 11, 3.2, 2.2, Color("729c56"))
+	_rect(brac, 9, 9, 2, 2, OUT_LINE)
+	_pset(brac, 9, 9, Color("ffd166"))
+	_save_creature_with_sheet(brac, "brachiosaurus", "quadruped")
+
+	# 6. Tuần Lộc Bắc Cực (reindeer.png 50x46) — lông nâu bạc dày, cổ trắng xù, gạc nhánh lớn, cưỡi lướt tuyết!
+	var rd := _new_img(50, 46)
+	# Gạc tuần lộc phân nhánh rộng màu ngà băng
+	_line(rd, 13, 13, 7, 4, Color("d9ceb8"), 2)
+	_line(rd, 9, 8, 4, 7, Color("f5efe0"), 1)
+	_line(rd, 11, 6, 13, 3, Color("f5efe0"), 1)
+	_line(rd, 16, 13, 22, 4, Color("bfb49f"), 2)
+	_line(rd, 19, 8, 25, 6, Color("e6dec8"), 1)
+	for lx in [22, 36]:
+		_rect(rd, lx, 28, 3, 13, Color("594c45"))
+		_rect(rd, lx, 39, 3, 2, Color("292321"))
+	for lx in [18, 32]:
+		_rect(rd, lx, 28, 3, 13, Color("827168"))
+		_rect(rd, lx, 39, 3, 2, Color("38302d"))
+	_ellipse(rd, 27, 25, 11.2, 6.4, Color("6e5f57"))
+	_ellipse(rd, 27, 23, 10.0, 5.2, Color("99877d"))
+	_ellipse(rd, 26, 20, 7.5, 2.8, Color("bfb0a6"))
+	_ellipse(rd, 38, 23, 3.0, 3.2, Color("f7f9fc")) # đuôi bông tuyết
+	# Bờm cổ trắng dày đặc trưng Tuần lộc xứ lạnh
+	_line(rd, 18, 24, 13, 14, Color("99877d"), 6)
+	_ellipse(rd, 17, 22, 4.6, 5.2, Color("e6eef5"))
+	_ellipse(rd, 16, 21, 3.4, 3.8, Color("ffffff"))
+	_ellipse(rd, 11, 14, 5.0, 3.4, Color("a6958a"))
+	_ellipse(rd, 5, 14, 1.8, 1.6, Color("d93240"))   # mũi đỏ ấm áp
+	_rect(rd, 9, 13, 2, 2, OUT_LINE)
+	_pset(rd, 9, 13, Color.WHITE)
+	_save_creature_with_sheet(rd, "reindeer", "quadruped")
+
+	# 7. Hồng Hạc Đầm Lầy (flamingo.png 40x48) — lông hồng san hô, cánh xếp đậm-nhạt, cổ S & mỏ cong chóp đen
+	var fl := _new_img(40, 48)
+	_line(fl, 25, 29, 27, 44, Color("c4546b"), 2)
+	_line(fl, 24, 44, 29, 44, Color("c4546b"), 1)
+	_line(fl, 21, 29, 19, 44, Color("f27c95"), 2)
+	_line(fl, 16, 44, 21, 44, Color("f27c95"), 1)
+	_ellipse(fl, 24, 24, 9.5, 6.4, Color("d64566"))
+	_ellipse(fl, 23, 23, 8.6, 5.2, Color("ff7597"))
+	_ellipse(fl, 22, 21, 6.2, 3.0, Color("ffadc2"))
+	_ellipse(fl, 27, 24, 5.8, 3.4, Color("e65578"))
+	_line(fl, 31, 25, 35, 28, Color("292530"), 2)   # chóp lông cánh đen
+	_line(fl, 17, 22, 13, 15, Color("ff7597"), 4)
+	_line(fl, 13, 15, 15, 9, Color("ff99b3"), 4)
+	_ellipse(fl, 14, 9, 4.0, 3.4, Color("ff99b3"))
+	_line(fl, 10, 9, 6, 10, Color("ffc2d1"), 3)
+	_line(fl, 6, 10, 4, 13, Color("242029"), 2)     # mỏ cong chóp đen
+	_rect(fl, 12, 8, 2, 2, OUT_LINE)
+	_pset(fl, 12, 8, Color("ffd166"))
+	_save_creature_with_sheet(fl, "flamingo", "biped")
+
+	# 8. Rái Cá Sông (otter.png 40x24) — lông nâu ca cao mượt, bụng kem, đuôi lái dài & ria mép dễ thương
+	var ot := _new_img(40, 24)
+	_line(ot, 28, 14, 37, 15, Color("4a2c1a"), 4)
+	_line(ot, 29, 14, 36, 14, Color("6e4328"), 2)
+	_ellipse(ot, 20, 14, 10.2, 5.2, Color("4a2c1a"))
+	_ellipse(ot, 20, 13, 9.0, 4.2, Color("7a4c2e"))
+	_ellipse(ot, 19, 11, 6.4, 2.2, Color("9e6742"))
+	_ellipse(ot, 19, 16, 7.2, 2.0, Color("e8d6be")) # bụng kem
+	_ellipse(ot, 14, 18, 3.0, 2.0, Color("4a2c1a"))
+	_ellipse(ot, 25, 18, 3.0, 2.0, Color("4a2c1a"))
+	_ellipse(ot, 9, 12, 4.8, 4.0, Color("7a4c2e"))
+	_ellipse(ot, 7, 13, 3.0, 2.2, Color("f0e2cc"))  # má kem
+	_pset(ot, 5, 12, OUT_LINE)                      # mũi nhỏ
+	_rect(ot, 8, 10, 2, 2, OUT_LINE)
+	_pset(ot, 8, 10, Color.WHITE)
+	_ellipse(ot, 12, 9, 1.8, 1.8, Color("5c3820"))  # tai tròn
+	_save_creature_with_sheet(ot, "otter", "swimmer")
+
+	# 9. Cá Heo Xanh (dolphin.png 52x28) — dáng khí động học xanh đại dương, vây lưng cong & bụng trắng bạc
+	var dl := _new_img(52, 28)
+	# Đuôi trăng khuyết
+	_line(dl, 41, 15, 48, 9, Color("2b6ca3"), 4)
+	_line(dl, 41, 16, 48, 22, Color("2b6ca3"), 4)
+	# Vây lưng cong & vây ngực
+	_poly_tri(dl, Vector2(22, 10), Vector2(28, 4), Vector2(31, 11), Color("2b6ca3"))
+	_poly_tri(dl, Vector2(24, 10), Vector2(28, 6), Vector2(29, 10), Color("569cd6"))
+	_line(dl, 20, 19, 25, 24, Color("2b6ca3"), 4)
+	# Thân cá heo thon mượt
+	_ellipse(dl, 26, 15, 15.0, 6.2, Color("2b6ca3"))
+	_ellipse(dl, 26, 14, 13.6, 4.8, Color("4da3e0"))
+	_ellipse(dl, 25, 12, 10.0, 2.4, Color("84c8f5"))
+	_ellipse(dl, 25, 18, 11.5, 2.6, Color("edf7fc")) # bụng trắng bạc
+	# Mõm cá heo cười thân thiện
+	_ellipse(dl, 9, 16, 5.2, 2.4, Color("4da3e0"))
+	_ellipse(dl, 8, 17, 4.0, 1.4, Color("edf7fc"))
+	_rect(dl, 13, 14, 2, 2, OUT_LINE)
+	_pset(dl, 13, 14, Color.WHITE)
+	_save_creature_with_sheet(dl, "dolphin", "swimmer")
+
+	# === B. 7 LOÀI CÂY CỐI & THỰC VẬT MỚI + QUẢ CHUỐI (64x64) ===
+
+	# 1. Cây Hoa Anh Đào (cherry_tree.png 68x86)
+	var ch := _new_img(68, 86)
+	_draw_bark_trunk(ch, 34, 48, 79, 5.0, 7.0, Color("2e1924"), Color("4a2838"), Color("693a4f"), Color("874f68"), false)
+	var pk_dp := Color("7a1c48"); var pk_dk := Color("b8326d"); var pk_md := Color("eb659e"); var pk_lt := Color("ffa6c9"); var pk_sp := Color("ffe6f0")
+	_draw_leaf_bough(ch, 19, 41, 13, 10, pk_dp, pk_dk, pk_md, pk_lt, pk_sp, 501)
+	_draw_leaf_bough(ch, 49, 41, 13, 10, pk_dp, pk_dk, pk_md, pk_lt, pk_sp, 502)
+	_draw_leaf_bough(ch, 34, 43, 15, 11, pk_dp, pk_dk, pk_md, pk_lt, pk_sp, 503)
+	_draw_leaf_bough(ch, 22, 28, 14, 11, pk_dp, pk_dk, pk_md, pk_lt, pk_sp, 504)
+	_draw_leaf_bough(ch, 46, 29, 14, 11, pk_dp, pk_dk, pk_md, pk_lt, pk_sp, 505)
+	_draw_leaf_bough(ch, 34, 20, 15, 12, pk_dp, pk_dk, pk_md, pk_lt, pk_sp, 506)
+	# Cánh hoa rơi lấm tấm quanh gốc cây
+	for pt_p in [Vector2i(20, 79), Vector2i(26, 81), Vector2i(43, 80), Vector2i(48, 78), Vector2i(36, 82)]:
+		_rect(ch, pt_p.x, pt_p.y, 2, 2, pk_lt)
+	_save_asset(_outline(ch), "cherry_tree.png")
+
+	# 2. Cây Bạch Dương Vàng (birch_tree.png 62x86) — thân trắng vỏ sọc ngang đen + tán lá thu vàng rực
+	var bc := _new_img(62, 86)
+	_draw_bark_trunk(bc, 31, 46, 80, 4.0, 5.8, Color("8f949e"), Color("c8cdd6"), Color("e8ecf2"), Color("ffffff"), false)
+	for by: int in [52, 57, 63, 68, 74]:
+		var bx_off: int = -2 if (by % 2 == 0) else 0
+		_rect(bc, 30 + bx_off, by, 4, 1, Color("2e313b"))
+	var gd_dp := Color("6e3b12"); var gd_dk := Color("a65e18"); var gd_md := Color("db8c24"); var gd_lt := Color("f5be42"); var gd_sp := Color("ffeb99")
+	_draw_leaf_bough(bc, 19, 39, 11, 9, gd_dp, gd_dk, gd_md, gd_lt, gd_sp, 511)
+	_draw_leaf_bough(bc, 43, 39, 11, 9, gd_dp, gd_dk, gd_md, gd_lt, gd_sp, 512)
+	_draw_leaf_bough(bc, 31, 41, 13, 10, gd_dp, gd_dk, gd_md, gd_lt, gd_sp, 513)
+	_draw_leaf_bough(bc, 22, 27, 12, 10, gd_dp, gd_dk, gd_md, gd_lt, gd_sp, 514)
+	_draw_leaf_bough(bc, 40, 27, 12, 10, gd_dp, gd_dk, gd_md, gd_lt, gd_sp, 515)
+	_draw_leaf_bough(bc, 31, 18, 13, 11, gd_dp, gd_dk, gd_md, gd_lt, gd_sp, 516)
+	_save_asset(_outline(bc), "birch_tree.png")
+
+	# 3. Khóm Tre Trúc Xanh (bamboo_clump.png 54x86 & bamboo_stump.png 46x28)
+	var bm := _new_img(54, 86)
+	var stalks := [[17, 80, 14, 14], [24, 81, 23, 8], [30, 81, 31, 11], [37, 80, 40, 18], [27, 82, 27, 16]]
+	for st_i in stalks.size():
+		var s: Array = stalks[st_i]
+		var x0: int = s[0]; var y0: int = s[1]; var x1: int = s[2]; var y1: int = s[3]
+		_line(bm, x0, y0, x1, y1, Color("1f5932"), 4)
+		_line(bm, x0, y0, x1, y1, Color("46a354"), 2)
+		_line(bm, x0 - 1, y0, x1 - 1, y1, Color("84de7c"), 1)
+		for ny in range(y1 + 8, y0, 10):
+			var u := float(ny - y1) / maxf(1.0, float(y0 - y1))
+			var nx := int(round(lerpf(float(x1), float(x0), u)))
+			_rect(bm, nx - 2, ny, 5, 1, Color("143d22"))
+			_rect(bm, nx - 2, ny + 1, 5, 1, Color("b8f5a6"))
+			# Nhánh lá trúc mảnh toả 2 bên đốt tre
+			if ny < 54:
+				var dir_s := -1 if (ny + st_i) % 2 == 0 else 1
+				_line(bm, nx, ny, nx + dir_s * 9, ny + 3, Color("2d7d43"), 2)
+				_line(bm, nx + dir_s * 2, ny - 1, nx + dir_s * 10, ny + 1, Color("66c96b"), 1)
+				_line(bm, nx, ny + 1, nx + dir_s * 7, ny + 6, Color("3fa352"), 1)
+	_save_asset(_outline(bm), "bamboo_clump.png")
+
+	var bms := _new_img(46, 28)
+	for bx: int in [14, 20, 26, 32]:
+		var bh: int = 10 + (bx % 3) * 2
+		_rect(bms, bx - 2, 24 - bh, 5, bh, Color("24663b"))
+		_rect(bms, bx - 1, 24 - bh, 3, bh, Color("4da858"))
+		_ellipse(bms, bx, 24 - bh, 2.5, 1.3, Color("d8e8b0"))
+		_pset(bms, bx, 24 - bh, Color("24663b"))
+	_save_asset(_outline(bms), "bamboo_stump.png")
+
+	# 4. Cây Chuối Rừng (banana_tree.png & banana_tree_picked.png 68x86) + item_banana.png (64x64)
+	for with_bananas in [true, false]:
+		var bn := _new_img(68, 86)
+		_draw_bark_trunk(bn, 34, 40, 80, 4.4, 6.2, Color("2e5226"), Color("4a7836"), Color("6c9e4c"), Color("94c468"), false)
+		for ry in [48, 56, 64, 72]:
+			_line(bn, 30, ry, 38, ry - 2, Color("2e5226"), 1)
+		var btop := Vector2(34, 39)
+		for ang in [-2.85, -2.35, -1.85, -1.30, -0.75, -0.25, 0.25]:
+			var prev := btop
+			for s in range(1, 27):
+				var ft := float(s) / 26.0
+				var cur := Vector2(btop.x + cos(ang) * s * 1.15, btop.y + sin(ang) * s * 0.80 + ft * ft * 13.0)
+				var lw := int(round(sin(ft * PI) * 4.5 + 1.5))
+				var lc := Color("1f6332") if ft > 0.6 else (Color("3ba34d") if (s % 4 != 0) else Color("6bd164"))
+				_line(bn, int(prev.x), int(prev.y), int(cur.x), int(cur.y), lc, lw)
+				_line(bn, int(prev.x), int(prev.y), int(cur.x), int(cur.y), Color("96eb83"), 1)
+				prev = cur
+		if with_bananas:
+			# Buồng chuối chín vàng rực + bắp chuối tím rủ xuống dưới tán
+			_line(bn, 36, 41, 41, 51, Color("3ba34d"), 2)
+			for by in [43, 46, 49]:
+				_ellipse(bn, 41, by, 4.6, 2.2, Color("d99a16"))
+				_ellipse(bn, 40, by - 0.5, 3.8, 1.5, Color("ffe052"))
+				_pset(bn, 39, by - 1, Color("fff7b8"))
+			_ellipse(bn, 42, 54, 2.4, 3.4, Color("7a2448")) # hoa bắp chuối tím
+		_save_asset(_outline(bn), "banana_tree.png" if with_bananas else "banana_tree_picked.png")
+
+	# Icon Chuối rừng (item_banana.png 64x64)
+	var ic_bn := _new_img(64, 64)
+	_rect(ic_bn, 17, 13, 8, 7, Color("593b18")) # cuống nải chuối
+	_rect(ic_bn, 19, 14, 4, 5, Color("8a612c"))
+	for off: Vector2 in [Vector2(-4, 0), Vector2(4, 3), Vector2(11, 7)]:
+		for i in range(28):
+			var t := float(i) / 27.0
+			var bx := int(round(19.0 + off.x + t * 24.0 + sin(t * PI) * 5.0))
+			var by := int(round(20.0 + off.y + t * 25.0 - sin(t * PI) * 8.0))
+			var r := sin(t * PI) * 4.5 + 1.8
+			_ellipse(ic_bn, bx, by + 1, r, r, Color("c48512"))
+			_ellipse(ic_bn, bx, by, r * 0.85, r * 0.85, Color("ffd147"))
+			if i > 6 and i < 22:
+				_pset(ic_bn, bx - 1, by - 1, Color("fff7b8"))
+	_save_icon64(ic_bn, "item_banana.png")
+
+	# 5. Cây Tuế Cổ Đại (cycad_tree.png 62x74) — thân vảy kim cương + vương miện lá nhọn & nón vàng
+	var cyc := _new_img(62, 74)
+	_draw_bark_trunk(cyc, 31, 40, 68, 6.2, 8.2, Color("331f12"), Color("593722"), Color("7d5033"), Color("a36c48"), false)
+	for dy in range(44, 66, 4):
+		for dx in range(26, 37, 4):
+			_pset(cyc, dx + ((dy / 4) % 2) * 2, dy, Color("29170d"))
+	var ctop := Vector2(31, 37)
+	for ang in [-2.95, -2.50, -2.05, -1.55, -1.10, -0.65, -0.20, 0.25]:
+		var prev := ctop
+		for s in range(1, 24):
+			var ft := float(s) / 23.0
+			var cur := Vector2(ctop.x + cos(ang) * s * 1.12, ctop.y + sin(ang) * s * 0.95 + ft * ft * 8.0)
+			_line(cyc, int(prev.x), int(prev.y), int(cur.x), int(cur.y), Color("1f593b"), 2)
+			if s >= 3 and s % 2 == 0:
+				var perp := Vector2(-sin(ang), cos(ang)) * lerpf(4.0, 1.0, ft)
+				_line(cyc, int(cur.x - perp.x), int(cur.y - perp.y), int(cur.x + perp.x), int(cur.y + perp.y), Color("368f5c") if ft > 0.45 else Color("68c982"), 1)
+			prev = cur
+	_ellipse(cyc, 31, 34, 4.0, 5.2, Color("c48512")) # nón hạt cổ đại vàng
+	_ellipse(cyc, 30, 33, 2.8, 3.8, Color("ffd166"))
+	_save_asset(_outline(cyc), "cycad_tree.png")
+
+	# 6. Khóm Sen Hồng Đầm Lầy (lotus_patch.png 48x42)
+	var lt := _new_img(48, 42)
+	_ellipse(lt, 24, 31, 18.0, 6.5, Color("245b6e"))
+	_ellipse(lt, 24, 30, 15.0, 4.8, Color("3c8da3"))
+	# 3 lá sen xanh tròn có gân lá
+	for pad in [[14, 28, 7.5, 4.5], [34, 29, 7.0, 4.2], [24, 33, 8.5, 4.8]]:
+		_ellipse(lt, pad[0], pad[1], pad[2], pad[3], Color("1d5c38"))
+		_ellipse(lt, pad[0], pad[1] - 0.6, pad[2] - 1.2, pad[3] - 0.8, Color("3ca35c"))
+		_pset(lt, int(pad[0]), int(pad[1]) - 1, Color("7ee089"))
+	# 2 bông sen hồng nhiều cánh & nhụy vàng rực
+	for flw_pt: Vector2 in [Vector2(18, 22), Vector2(31, 20)]:
+		_line(lt, int(flw_pt.x), int(flw_pt.y) + 3, int(flw_pt.x), 30, Color("246e42"), 2)
+		_ellipse(lt, flw_pt.x - 4, flw_pt.y + 1, 3.2, 2.2, Color("d63c6c"))
+		_ellipse(lt, flw_pt.x + 4, flw_pt.y + 1, 3.2, 2.2, Color("d63c6c"))
+		_ellipse(lt, flw_pt.x - 2, flw_pt.y - 1, 3.0, 3.6, Color("ff75a0"))
+		_ellipse(lt, flw_pt.x + 2, flw_pt.y - 1, 3.0, 3.6, Color("ff75a0"))
+		_ellipse(lt, flw_pt.x, flw_pt.y - 2, 2.6, 3.8, Color("ffc2d6"))
+		_ellipse(lt, flw_pt.x, flw_pt.y, 2.2, 1.8, Color("ffd166"))
+	_save_asset(_outline(lt), "lotus_patch.png")
+
+	# 7. Bụi Quả Tuyết Bắc Cực (frost_bush.png 52x44) — lá xanh băng phủ sương & chùm quả tuyết phát sáng
+	var fb_ice := _new_img(52, 44)
+	_ellipse(fb_ice, 26, 37, 15.0, 4.0, Color("c4e3f7"))
+	_draw_leaf_bough(fb_ice, 16, 28, 10, 8, Color("143645"), Color("22596e"), Color("3e8ba3"), Color("87d5eb"), Color("e8f9ff"), 531)
+	_draw_leaf_bough(fb_ice, 36, 28, 10, 8, Color("143645"), Color("22596e"), Color("3e8ba3"), Color("87d5eb"), Color("e8f9ff"), 532)
+	_draw_leaf_bough(fb_ice, 26, 22, 13, 10, Color("143645"), Color("22596e"), Color("3e8ba3"), Color("87d5eb"), Color("e8f9ff"), 533)
+	for bp: Vector2 in [Vector2(15, 26), Vector2(19, 29), Vector2(26, 19), Vector2(30, 23), Vector2(36, 26), Vector2(23, 30)]:
+		_ellipse(fb_ice, bp.x, bp.y + 0.5, 2.4, 2.4, Color("1e40af"))
+		_ellipse(fb_ice, bp.x, bp.y, 2.2, 2.2, Color("38bdf8"))
+		_pset(fb_ice, int(bp.x) - 1, int(bp.y) - 1, Color("ffffff"))
+	_save_asset(_outline(fb_ice), "frost_bush.png")

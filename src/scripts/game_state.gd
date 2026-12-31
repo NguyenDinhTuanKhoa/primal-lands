@@ -12,6 +12,7 @@ signal ate_food(food_name: String)
 signal crafted(id: String)
 signal tamed_animal(species: String)
 signal hotbar_changed(index: int)
+signal gun_changed
 signal build_item_changed(id: String)
 signal low_spec_changed(enabled: bool)
 signal appearance_changed
@@ -44,6 +45,9 @@ var hunger := 80.0
 var warmth := MAX_WARMTH
 
 var inventory := {}          # id -> số lượng
+var equipped_gun := ""       # súng đang cầm khi chọn ô "gun" trên hotbar (phím V đổi súng)
+var gun_mags := {}           # id súng -> số đạn đang trong băng
+var gun_reloading := false
 var nights_survived := 0
 var bosses_slain := 0
 var ruins_opened := 0
@@ -393,8 +397,95 @@ func has_axe() -> bool:
 
 func selected_item() -> String:
 	if selected_slot >= 0 and selected_slot < ItemDB.HOTBAR.size():
-		return ItemDB.HOTBAR[selected_slot]
+		var sid: String = ItemDB.HOTBAR[selected_slot]
+		if sid == "gun":
+			ensure_equipped_gun()
+			return equipped_gun
+		return sid
 	return ""
+
+
+# --- Súng & Cửa Hàng Súng Đạn ----------------------------------------------------
+
+func owned_guns() -> Array[String]:
+	var out: Array[String] = []
+	for gid in GunDB.GUNS.keys():
+		if count(String(gid)) > 0:
+			out.append(String(gid))
+	return out
+
+
+func ensure_equipped_gun() -> void:
+	if equipped_gun != "" and count(equipped_gun) > 0:
+		return
+	var owned := owned_guns()
+	equipped_gun = owned[0] if not owned.is_empty() else ""
+
+
+func gun_mag(id: String) -> int:
+	if not GunDB.GUNS.has(id):
+		return 0
+	return int(gun_mags.get(id, int(GunDB.GUNS[id]["mag"])))
+
+
+func has_any_gun() -> bool:
+	return not owned_guns().is_empty()
+
+
+## Phím V: chọn ô súng, bấm tiếp để đổi sang khẩu súng khác đang sở hữu.
+func cycle_gun() -> void:
+	var owned := owned_guns()
+	if owned.is_empty():
+		message_requested.emit("Bạn chưa có súng — ghé Cửa Hàng Súng Đạn ở Làng Bồ Câu!", Color("ffb84d"))
+		return
+	var slot_idx := ItemDB.HOTBAR.find("gun")
+	if selected_slot != slot_idx:
+		ensure_equipped_gun()
+		select_slot(slot_idx)
+		return
+	var i := owned.find(equipped_gun)
+	equipped_gun = owned[(i + 1) % owned.size()]
+	gun_changed.emit()
+	hotbar_changed.emit(selected_slot)
+
+
+func shop_buy(id: String) -> bool:
+	if not GunDB.SHOP_PRICE.has(id):
+		return false
+	if GunDB.is_gun(id) and count(id) > 0:
+		message_requested.emit("Bạn đã có %s rồi." % ItemDB.item_name(id), Color("ffb84d"))
+		return false
+	var price := int(GunDB.SHOP_PRICE[id])
+	if not pay({"coin": price}):
+		message_requested.emit("Không đủ Xu (cần %d). Hạ quái, mở rương hoặc bán nguyên liệu để kiếm Xu!" % price, Color("ff6b6b"))
+		EventBus.play_sfx.emit(ProceduralAudio.sfx_gun_dry(), 1.0, -4.0)
+		return false
+	var amt := int(GunDB.AMMO[id]["amount"]) if GunDB.is_ammo(id) else 1
+	add_item(id, amt)
+	if GunDB.is_gun(id):
+		var mag_sz := int(GunDB.GUNS[id]["mag"])
+		var ammo_id := String(GunDB.GUNS[id]["ammo"])
+		var bonus_ammo := mag_sz * 3
+		gun_mags[id] = mag_sz
+		add_item(ammo_id, bonus_ammo)
+		equipped_gun = id
+		select_slot(ItemDB.HOTBAR.find("gun"))
+		message_requested.emit("Đã mua %s (sẵn %d viên trong băng + %d đạn dự trữ)!" % [ItemDB.item_name(id), mag_sz, bonus_ammo], Color("8ee88e"))
+	else:
+		message_requested.emit("Đã mua +%d %s" % [amt, ItemDB.item_name(id)], Color("8ee88e"))
+	gun_changed.emit()
+	EventBus.play_sfx.emit(ProceduralAudio.sfx_buy(), 1.0, -3.0)
+	return true
+
+
+func shop_sell(id: String, qty: int = 1) -> bool:
+	var unit := int(GunDB.SELL_PRICE.get(id, 0))
+	if unit <= 0 or qty <= 0 or count(id) < qty:
+		return false
+	remove_item(id, qty)
+	add_item("coin", unit * qty)
+	EventBus.play_sfx.emit(ProceduralAudio.sfx_coin(), 1.0, -3.0)
+	return true
 
 
 func select_slot(idx: int) -> void:
@@ -402,6 +493,8 @@ func select_slot(idx: int) -> void:
 	if n <= 0:
 		return
 	selected_slot = posmod(idx, n)
+	if ItemDB.HOTBAR[selected_slot] == "gun":
+		ensure_equipped_gun()
 	var item_id := selected_item()
 	if is_buildable(item_id) and count(item_id) > 0:
 		set_build_item(item_id)
@@ -560,6 +653,9 @@ func start_new_run() -> void:
 	hunger = 100.0 if difficulty == 0 else 80.0
 	warmth = MAX_WARMTH
 	inventory = {}
+	gun_mags = {}
+	equipped_gun = ""
+	gun_reloading = false
 	nights_survived = 0
 	bosses_slain = 0
 	ruins_opened = 0
@@ -604,6 +700,9 @@ func reset_to_menu() -> void:
 	sprinting = false
 	build_item = ""
 	inventory = {}
+	gun_mags = {}
+	equipped_gun = ""
+	gun_reloading = false
 	has_built_fire = false
 	has_farm = false
 	has_animal = false

@@ -49,9 +49,10 @@ func interact(_player: Node2D) -> void:
 		GameState.add_item("wood", 3)
 		GameState.add_item("stone", 2)
 		GameState.add_item("berry", 2)
+		GameState.add_item("coin", 55)
 		VFX.spawn_burst(get_parent(), global_position + Vector2(0, -16), Color("ffd166"), 10, 95.0, 0.9, 140.0)
 		EventBus.play_sfx_2d.emit(load("res://assets/sfx_craft.wav"), global_position, 1.1, -3.0)
-		GameState.message_requested.emit("Nhặt từ xác tàu Rạng Đông: +3 Gỗ, +2 Đá, +2 Quả mọng!", Color("8ee88e"))
+		GameState.message_requested.emit("Nhặt từ xác tàu Rạng Đông: +3 Gỗ, +2 Đá, +2 Quả mọng & +55 Xu (đủ mua Súng ở Làng Bồ Câu)!", Color("8ee88e"))
 	GameState.unlock_lore(
 		"NHẬT KÝ TÀU RẠNG ĐÔNG #1",
 		"\"La bàn quay loạn xạ trước khi tàu va đá ngầm. Hòn đảo này không có trên hải đồ — trên bờ có dấu chân khổng lồ. Hãy dựng lửa trại và trụ qua 3 đêm chờ tàu tuần tra!\""

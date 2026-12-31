@@ -115,7 +115,10 @@ func _collect() -> void:
 	_collected = true
 	GameState.add_item(item_id, amount)
 	VFX.spawn_floating_text(get_parent(), global_position, "+%d %s" % [amount, ItemDB.item_name(item_id)], Color("ffe8a3"))
-	EventBus.play_sfx.emit(load("res://assets/sfx_pickup.wav"), randf_range(0.95, 1.1), -8.0)
+	if item_id == "coin":
+		EventBus.play_sfx.emit(ProceduralAudio.sfx_coin(), randf_range(0.95, 1.1), -6.0)
+	else:
+		EventBus.play_sfx.emit(load("res://assets/sfx_pickup.wav"), randf_range(0.95, 1.1), -8.0)
 	var world := get_tree().get_first_node_in_group("world")
 	if world and world.has_method("notify_pickup_collected") and pickup_id != "":
 		world.notify_pickup_collected(pickup_id)

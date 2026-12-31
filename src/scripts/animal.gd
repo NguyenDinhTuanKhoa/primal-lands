@@ -19,7 +19,7 @@ const PRODUCE_DECAY := 0.5        # đang đói thì tiến độ mất dần (m
 const TROUGH_RANGE := 132.0
 const TAME_COST := 2              # số suất ăn để thuần hoá
 const HIT_FLASH_TIME := 0.14
-const FEED_ITEMS := ["fern_shoot", "berry", "crop", "veg", "carrot", "apple"]
+const FEED_ITEMS := ["fern_shoot", "berry", "crop", "veg", "carrot", "apple", "banana"]
 const LURE_RANGE := 230.0
 const LURE_SPEED := 58.0
 const GROW_ADULT_TIME := 90.0
@@ -72,14 +72,21 @@ func _ready() -> void:
 	z_index = 0              # dùng Y-sort của EntityContainer để đứng trước/sau cây tự nhiên
 	home = global_position
 	match species:
+		"brachiosaurus": hp = 105.0
 		"mammoth": hp = 95.0
 		"ankylosaurus": hp = 85.0
 		"triceratops": hp = 75.0
 		"stegosaurus": hp = 70.0
 		"tortoise": hp = 55.0
 		"parasaur": hp = 52.0
+		"panda": hp = 45.0
+		"cow": hp = 44.0
+		"horse": hp = 42.0
 		"pterosaur": hp = 38.0
+		"reindeer": hp = 36.0
 		"deer": hp = 28.0
+		"peacock": hp = 20.0
+		"flamingo": hp = 19.0
 		"heron": hp = 18.0
 		"monkey": hp = 22.0
 		"penguin": hp = 18.0
@@ -186,7 +193,7 @@ func _physics_process(delta: float) -> void:
 		hunger = maxf(0.0, hunger - HUNGER_DRAIN * delta)
 		_breed_cooldown = maxf(0.0, _breed_cooldown - delta)
 		_guard_timer = maxf(0.0, _guard_timer - delta)
-		if state == State.TAMED and not is_baby and species in ["triceratops", "stegosaurus", "ankylosaurus", "mammoth"] and _guard_timer <= 0.0:
+		if state == State.TAMED and not is_baby and species in ["triceratops", "stegosaurus", "ankylosaurus", "mammoth", "brachiosaurus"] and _guard_timer <= 0.0:
 			_try_triceratops_guard()
 		if _love_timer > 0.0:
 			_love_timer = maxf(0.0, _love_timer - delta)
@@ -286,7 +293,7 @@ func _update_movement(delta: float) -> void:
 	var mate := _find_love_mate()
 
 	var fleeing_now := false
-	if state == State.WILD and species not in ["triceratops", "ankylosaurus", "stegosaurus", "tortoise", "mammoth"] and player != null \
+	if state == State.WILD and species not in ["triceratops", "ankylosaurus", "stegosaurus", "tortoise", "mammoth", "brachiosaurus", "panda", "cow"] and player != null \
 			and global_position.distance_to(player.global_position) < FLEE_RANGE:
 		dir = (global_position - player.global_position).normalized()
 		_speed = FLEE_SPEED
@@ -328,8 +335,8 @@ func _update_movement(delta: float) -> void:
 
 	if _sprite:
 		var base_s := 0.62 if is_baby else 1.0
-		var is_heavy := species in ["mammoth", "triceratops", "ankylosaurus", "stegosaurus", "tortoise"]
-		var is_bird := species in ["fowl", "pigeon", "duck", "heron", "penguin"]
+		var is_heavy := species in ["mammoth", "triceratops", "ankylosaurus", "stegosaurus", "tortoise", "brachiosaurus", "cow", "panda"]
+		var is_bird := species in ["fowl", "pigeon", "duck", "heron", "penguin", "peacock", "flamingo"]
 		var is_hopper := species in ["rabbit", "monkey", "fox", "arctic_fox"]
 		if velocity.length() > 5.5:
 			var cad := 5.8 if is_heavy else (11.5 if is_hopper else (10.5 if is_bird else 8.4))
@@ -370,7 +377,7 @@ func _update_movement(delta: float) -> void:
 					if _sprite.hframes > 1:
 						_sprite.frame = 0
 					_sprite.rotation = lerpf(_sprite.rotation, 0.0, clampf(delta * 10.0, 0.0, 1.0))
-					if is_bird or species in ["goat", "sheep", "deer", "parasaur", "triceratops", "mammoth"]:
+					if is_bird or species in ["goat", "sheep", "deer", "parasaur", "triceratops", "mammoth", "cow", "horse", "panda", "reindeer", "brachiosaurus"]:
 						_peck_timer -= delta
 						if _peck_timer <= 0.0:
 							_peck_phase = 1.0
@@ -383,7 +390,7 @@ func _update_vocalizations(delta: float) -> void:
 	_call_timer -= delta
 	if _call_timer > 0.0:
 		return
-	var is_diurnal := species in ["fowl", "pigeon", "duck", "heron", "goat", "sheep", "penguin"]
+	var is_diurnal := species in ["fowl", "pigeon", "duck", "heron", "goat", "sheep", "penguin", "cow", "horse", "peacock", "flamingo", "panda"]
 	var excited := _love_timer > 0.0 or (state == State.TAMED and _player_holding_feed())
 	if excited:
 		_call_timer = randf_range(3.8, 7.5)
@@ -499,7 +506,7 @@ func is_tamed() -> bool:
 
 
 func is_mountable() -> bool:
-	return is_tamed() and not is_baby and species in ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "deer", "mammoth"]
+	return is_tamed() and not is_baby and species in ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "deer", "mammoth", "horse", "reindeer", "brachiosaurus"]
 
 
 func is_dead() -> bool:

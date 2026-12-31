@@ -164,12 +164,12 @@ static func sfx_animal(species: String) -> AudioStreamWAV:
 
 	var dur := 0.30
 	match species:
-		"pigeon", "goat", "sheep", "deer", "heron", "seal", "monkey", "fowl", "duck", "penguin":
+		"pigeon", "goat", "sheep", "deer", "heron", "seal", "monkey", "fowl", "duck", "penguin", "panda", "flamingo", "reindeer", "otter":
 			dur = 0.36
-		"triceratops", "stegosaurus", "ankylosaurus", "parasaur", "pterosaur", "crocodile", "polar_bear", "plesiosaur", "narwhal":
+		"triceratops", "stegosaurus", "ankylosaurus", "parasaur", "pterosaur", "crocodile", "polar_bear", "plesiosaur", "narwhal", "cow", "horse", "peacock", "dolphin":
 			dur = 0.44
-		"mammoth":
-			dur = 0.48
+		"mammoth", "brachiosaurus":
+			dur = 0.50
 		"glow_jelly", "enemy_shadow":
 			dur = 0.40
 		"rabbit", "mole", "crab", "koi_fish":
@@ -528,6 +528,101 @@ static func sfx_animal(species: String) -> AudioStreamWAV:
 				lp = lp * 0.62 + rng.randf_range(-1.0, 1.0) * 0.38
 				buf[i] = clampf((sin(ph) * 0.40 + sin(ph * 1.48) * 0.22 + lp * 0.42) * env * 0.60, -0.85, 0.85)
 
+		"cow":
+			# Bò sữa rống "mò-ò-ò" trầm ấm vang đồng cỏ
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.045, 0.20, 0.14)
+				var f := lerpf(142.0, 112.0, clampf(t / 0.40, 0.0, 1.0)) + sin(TAU * 9.0 * t) * 4.5
+				ph += TAU * f / SR
+				var moo := sin(ph) * 0.56 + sin(ph * 2.0) * 0.30 + sin(ph * 3.0) * 0.14
+				buf[i] = clampf(moo * env * 0.68, -0.88, 0.88)
+
+		"horse":
+			# Ngựa hí vang rộn ràng 3 nhịp rung thanh quản
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.02, 0.22, 0.14)
+				var vib := sin(TAU * 28.0 * t) * 55.0
+				var f := lerpf(640.0, 340.0, clampf(t / 0.38, 0.0, 1.0)) + vib
+				ph += TAU * maxf(200.0, f) / SR
+				lp = lp * 0.70 + rng.randf_range(-1.0, 1.0) * 0.30
+				var neigh := (sin(ph) * 0.56 + sin(ph * 2.0) * 0.26 + lp * 0.18) * (0.78 + 0.22 * sin(TAU * 28.0 * t))
+				buf[i] = clampf(neigh * env * 0.64, -0.88, 0.88)
+
+		"panda":
+			# Gấu trúc kêu "bê-chít" hiền lành dễ thương
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.018, 0.12, 0.10)
+				var f := 390.0 + sin(TAU * 22.0 * t) * 26.0 - t * 180.0
+				ph += TAU * maxf(220.0, f) / SR
+				var bleat := sin(ph) * 0.62 + sin(ph * 2.0) * 0.25
+				buf[i] = clampf(bleat * env * 0.56, -0.84, 0.84)
+
+		"peacock":
+			# Chim công ngân tiếng gọi "mi-ao" vang rừng nhiệt đới
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.025, 0.18, 0.14)
+				var f := (780.0 + t * 520.0) if t < 0.15 else lerpf(860.0, 460.0, clampf((t - 0.15) / 0.25, 0.0, 1.0))
+				ph += TAU * f / SR
+				var cry := sin(ph) * 0.54 + sin(ph * 2.0) * 0.28 + sin(ph * 3.0) * 0.14
+				buf[i] = clampf(cry * env * 0.58, -0.85, 0.85)
+
+		"brachiosaurus":
+			# Khủng long cổ dài ngân tiếng kèn trầm ấm vang dội kỷ Jura
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.055, 0.24, 0.16)
+				var f := 130.0 + sin(clampf(t / 0.42, 0.0, 1.0) * PI) * 85.0
+				ph += TAU * f / SR
+				var call := sin(ph) * 0.58 + sin(ph * 2.0) * 0.26 + sin(ph * 3.0) * 0.12
+				buf[i] = clampf(call * env * 0.72, -0.90, 0.90)
+
+		"reindeer":
+			# Tuần lộc Bắc Cực khịt ấm + tiếng lục lạc móng nhẹ
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.02, 0.11, 0.10)
+				var f := lerpf(240.0, 175.0, clampf(t / 0.25, 0.0, 1.0)) + sin(TAU * 18.0 * t) * 10.0
+				ph += TAU * f / SR
+				ph2 += TAU * 1850.0 / SR
+				var chime := sin(ph2) * _syllable_env(t, 0.04, 0.003, 0.01, 0.045) * 0.22
+				buf[i] = clampf((sin(ph) * 0.58 + sin(ph * 2.0) * 0.24) * env * 0.58 + chime, -0.84, 0.84)
+
+		"flamingo":
+			# Hồng hạc kêu "quàng-quạc" thanh nhịp đôi vùng đầm lầy
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.012, 0.05, 0.045)
+				var e2 := _syllable_env(t, 0.14, 0.012, 0.06, 0.055)
+				var f := 395.0 + sin(TAU * 30.0 * t) * 18.0
+				ph += TAU * f / SR
+				var honk := sin(ph) * 0.48 + sin(ph * 2.0) * 0.30 + sin(ph * 3.0) * 0.18
+				buf[i] = clampf(honk * (e1 + e2 * 0.92) * 0.56, -0.84, 0.84)
+
+		"otter":
+			# Rái cá sông chít líu lo vui nhộn
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.008, 0.03, 0.035)
+				var e2 := _syllable_env(t, 0.09, 0.008, 0.03, 0.035)
+				var e3 := _syllable_env(t, 0.18, 0.008, 0.035, 0.04)
+				var f := 880.0 + sin(TAU * 32.0 * t) * 140.0
+				ph += TAU * f / SR
+				buf[i] = clampf((sin(ph) * 0.68 + sin(ph * 2.0) * 0.22) * (e1 + e2 + e3) * 0.50, -0.82, 0.82)
+
+		"dolphin":
+			# Cá heo xanh huýt sáo biển vui tươi + tiếng click sóng âm
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.015, 0.08, 0.06)
+				var e2 := _syllable_env(t, 0.18, 0.015, 0.10, 0.08)
+				var f := 950.0 + sin(TAU * 11.0 * t) * 320.0
+				ph += TAU * f / SR
+				buf[i] = clampf((sin(ph) * 0.72 + sin(ph * 2.0) * 0.18) * (e1 + e2) * 0.52, -0.84, 0.84)
+
 		_:
 			for i in n:
 				var t := float(i) / SR
@@ -612,3 +707,324 @@ static func music_night() -> AudioStreamWAV:
 			buf[start_i + k] = clampf(buf[start_i + k] + s * 0.20, -0.85, 0.85)
 	_cache["music_night"] = _make_wav(buf, true)
 	return _cache["music_night"]
+
+
+# =============================================================================
+# SÚNG ĐẠN — tổng hợp nhiều lớp (crack gãy giòn + thân trầm + thân giữa + vang dội)
+# Mẫu 32 kHz cho tiếng nổ sắc hơn bộ SFX thường.
+# =============================================================================
+
+const GUN_SR := 32000
+
+const GUN_PROFILES := {
+	"pistol": {
+		"dur": 0.55, "crack_tau": 0.0045, "crack_amp": 0.95, "mid_tau": 0.016, "mid_amp": 0.55,
+		"boom_f0": 300.0, "boom_f1": 62.0, "boom_k": 42.0, "boom_tau": 0.050, "boom_amp": 0.78,
+		"tail_tau": 0.15, "tail_amp": 0.20, "ping_amp": 0.10,
+		"echoes": [[0.060, 0.16], [0.118, 0.08]],
+	},
+	"smg": {
+		"dur": 0.30, "crack_tau": 0.0035, "crack_amp": 0.85, "mid_tau": 0.011, "mid_amp": 0.50,
+		"boom_f0": 340.0, "boom_f1": 90.0, "boom_k": 55.0, "boom_tau": 0.030, "boom_amp": 0.55,
+		"tail_tau": 0.08, "tail_amp": 0.12, "ping_amp": 0.08,
+		"echoes": [[0.045, 0.10]],
+	},
+	"shotgun": {
+		"dur": 0.95, "crack_tau": 0.010, "crack_amp": 1.0, "mid_tau": 0.040, "mid_amp": 0.85,
+		"boom_f0": 210.0, "boom_f1": 38.0, "boom_k": 24.0, "boom_tau": 0.110, "boom_amp": 1.05,
+		"tail_tau": 0.30, "tail_amp": 0.30, "ping_amp": 0.0,
+		"echoes": [[0.085, 0.22], [0.170, 0.12], [0.260, 0.06]],
+	},
+	"rifle": {
+		"dur": 0.75, "crack_tau": 0.0065, "crack_amp": 1.0, "mid_tau": 0.024, "mid_amp": 0.62,
+		"boom_f0": 250.0, "boom_f1": 48.0, "boom_k": 30.0, "boom_tau": 0.080, "boom_amp": 0.92,
+		"tail_tau": 0.22, "tail_amp": 0.26, "ping_amp": 0.22,
+		"echoes": [[0.075, 0.20], [0.150, 0.11], [0.240, 0.05]],
+	},
+	"sniper": {
+		"dur": 1.35, "crack_tau": 0.0085, "crack_amp": 1.0, "mid_tau": 0.034, "mid_amp": 0.72,
+		"boom_f0": 230.0, "boom_f1": 34.0, "boom_k": 20.0, "boom_tau": 0.140, "boom_amp": 1.05,
+		"tail_tau": 0.42, "tail_amp": 0.34, "ping_amp": 0.30,
+		"echoes": [[0.110, 0.26], [0.230, 0.16], [0.380, 0.09], [0.560, 0.04]],
+	},
+}
+
+
+static func _make_wav_sr(samples: PackedFloat32Array, sr: int) -> AudioStreamWAV:
+	var n := samples.size()
+	var bytes := PackedByteArray()
+	bytes.resize(n * 2)
+	for i in n:
+		var v := clampi(int(samples[i] * 32767.0), -32768, 32767)
+		bytes.encode_s16(i * 2, v)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sr
+	wav.stereo = false
+	wav.data = bytes
+	return wav
+
+
+static func sfx_gun(kind: String) -> AudioStreamWAV:
+	var key := "gun_" + kind
+	if _cache.has(key):
+		return _cache[key]
+	var p: Dictionary = GUN_PROFILES.get(kind, GUN_PROFILES["pistol"])
+	var n := int(GUN_SR * float(p["dur"]))
+	var dry := PackedFloat32Array()
+	dry.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = abs(kind.hash()) + 9001
+	var lp_hp := 0.0
+	var lp_mid := 0.0
+	var lp_tail := 0.0
+	var ph := 0.0
+	for i in n:
+		var t := float(i) / GUN_SR
+		var w := rng.randf_range(-1.0, 1.0)
+		# Crack: nhiễu thông cao, tắt cực nhanh (tiếng "tách" của đầu nòng)
+		lp_hp = lp_hp * 0.50 + w * 0.50
+		var crack := (w - lp_hp) * exp(-t / float(p["crack_tau"])) * float(p["crack_amp"])
+		# Thân giữa: nhiễu thông thấp (khí nổ giãn nở)
+		lp_mid = lp_mid * 0.80 + w * 0.20
+		var mid := lp_mid * exp(-t / float(p["mid_tau"])) * float(p["mid_amp"])
+		# Thân trầm: sóng sin tụt tần nhanh (áp suất dội vào ngực)
+		var f := float(p["boom_f1"]) + (float(p["boom_f0"]) - float(p["boom_f1"])) * exp(-t * float(p["boom_k"]))
+		ph += TAU * f / GUN_SR
+		var boom := sin(ph) * exp(-t / float(p["boom_tau"])) * float(p["boom_amp"]) * clampf(t / 0.0007, 0.0, 1.0)
+		# Đuôi vang: nhiễu rất trầm, tắt chậm
+		lp_tail = lp_tail * 0.955 + w * 0.045
+		var tail := lp_tail * exp(-t / float(p["tail_tau"])) * float(p["tail_amp"]) * 3.0 * clampf(t / 0.004, 0.0, 1.0)
+		# Tiếng ping siêu thanh của đạn (rifle / sniper)
+		var ping := sin(TAU * 2700.0 * t) * exp(-t / 0.0028) * float(p["ping_amp"])
+		dry[i] = crack + mid + boom + tail + ping
+	# Vọng địa hình: vài tiếng dội mờ dần, hơi tối đi
+	var out := dry.duplicate()
+	for e in p["echoes"]:
+		var d := int(GUN_SR * float(e[0]))
+		var a := float(e[1])
+		var smooth := 0.0
+		for i in range(d, n):
+			smooth = smooth * 0.55 + dry[i - d] * 0.45
+			out[i] += smooth * a
+	# Bão hoà mềm cho tiếng nổ "đã tai", rồi tắt dần tránh click
+	var fade := int(GUN_SR * 0.012)
+	for i in n:
+		var v := tanh(out[i] * 1.55) * 0.92
+		if i > n - fade:
+			v *= float(n - i) / float(fade)
+		out[i] = v
+	_cache[key] = _make_wav_sr(out, GUN_SR)
+	return _cache[key]
+
+
+## Một tiếng "tách" cơ khí: nhiễu thông dải + âm kim loại tắt nhanh
+static func _mech_click(buf: PackedFloat32Array, sr: int, start: float, freq: float, tau: float, amp: float, noise_mix: float, rng: RandomNumberGenerator) -> void:
+	var s0 := int(start * float(sr))
+	var span := int(tau * 9.0 * float(sr))
+	var lp := 0.0
+	var ph := 0.0
+	for j in span:
+		var i := s0 + j
+		if i >= buf.size():
+			break
+		var t := float(j) / float(sr)
+		var env := exp(-t / tau) * clampf(t / 0.0006, 0.0, 1.0)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp = lp * 0.45 + w * 0.55
+		ph += TAU * freq / float(sr)
+		var metal := sin(ph) * 0.6 + sin(ph * 2.31) * 0.3
+		buf[i] += ((w - lp) * noise_mix + metal * (1.0 - noise_mix)) * env * amp
+
+
+static func sfx_gun_dry() -> AudioStreamWAV:
+	if _cache.has("gun_dry"):
+		return _cache["gun_dry"]
+	var sr := GUN_SR
+	var buf := PackedFloat32Array()
+	buf.resize(int(sr * 0.14))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5150
+	_mech_click(buf, sr, 0.0, 1650.0, 0.006, 0.7, 0.55, rng)
+	_mech_click(buf, sr, 0.012, 900.0, 0.010, 0.35, 0.35, rng)
+	_cache["gun_dry"] = _make_wav_sr(buf, sr)
+	return _cache["gun_dry"]
+
+
+## Lên đạn kiểu pump: "chách-chách"
+static func sfx_gun_pump() -> AudioStreamWAV:
+	if _cache.has("gun_pump"):
+		return _cache["gun_pump"]
+	var sr := GUN_SR
+	var buf := PackedFloat32Array()
+	buf.resize(int(sr * 0.52))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7311
+	# Kéo ống trượt về (trượt kim loại: nhiễu dải ngắn) rồi đẩy tới + khoá nòng
+	_mech_click(buf, sr, 0.00, 1100.0, 0.012, 0.55, 0.65, rng)
+	_mech_click(buf, sr, 0.03, 620.0, 0.020, 0.45, 0.50, rng)
+	_mech_click(buf, sr, 0.22, 1500.0, 0.010, 0.60, 0.55, rng)
+	_mech_click(buf, sr, 0.245, 780.0, 0.028, 0.65, 0.40, rng)
+	for i in buf.size():
+		buf[i] = clampf(buf[i], -0.9, 0.9)
+	_cache["gun_pump"] = _make_wav_sr(buf, sr)
+	return _cache["gun_pump"]
+
+
+## Nạp đạn: lịch tiếng cơ khí riêng cho từng loại súng
+static func sfx_gun_reload(kind: String) -> AudioStreamWAV:
+	var key := "gun_reload_" + kind
+	if _cache.has(key):
+		return _cache[key]
+	var sr := GUN_SR
+	var dur := 1.4
+	match kind:
+		"smg": dur = 1.7
+		"shotgun": dur = 2.4
+		"rifle": dur = 2.0
+		"sniper": dur = 2.7
+	var buf := PackedFloat32Array()
+	buf.resize(int(sr * dur))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = abs(kind.hash()) + 41
+	match kind:
+		"shotgun":
+			# Nhét từng quả đạn ghém: "tạch" cho từng vỏ nhựa + đồng, rồi lên đạn
+			for k in 4:
+				var st := 0.18 + 0.36 * float(k)
+				_mech_click(buf, sr, st, 2300.0, 0.007, 0.45, 0.55, rng)
+				_mech_click(buf, sr, st + 0.05, 560.0, 0.022, 0.40, 0.35, rng)
+			_mech_click(buf, sr, dur - 0.34, 1100.0, 0.012, 0.55, 0.65, rng)
+			_mech_click(buf, sr, dur - 0.31, 620.0, 0.020, 0.45, 0.50, rng)
+			_mech_click(buf, sr, dur - 0.13, 1500.0, 0.010, 0.60, 0.55, rng)
+			_mech_click(buf, sr, dur - 0.105, 780.0, 0.028, 0.65, 0.40, rng)
+		"sniper":
+			# Mở khoá nòng, nhét đạn, đóng khoá nòng
+			_mech_click(buf, sr, 0.20, 1250.0, 0.010, 0.55, 0.55, rng)
+			_mech_click(buf, sr, 0.26, 700.0, 0.030, 0.50, 0.40, rng)
+			for k in 3:
+				_mech_click(buf, sr, 0.80 + 0.28 * float(k), 2100.0, 0.006, 0.40, 0.50, rng)
+				_mech_click(buf, sr, 0.84 + 0.28 * float(k), 640.0, 0.020, 0.35, 0.35, rng)
+			_mech_click(buf, sr, dur - 0.44, 900.0, 0.020, 0.55, 0.45, rng)
+			_mech_click(buf, sr, dur - 0.30, 1450.0, 0.010, 0.60, 0.55, rng)
+			_mech_click(buf, sr, dur - 0.27, 760.0, 0.030, 0.62, 0.40, rng)
+		_:
+			# Súng hộp tiếp đạn: tháo băng → rút băng mới → cắm băng → lên đạn
+			_mech_click(buf, sr, 0.14, 1450.0, 0.008, 0.55, 0.55, rng)
+			_mech_click(buf, sr, 0.18, 520.0, 0.030, 0.40, 0.35, rng)
+			_mech_click(buf, sr, dur * 0.50, 2000.0, 0.006, 0.40, 0.55, rng)
+			_mech_click(buf, sr, dur * 0.62, 1050.0, 0.014, 0.62, 0.45, rng)
+			_mech_click(buf, sr, dur * 0.62 + 0.02, 360.0, 0.040, 0.60, 0.25, rng)
+			_mech_click(buf, sr, dur - 0.22, 1300.0, 0.010, 0.60, 0.60, rng)
+			_mech_click(buf, sr, dur - 0.17, 820.0, 0.026, 0.58, 0.40, rng)
+	for i in buf.size():
+		buf[i] = clampf(buf[i] * 0.85, -0.9, 0.9)
+	_cache[key] = _make_wav_sr(buf, sr)
+	return _cache[key]
+
+
+## Vỏ đạn đồng rơi xuống đất: "tinh... tinh"
+static func sfx_shell_drop() -> AudioStreamWAV:
+	if _cache.has("shell_drop"):
+		return _cache["shell_drop"]
+	var sr := GUN_SR
+	var buf := PackedFloat32Array()
+	buf.resize(int(sr * 0.32))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2468
+	for b in [[0.0, 1.0], [0.085, 0.55], [0.15, 0.28]]:
+		var s0 := int(float(b[0]) * float(sr))
+		for j in int(sr * 0.1):
+			var i := s0 + j
+			if i >= buf.size():
+				break
+			var t := float(j) / float(sr)
+			var env := exp(-t / 0.018)
+			var v := sin(TAU * 4300.0 * t) * 0.5 + sin(TAU * 6150.0 * t) * 0.3 + sin(TAU * 2400.0 * t) * 0.25
+			buf[i] += v * env * float(b[1]) * 0.45
+	_cache["shell_drop"] = _make_wav_sr(buf, sr)
+	return _cache["shell_drop"]
+
+
+## Đạn găm vào gỗ / đá: "tạch" + tiếng réo dội
+static func sfx_bullet_impact() -> AudioStreamWAV:
+	if _cache.has("bullet_impact"):
+		return _cache["bullet_impact"]
+	var sr := GUN_SR
+	var buf := PackedFloat32Array()
+	buf.resize(int(sr * 0.24))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1357
+	var lp := 0.0
+	var ph := 0.0
+	for i in buf.size():
+		var t := float(i) / float(sr)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp = lp * 0.6 + w * 0.4
+		var thock := lp * exp(-t / 0.006) * 0.8
+		ph += TAU * (3300.0 - t * 9000.0) / float(sr)
+		var whine := sin(ph) * exp(-t / 0.05) * 0.16 * clampf(t / 0.004, 0.0, 1.0) if t < 0.22 else 0.0
+		buf[i] = clampf(thock + whine, -0.85, 0.85)
+	_cache["bullet_impact"] = _make_wav_sr(buf, sr)
+	return _cache["bullet_impact"]
+
+
+## Cửa hàng: chuông cửa 2 nốt
+static func sfx_shop_bell() -> AudioStreamWAV:
+	if _cache.has("shop_bell"):
+		return _cache["shop_bell"]
+	var n := int(SR * 0.7)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for i in n:
+		var t := float(i) / SR
+		var e1 := exp(-t / 0.18)
+		var t2 := maxf(0.0, t - 0.16)
+		var e2 := exp(-t2 / 0.26) if t >= 0.16 else 0.0
+		var a := (sin(TAU * 1568.0 * t) * 0.6 + sin(TAU * 3136.0 * t) * 0.18) * e1
+		var b := (sin(TAU * 1175.0 * t2) * 0.6 + sin(TAU * 2350.0 * t2) * 0.18) * e2
+		buf[i] = clampf((a + b) * 0.5, -0.8, 0.8)
+	_cache["shop_bell"] = _make_wav(buf)
+	return _cache["shop_bell"]
+
+
+## Thu ngân: "ka-ching" (ngăn kéo + chuông)
+static func sfx_buy() -> AudioStreamWAV:
+	if _cache.has("shop_buy"):
+		return _cache["shop_buy"]
+	var n := int(SR * 0.62)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8642
+	var lp := 0.0
+	for i in n:
+		var t := float(i) / SR
+		var w := rng.randf_range(-1.0, 1.0)
+		lp = lp * 0.7 + w * 0.3
+		var drawer := lp * exp(-t / 0.03) * 0.55
+		var thump := sin(TAU * 110.0 * t) * exp(-t / 0.05) * 0.4
+		var t2 := maxf(0.0, t - 0.09)
+		var ring := (sin(TAU * 2093.0 * t2) * 0.5 + sin(TAU * 3136.0 * t2) * 0.3 + sin(TAU * 4186.0 * t2) * 0.14) * exp(-t2 / 0.20) if t >= 0.09 else 0.0
+		buf[i] = clampf(drawer + thump + ring * 0.55, -0.85, 0.85)
+	_cache["shop_buy"] = _make_wav(buf)
+	return _cache["shop_buy"]
+
+
+## Nhặt / nhận xu: "keng" kim loại
+static func sfx_coin() -> AudioStreamWAV:
+	if _cache.has("coin_pick"):
+		return _cache["coin_pick"]
+	var n := int(SR * 0.32)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for i in n:
+		var t := float(i) / SR
+		var e1 := exp(-t / 0.07)
+		var t2 := maxf(0.0, t - 0.05)
+		var e2 := exp(-t2 / 0.12) if t >= 0.05 else 0.0
+		var v := (sin(TAU * 1318.0 * t) * 0.6 + sin(TAU * 2637.0 * t) * 0.25) * e1
+		v += (sin(TAU * 1760.0 * t2) * 0.6 + sin(TAU * 3520.0 * t2) * 0.22) * e2
+		buf[i] = clampf(v * 0.45, -0.75, 0.75)
+	_cache["coin_pick"] = _make_wav(buf)
+	return _cache["coin_pick"]

@@ -53,6 +53,18 @@ const CONFIGS := {
 		"ripple": Vector2(22, 9),
 		"catch_item": "",
 	},
+	"otter": {
+		"name": "Rái Cá Sông",
+		"speed": 25.0,
+		"ripple": Vector2(14, 6),
+		"catch_item": "",
+	},
+	"dolphin": {
+		"name": "Cá Heo Xanh",
+		"speed": 28.0,
+		"ripple": Vector2(18, 8),
+		"catch_item": "",
+	},
 }
 
 var item_id := "aquatic"
@@ -201,6 +213,14 @@ func get_prompt() -> String:
 			return "E — Chạm nhẹ %s (chúc phúc biển khơi)" % display_name
 		"seal":
 			return "E — Vuốt ve %s (hồi máu & ấm áp)" % display_name
+		"otter":
+			if _fed_cooldown > 0.0:
+				return "%s đang bơi lộn nhào vui vẻ" % display_name
+			return "E — Chơi đùa với %s (được tặng Cá tươi!)" % display_name
+		"dolphin":
+			if _fed_cooldown > 0.0:
+				return "%s đang rẽ sóng bình yên" % display_name
+			return "E — Chạm nhẹ %s (chúc phúc đại dương +12 máu, +10 đói)" % display_name
 		"glow_jelly":
 			return "E — Thu thập tinh thể %s (+1 Nấm rừng & ấm áp)" % display_name
 		_:
@@ -258,6 +278,26 @@ func interact(_player: Node2D) -> void:
 			GameState.health = minf(GameState.MAX_HEALTH, GameState.health + 10.0)
 			GameState.stats_changed.emit()
 			GameState.message_requested.emit("Rùa Biển Xanh vẫy chân chào bạn! (+10 máu)", Color("8ee88e"))
+		return
+
+	if species == "otter":
+		if _fed_cooldown <= 0.0:
+			_fed_cooldown = 32.0
+			GameState.add_item("fish", 1)
+			EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal("otter"), global_position, 1.05, -4.0)
+			VFX.spawn_floating_text(get_parent(), global_position, "+1 Cá tươi!", Color("78c8f5"))
+			GameState.message_requested.emit("Rái Cá Sông lặn xuống bắt tặng bạn 1 con Cá tươi!", Color("8ee88e"))
+		return
+
+	if species == "dolphin":
+		if _fed_cooldown <= 0.0:
+			_fed_cooldown = 30.0
+			GameState.health = minf(GameState.MAX_HEALTH, GameState.health + 12.0)
+			GameState.hunger = minf(GameState.MAX_HUNGER, GameState.hunger + 10.0)
+			GameState.stats_changed.emit()
+			EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_animal("dolphin"), global_position, 1.0, -4.0)
+			VFX.spawn_floating_text(get_parent(), global_position, "+12 Máu · +10 Đói", Color("78c8f5"))
+			GameState.message_requested.emit("Cá Heo Xanh tung mình rẽ sóng chúc phúc cho bạn! (+12 máu, +10 đói)", Color("78c8f5"))
 		return
 
 	if species == "glow_jelly":

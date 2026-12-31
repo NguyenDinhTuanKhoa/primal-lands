@@ -267,6 +267,16 @@ func _die() -> void:
 	GameState.enemies_slain += 1
 	remove_from_group("enemy")
 	collision_layer = 0
+	var coin_world := get_tree().get_first_node_in_group("world")
+	if coin_world and coin_world.has_method("spawn_pickup"):
+		coin_world.spawn_pickup("coin", GunDB.coin_reward(_voice_species), global_position + Vector2(0, -6))
+		if GameState.has_any_gun() and randf() < 0.45:
+			GameState.ensure_equipped_gun()
+			var eq := GameState.equipped_gun
+			if GunDB.GUNS.has(eq):
+				var drop_ammo := String(GunDB.GUNS[eq]["ammo"])
+				var drop_qty := 6 if drop_ammo == "ammo_shell" else 16
+				coin_world.spawn_pickup(drop_ammo, drop_qty, global_position + Vector2(8, -4))
 	EventBus.play_sfx_2d.emit(load("res://assets/sfx_hurt.wav"), global_position, 0.7, -6.0)
 
 	var tw := create_tween()

@@ -134,6 +134,41 @@ const ANIMAL_SPECIES := {
 		"product": "wool",
 		"produce_time": 50.0,
 	},
+	"cow": {
+		"name": "Bò sữa đốm",
+		"product": "milk",
+		"produce_time": 52.0,
+	},
+	"horse": {
+		"name": "Ngựa thảo nguyên",
+		"product": "carrot_seed",
+		"produce_time": 56.0,
+	},
+	"panda": {
+		"name": "Gấu trúc lớn",
+		"product": "veg",
+		"produce_time": 50.0,
+	},
+	"peacock": {
+		"name": "Chim công ngũ sắc",
+		"product": "egg",
+		"produce_time": 46.0,
+	},
+	"brachiosaurus": {
+		"name": "Khủng long cổ dài",
+		"product": "dino_egg",
+		"produce_time": 74.0,
+	},
+	"reindeer": {
+		"name": "Tuần lộc Bắc Cực",
+		"product": "wool",
+		"produce_time": 52.0,
+	},
+	"flamingo": {
+		"name": "Hồng hạc đầm lầy",
+		"product": "fish",
+		"produce_time": 45.0,
+	},
 }
 
 @export var player_scene: PackedScene
@@ -181,7 +216,7 @@ var _ghost_icon: Sprite2D
 const AUTOSAVE_INTERVAL := 30.0
 const ENEMY_MAX := 4
 const ENEMY_SPAWN_INTERVAL := 5.5
-const ANIMAL_MAX := 18
+const ANIMAL_MAX := 22
 const ANIMAL_SPAWN_INTERVAL := 4.2
 const RAPTOR_MAX := 2
 const RAPTOR_SPAWN_INTERVAL := 32.0
@@ -544,21 +579,21 @@ func _pick_random_player() -> Node2D:
 func _species_pool_for_zone(zid: String) -> Array[String]:
 	match zid:
 		"pigeon_village":
-			return ["pigeon", "pigeon", "duck", "fowl", "rabbit", "sheep"]
+			return ["pigeon", "pigeon", "duck", "fowl", "rabbit", "sheep", "cow", "horse", "peacock"]
 		"forest_map":
-			return ["deer", "deer", "fox", "fox", "boar", "goat", "sheep", "rabbit", "fowl"]
+			return ["deer", "deer", "fox", "fox", "panda", "panda", "horse", "cow", "boar", "goat", "sheep", "rabbit", "fowl"]
 		"mine_map":
 			return ["mole", "mole"]
 		"dino_map":
-			return ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "pterosaur"]
+			return ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "pterosaur", "brachiosaurus"]
 		"ruins_map":
-			return ["tortoise", "tortoise", "boar", "fowl"]
+			return ["tortoise", "tortoise", "peacock", "panda", "flamingo", "boar", "fowl"]
 		"mangrove_map":
-			return ["heron", "heron", "monkey", "monkey", "duck", "boar"]
+			return ["heron", "heron", "flamingo", "flamingo", "monkey", "monkey", "duck", "boar"]
 		"ice_age_map":
-			return ["mammoth", "mammoth", "penguin", "penguin", "arctic_fox", "arctic_fox"]
+			return ["mammoth", "mammoth", "reindeer", "reindeer", "penguin", "penguin", "arctic_fox", "arctic_fox"]
 		_:
-			return ["fowl", "goat", "sheep", "boar", "rabbit", "deer"]
+			return ["fowl", "goat", "sheep", "cow", "horse", "boar", "rabbit", "deer"]
 
 
 func _try_spawn_animal() -> void:
@@ -875,6 +910,8 @@ func save_game() -> bool:
 		"hunger": GameState.hunger,
 		"warmth": GameState.warmth,
 		"inventory": GameState.inventory,
+		"equipped_gun": GameState.equipped_gun,
+		"gun_mags": GameState.gun_mags,
 		"player": [local_player.global_position.x, local_player.global_position.y],
 		"depleted": depleted,
 		"structures": structures,
@@ -909,6 +946,8 @@ func _load_from_disk() -> void:
 			local_player.global_position = Vector2(float(p[0]), float(p[1]))
 
 	GameState.inventory = SaveGame.inventory_from_json(data.get("inventory", {}))
+	GameState.equipped_gun = String(data.get("equipped_gun", ""))
+	GameState.gun_mags = SaveGame.inventory_from_json(data.get("gun_mags", {}))
 	GameState.health = float(data.get("health", GameState.MAX_HEALTH))
 	GameState.hunger = float(data.get("hunger", 80.0))
 	GameState.warmth = float(data.get("warmth", GameState.MAX_WARMTH))
@@ -1975,6 +2014,49 @@ func _rpc_damage_enemy(enemy_name: String, dmg: float, fx: float, fy: float) -> 
 	var node := _enemies.get_node_or_null(enemy_name)
 	if is_instance_valid(node) and node.has_method("hurt"):
 		node.hurt(dmg, Vector2(fx, fy))
+
+
+func broadcast_gun_shot(gun_id: String, from_pos: Vector2, end_pos: Vector2) -> void:
+	if not _is_online():
+		return
+	if multiplayer.is_server():
+		_rpc_to_ready_peers("_rpc_gun_shot_fx", [gun_id, from_pos.x, from_pos.y, end_pos.x, end_pos.y])
+	else:
+		rpc_id(1, "_rpc_client_gun_shot", gun_id, from_pos.x, from_pos.y, end_pos.x, end_pos.y)
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _rpc_client_gun_shot(gun_id: String, fx: float, fy: float, ex: float, ey: float) -> void:
+	if not _is_online() or not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	_play_remote_gun_shot_fx(gun_id, Vector2(fx, fy), Vector2(ex, ey))
+	for pid in _ready_peers.keys():
+		var p := int(pid)
+		if p != sender and p > 1:
+			rpc_id(p, "_rpc_gun_shot_fx", gun_id, fx, fy, ex, ey)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _rpc_gun_shot_fx(gun_id: String, fx: float, fy: float, ex: float, ey: float) -> void:
+	_play_remote_gun_shot_fx(gun_id, Vector2(fx, fy), Vector2(ex, ey))
+
+
+func _play_remote_gun_shot_fx(gun_id: String, from_pos: Vector2, end_pos: Vector2) -> void:
+	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_gun(gun_id), from_pos, randf_range(0.96, 1.04), -1.5)
+	if GameState.low_spec:
+		return
+	var line := Line2D.new()
+	line.top_level = true
+	line.z_index = 12
+	line.width = 1.8
+	line.default_color = Color(1.0, 0.94, 0.7, 0.88)
+	line.points = PackedVector2Array([from_pos, end_pos])
+	entity_container.add_child(line)
+	var tw := line.create_tween()
+	tw.tween_property(line, "modulate:a", 0.0, 0.09)
+	tw.tween_callback(line.queue_free)
+	VFX.spawn_sparks(entity_container, from_pos, Color("ffb84d"), 4)
 
 
 @rpc("any_peer", "call_remote", "reliable")

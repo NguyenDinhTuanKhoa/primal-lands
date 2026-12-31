@@ -111,7 +111,7 @@ func _play_hit_feedback(from_position: Vector2) -> void:
 		chip_color = Color("4a9b4e")
 	VFX.spawn_burst(get_parent(), global_position + Vector2(0, -16), chip_color, 6, 75.0, 0.75, 190.0)
 	if leafy:
-		var lcol := Color("9be3f5") if display_name.find("Tuyết") != -1 else (Color("3e8554") if display_name.find("Đước") != -1 else Color("52b788"))
+		var lcol := Color("ff9ebb") if display_name.find("anh đào") != -1 else (Color("f5c542") if display_name.find("bạch dương") != -1 else (Color("9be3f5") if display_name.find("Tuyết") != -1 or display_name.find("tuyết") != -1 else (Color("3e8554") if display_name.find("Đước") != -1 else Color("52b788"))))
 		VFX.spawn_falling_leaves(get_parent(), global_position + Vector2(0, -34 if item_id == "wood" else -16), lcol, 5 if item_id == "wood" else 3)
 	elif item_id in ["stone", "iron_ore", "ice_crystal"]:
 		var scol := Color("a8ecff") if item_id == "ice_crystal" else Color("ffd166")

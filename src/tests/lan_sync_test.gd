@@ -78,8 +78,8 @@ func _ready() -> void:
 			host_world.world_generation.mark_depleted(pre_tree_tile, true)
 			break
 
-	# Host thả sẵn 1 vật phẩm trên đất & sinh 1 khủng long
-	host_world.spawn_pickup("stone", 3, h_tm.map_to_local(Vector2i(0, 4)), "pk_host_pre", false)
+	# Host thả sẵn 1 vật phẩm trên đất (cách xa tầm nam châm 120px) & sinh 1 khủng long
+	host_world.spawn_pickup("stone", 3, h_tm.map_to_local(Vector2i(0, 5)), "pk_host_pre", false)
 	var h_dino: Animal = host_world._spawn_animal(h_tm.map_to_local(Vector2i(2, 2)), "triceratops", "TriSyncTest")
 
 	# --- 2. Dựng Client bật sẵn Chế độ Máy yếu (F3) kết nối tới Host ---

@@ -299,7 +299,9 @@ func _ready() -> void:
 		"mole", "tortoise", "parasaur", "raptor", "stegosaurus", "ankylosaurus",
 		"pterosaur", "crocodile", "heron", "monkey", "penguin", "arctic_fox",
 		"koi_fish", "sea_turtle", "crab", "glow_jelly", "plesiosaur",
-		"mudskipper", "seal", "narwhal", "cave_bat"
+		"mudskipper", "seal", "narwhal", "cave_bat",
+		"cow", "horse", "panda", "peacock", "brachiosaurus", "reindeer",
+		"flamingo", "otter", "dolphin"
 	]
 	var sheets_ok := 0
 	var voices_ok := 0
@@ -330,6 +332,97 @@ func _ready() -> void:
 				spatial_ok = true
 				break
 	_check(spatial_ok, "AudioManager 2D pool có suy hao khoảng cách rõ rệt (gần lớn, xa nhỏ)")
+
+	# --- 10) Nghiệm thu Cửa Hàng Súng Đạn, 5 loại súng, hiệu ứng & âm thanh súng ---
+	var shop_node := get_tree().get_first_node_in_group("gun_shop")
+	_check(shop_node != null, "Làng Bồ Câu có địa danh Cửa Hàng Súng Đạn (gun_shop)")
+
+	var gun_assets_ok := true
+	for gp in [
+		"res://assets/gun_shop.png", "res://assets/ui_crosshair.png", "res://assets/item_coin.png",
+		"res://assets/gun_pistol.png", "res://assets/gun_smg.png", "res://assets/gun_shotgun.png",
+		"res://assets/gun_rifle.png", "res://assets/gun_sniper.png",
+		"res://assets/item_pistol.png", "res://assets/item_smg.png", "res://assets/item_shotgun.png",
+		"res://assets/item_rifle.png", "res://assets/item_sniper.png",
+		"res://assets/item_ammo_pistol.png", "res://assets/item_ammo_shell.png", "res://assets/item_ammo_rifle.png",
+	]:
+		var gt := load(gp) as Texture2D
+		if gt == null or gt.get_width() < 16 or gt.get_height() < 14:
+			gun_assets_ok = false
+			break
+	_check(gun_assets_ok, "nạp đủ 16 sprite Cửa Hàng, 5 khẩu súng, đạn, Xu & tâm ngắm")
+
+	var gun_sfx_ok := true
+	for gid in GunDB.GUNS.keys():
+		var gs1 := ProceduralAudio.sfx_gun(String(gid))
+		var gs2 := ProceduralAudio.sfx_gun_reload(String(gid))
+		if gs1 == null or gs1.data.size() < 2000 or gs2 == null or gs2.data.size() < 2000:
+			gun_sfx_ok = false
+			break
+	for extra_wav in [
+		ProceduralAudio.sfx_gun_dry(), ProceduralAudio.sfx_gun_pump(),
+		ProceduralAudio.sfx_shell_drop(), ProceduralAudio.sfx_bullet_impact(),
+		ProceduralAudio.sfx_shop_bell(), ProceduralAudio.sfx_buy(), ProceduralAudio.sfx_coin(),
+	]:
+		if extra_wav == null or extra_wav.data.size() < 1000:
+			gun_sfx_ok = false
+			break
+	_check(gun_sfx_ok, "tổng hợp đủ bộ âm thanh nổ, nạp đạn, lên đạn pump, vỏ đạn & cửa hàng")
+
+	# Kiểm tra mở Cửa Hàng, mua súng + đạn, bắn & đóng bằng ESC
+	EventBus.request_open_shop.emit(shop_node)
+	await get_tree().process_frame
+	var shop_panel := _hud.get("_shop_panel") as Control
+	var spr_rect := shop_panel.get_global_rect() if shop_panel else Rect2()
+	_check(shop_panel != null and shop_panel.visible and spr_rect.position.x >= 0.0 and spr_rect.end.x <= vp.x and spr_rect.end.y <= vp.y,
+		"bảng Cửa Hàng Súng Đạn mở và nằm gọn trong khung hình")
+
+	_hud.call("_handle_pause_key")
+	await get_tree().process_frame
+	_check(not shop_panel.visible and not get_tree().paused,
+		"phím ESC đóng Cửa Hàng Súng Đạn trước mà không tạm dừng game")
+
+	GameState.add_item("coin", 90)
+	var bought_gun := GameState.shop_buy("pistol")
+	var bought_ammo := GameState.shop_buy("ammo_pistol")
+	await get_tree().process_frame
+	var gun_piv := lp.get_node_or_null("GunPivot") as Node2D
+	_check(bought_gun and bought_ammo and GameState.equipped_gun == "pistol" and gun_piv != null and gun_piv.visible,
+		"mua Súng lục M1911 + đạn bằng Xu và hiển thị súng trên tay nhân vật")
+
+	var mag_before := GameState.gun_mag("pistol")
+	lp.set("_semi_ready", true)
+	lp.call("_fire_gun", "pistol")
+	await get_tree().process_frame
+	_check(GameState.gun_mag("pistol") == mag_before - 1,
+		"bắn súng trừ đúng đạn trong băng (%d -> %d)" % [mag_before, GameState.gun_mag("pistol")])
+
+	GameState.add_item("wood", 2)
+	var c_before := GameState.count("coin")
+	var sold_ok := GameState.shop_sell("wood", 2)
+	_check(sold_ok and GameState.count("coin") > c_before,
+		"bán nguyên liệu cho Cửa Hàng Súng Đạn nhận đúng Xu")
+
+	# --- 11) Nghiệm thu 7 loài cây cối mới & quả Chuối rừng ---
+	var flora_ok := true
+	for fsc_path in [
+		"res://scenes/CherryTree.tscn", "res://scenes/BirchTree.tscn",
+		"res://scenes/BambooClump.tscn", "res://scenes/BananaTree.tscn",
+		"res://scenes/CycadTree.tscn", "res://scenes/LotusBush.tscn",
+		"res://scenes/FrostBerryBush.tscn",
+	]:
+		var fsc := load(fsc_path) as PackedScene
+		if fsc == null:
+			flora_ok = false
+			break
+		var inst := fsc.instantiate()
+		var spr := inst.get_node_or_null("Sprite2D") as Sprite2D
+		if spr == null or spr.texture == null:
+			flora_ok = false
+		inst.free()
+	var ban_ic := load("res://assets/item_banana.png") as Texture2D
+	_check(flora_ok and ban_ic != null and ban_ic.get_width() == 64 and ban_ic.get_height() == 64,
+		"đủ 7 scene cây cối mới & icon Chuối rừng 64x64 nạp hợp lệ")
 
 	print("=== QA UI: %d PASS / %d FAIL ===" % [_pass, _fail])
 	get_tree().quit(1 if _fail > 0 else 0)
