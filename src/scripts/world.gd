@@ -26,6 +26,8 @@ const CAVE_BAT_SCRIPT := preload("res://scripts/cave_bat.gd")
 const CROCODILE_SCRIPT := preload("res://scripts/crocodile.gd")
 const POLAR_BEAR_SCRIPT := preload("res://scripts/polar_bear.gd")
 const BOSS_REX_SCRIPT := preload("res://scripts/boss_rex.gd")
+const GRASS_FIELD_SCRIPT := preload("res://scripts/grass_field.gd")
+const CINEMATIC_POST_SHADER := preload("res://shaders/cinematic_post.gdshader")
 
 ## Năm loài thú hoang dã sinh sống theo vùng (kết hợp Ong mật ở Tổ ong -> 6 loài):
 const ANIMAL_SPECIES := {
@@ -169,6 +171,51 @@ const ANIMAL_SPECIES := {
 		"product": "fish",
 		"produce_time": 45.0,
 	},
+	"dog": {
+		"name": "Chó Phú Quốc",
+		"product": "coin",
+		"produce_time": 56.0,
+	},
+	"cat": {
+		"name": "Mèo tam thể",
+		"product": "fish",
+		"produce_time": 46.0,
+	},
+	"buffalo": {
+		"name": "Trâu nước",
+		"product": "milk",
+		"produce_time": 54.0,
+	},
+	"elephant": {
+		"name": "Voi rừng ngà trắng",
+		"product": "banana",
+		"produce_time": 60.0,
+	},
+	"tiger": {
+		"name": "Hổ vằn Đông Dương",
+		"product": "raw_meat",
+		"produce_time": 58.0,
+	},
+	"bear": {
+		"name": "Gấu nâu rừng già",
+		"product": "honey",
+		"produce_time": 56.0,
+	},
+	"ostrich": {
+		"name": "Đà điểu thảo nguyên",
+		"product": "egg",
+		"produce_time": 44.0,
+	},
+	"eagle": {
+		"name": "Đại bàng đầu trắng",
+		"product": "fish",
+		"produce_time": 48.0,
+	},
+	"snow_leopard": {
+		"name": "Báo tuyết Bắc Cực",
+		"product": "raw_meat",
+		"produce_time": 56.0,
+	},
 }
 
 @export var player_scene: PackedScene
@@ -191,6 +238,10 @@ var _rain_splashes: CPUParticles2D
 var _snow: CPUParticles2D
 var _fireflies: CPUParticles2D
 var _sun_motes: CPUParticles2D
+var _grass_field: Node2D
+var _post_layer: CanvasLayer
+var _post_mat: ShaderMaterial
+var _wetness := 0.0
 var _shadow_sync_t := 0.0
 var _save_timer := 0.0
 var _time_sync_timer := 0.0
@@ -265,6 +316,27 @@ func _setup_environment() -> void:
 	_hud = HUD_SCRIPT.new()
 	_hud.name = "HUD"
 	add_child(_hud)
+
+	# Lớp ống kính & hậu kỳ điện ảnh đặt ở layer=5 (DƯỚI HUD layer=10 để chữ & UI giữ 100% sắc nét)
+	_post_layer = CanvasLayer.new()
+	_post_layer.name = "CinematicPostLayer"
+	_post_layer.layer = 5
+	var post_rect := ColorRect.new()
+	post_rect.name = "CinematicPostRect"
+	post_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	post_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_post_mat = ShaderMaterial.new()
+	_post_mat.shader = CINEMATIC_POST_SHADER
+	post_rect.material = _post_mat
+	_post_layer.add_child(post_rect)
+	_post_layer.visible = not GameState.low_spec
+	add_child(_post_layer)
+	GameState.low_spec_changed.connect(_on_post_low_spec_changed)
+
+	# Cánh đồng cỏ nổi MultiMeshInstance2D (1 Draw Call) & sinh thái vi mô nền
+	_grass_field = GRASS_FIELD_SCRIPT.new()
+	_grass_field.call("setup", self, world_generation)
+	add_child(_grass_field)
 
 	_build_ghost = Node2D.new()
 	_build_ghost.name = "BuildGhost"
@@ -454,12 +526,41 @@ func _rpc_to_ready_peers(method: String, args: Array) -> void:
 		callv("rpc_id", [1, method] + args)
 
 
+func _on_post_low_spec_changed(enabled: bool) -> void:
+	if _post_layer:
+		_post_layer.visible = not enabled
+
+
 func _process(delta: float) -> void:
 	_update_build_ghost()
+	# Độ ẩm mặt đất tăng mượt khi mưa và khô dần sau mưa
+	var target_wet := 1.0 if (GameState.is_raining and not GameState.in_cold_biome) else 0.0
+	_wetness = move_toward(_wetness, target_wet, delta * (0.45 if target_wet > _wetness else 0.14))
+
 	_shadow_sync_t -= delta
 	if _shadow_sync_t <= 0.0:
 		_shadow_sync_t = 0.08
-		VFX.update_environment_shadows()
+		VFX.update_environment_shadows(_wetness)
+		var linfo := TimeManager.get_sun_lighting_info()
+		var sun_dir: Vector2 = linfo["sun_dir"]
+		var sun_warmth: float = float(linfo["sun_warmth"])
+		var godray: float = float(linfo["godray_intensity"])
+		var sky_col: Color = linfo["sky_reflect"]
+		var wind_vec: Vector2 = linfo["wind_vec"]
+		var local_zid_fx := ZoneDB.zone_at_world_pos(local_player.global_position) if is_instance_valid(local_player) else ""
+		if local_zid_fx == "mine_map":
+			godray = 0.0
+		if world_generation and world_generation.has_method("update_shader_environment"):
+			world_generation.update_shader_environment(sun_dir, sun_warmth, _wetness, wind_vec, sky_col)
+		ResourceNode.update_shared_wind_lighting(sun_dir, sun_warmth, _wetness)
+		if _grass_field and _grass_field.has_method("update_lighting"):
+			_grass_field.call("update_lighting", wind_vec, sun_warmth, _wetness)
+		if _post_mat and not GameState.low_spec:
+			_post_mat.set_shader_parameter("sun_dir", sun_dir)
+			_post_mat.set_shader_parameter("sun_warmth", sun_warmth)
+			_post_mat.set_shader_parameter("godray_intensity", godray)
+			_post_mat.set_shader_parameter("night_strength", TimeManager.get_night_strength())
+			_post_mat.set_shader_parameter("wetness", _wetness)
 	var is_sim_authority := (not _is_online()) or multiplayer.is_server()
 
 	if is_instance_valid(local_player):
@@ -581,21 +682,21 @@ func _pick_random_player() -> Node2D:
 func _species_pool_for_zone(zid: String) -> Array[String]:
 	match zid:
 		"pigeon_village":
-			return ["pigeon", "pigeon", "duck", "fowl", "rabbit", "sheep", "cow", "horse", "peacock"]
+			return ["pigeon", "pigeon", "dog", "cat", "buffalo", "duck", "fowl", "rabbit", "sheep", "cow", "horse", "peacock"]
 		"forest_map":
-			return ["deer", "deer", "fox", "fox", "panda", "panda", "horse", "cow", "boar", "goat", "sheep", "rabbit", "fowl"]
+			return ["deer", "elephant", "tiger", "bear", "eagle", "fox", "panda", "horse", "cow", "boar", "goat", "sheep", "rabbit", "fowl"]
 		"mine_map":
-			return ["mole", "mole"]
+			return ["mole", "mole", "bear", "eagle"]
 		"dino_map":
-			return ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "pterosaur", "brachiosaurus"]
+			return ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "pterosaur", "brachiosaurus", "ostrich"]
 		"ruins_map":
-			return ["tortoise", "tortoise", "peacock", "panda", "flamingo", "boar", "fowl"]
+			return ["tortoise", "elephant", "ostrich", "eagle", "peacock", "panda", "flamingo", "boar", "fowl"]
 		"mangrove_map":
-			return ["heron", "heron", "flamingo", "flamingo", "monkey", "monkey", "duck", "boar"]
+			return ["heron", "buffalo", "tiger", "flamingo", "monkey", "duck", "boar"]
 		"ice_age_map":
-			return ["mammoth", "mammoth", "reindeer", "reindeer", "penguin", "penguin", "arctic_fox", "arctic_fox"]
+			return ["mammoth", "snow_leopard", "reindeer", "penguin", "arctic_fox"]
 		_:
-			return ["fowl", "goat", "sheep", "cow", "horse", "boar", "rabbit", "deer"]
+			return ["fowl", "dog", "cat", "buffalo", "goat", "sheep", "cow", "horse", "boar", "rabbit", "deer"]
 
 
 func _try_spawn_animal() -> void:

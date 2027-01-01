@@ -23,6 +23,14 @@ signal story_banner_requested(title: String, body: String)
 const HAIR_PALETTE: Array[String] = ["0047aa", "22242c", "6b3e26", "e8c24a", "c83b3b", "d8e2ec", "7d48b8", "2d8a4e"]
 const SHIRT_PALETTE: Array[String] = ["1c75fd", "d63838", "2ea852", "f09b28", "8042c7", "e85a90", "e8e4da", "2b2f38"]
 const PANTS_PALETTE: Array[String] = ["4d2689", "2b508a", "69462b", "2a2d34", "365c3a", "7a2632", "c9b286", "69727d"]
+const CHARACTER_ORDER: Array[String] = ["explorer", "ranger", "hunter", "scholar", "glacier"]
+const CHARACTER_DEFS := {
+	"explorer": {"name": "Nhà Thám Hiểm", "texture": "res://assets/player.png"},
+	"ranger": {"name": "Nữ Kiểm Lâm", "texture": "res://assets/player_ranger.png"},
+	"hunter": {"name": "Thợ Săn Tiền Sử", "texture": "res://assets/player_hunter.png"},
+	"scholar": {"name": "Học Giả Cổ Đại", "texture": "res://assets/player_scholar.png"},
+	"glacier": {"name": "Chiến Binh Băng Giá", "texture": "res://assets/player_glacier.png"},
+}
 const APPEARANCE_PATH := "user://appearance.cfg"
 const SETTINGS_PATH := "user://settings.cfg"
 
@@ -86,6 +94,7 @@ var low_spec := false        # chế độ tối ưu cho máy yếu (bật/tắt
 var hair_color := Color("0047aa")
 var shirt_color := Color("1c75fd")
 var pants_color := Color("4d2689")
+var character_id := "explorer"
 var player_name := "Người chơi"
 
 var _damage_cooldown := 0.0
@@ -179,6 +188,38 @@ func set_appearance(hair: Color, shirt: Color, pants: Color) -> void:
 	appearance_changed.emit()
 
 
+func set_character_id(cid: String) -> void:
+	if not CHARACTER_DEFS.has(cid):
+		cid = "explorer"
+	if character_id != cid:
+		character_id = cid
+		save_appearance()
+		appearance_changed.emit()
+
+
+func cycle_character(step: int = 1) -> void:
+	var idx := CHARACTER_ORDER.find(character_id)
+	if idx < 0:
+		idx = 0
+	var next_idx := posmod(idx + step, CHARACTER_ORDER.size())
+	set_character_id(CHARACTER_ORDER[next_idx])
+
+
+func get_character_name(cid: String = "") -> String:
+	var key := cid if cid != "" else character_id
+	var def: Dictionary = CHARACTER_DEFS.get(key, CHARACTER_DEFS["explorer"])
+	return String(def.get("name", "Nhà Thám Hiểm"))
+
+
+func get_character_texture(cid: String = "") -> Texture2D:
+	var key := cid if cid != "" else character_id
+	var def: Dictionary = CHARACTER_DEFS.get(key, CHARACTER_DEFS["explorer"])
+	var path := String(def.get("texture", "res://assets/player.png"))
+	if ResourceLoader.exists(path):
+		return load(path) as Texture2D
+	return load("res://assets/player.png") as Texture2D
+
+
 func set_player_name(new_name: String) -> void:
 	var cleaned := new_name.strip_edges().left(16)
 	player_name = cleaned if cleaned != "" else "Người chơi"
@@ -189,6 +230,7 @@ func set_player_name(new_name: String) -> void:
 func save_appearance() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("appearance", "name", player_name)
+	cfg.set_value("appearance", "character", character_id)
 	cfg.set_value("appearance", "hair", hair_color.to_html(false))
 	cfg.set_value("appearance", "shirt", shirt_color.to_html(false))
 	cfg.set_value("appearance", "pants", pants_color.to_html(false))
@@ -201,6 +243,8 @@ func load_appearance() -> void:
 		return
 	var saved_name := String(cfg.get_value("appearance", "name", "Người chơi")).strip_edges().left(16)
 	player_name = saved_name if saved_name != "" else "Người chơi"
+	var saved_char := String(cfg.get_value("appearance", "character", "explorer"))
+	character_id = saved_char if CHARACTER_DEFS.has(saved_char) else "explorer"
 	hair_color = Color(String(cfg.get_value("appearance", "hair", "0047aa")))
 	shirt_color = Color(String(cfg.get_value("appearance", "shirt", "1c75fd")))
 	pants_color = Color(String(cfg.get_value("appearance", "pants", "4d2689")))

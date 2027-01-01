@@ -32,10 +32,22 @@ var _shape: CollisionShape2D
 var _tween: Tween
 var _drop_shadow: Sprite2D
 var _sun_shadow: Sprite2D
+var _base_tuft: Sprite2D
 
 # Dùng chung 4 bản ShaderMaterial tĩnh cho toàn bộ rừng -> Godot gom hàng trăm cây vào 4 draw call thay vì 200 draw call!
 static var _wind_mats_wood: Array[ShaderMaterial] = []
 static var _wind_mats_bush: Array[ShaderMaterial] = []
+
+
+static func update_shared_wind_lighting(sun_dir: Vector2, sun_warmth: float, wetness: float) -> void:
+	for m: ShaderMaterial in _wind_mats_wood:
+		m.set_shader_parameter("sun_dir", sun_dir)
+		m.set_shader_parameter("sun_warmth", sun_warmth)
+		m.set_shader_parameter("wetness", wetness)
+	for m: ShaderMaterial in _wind_mats_bush:
+		m.set_shader_parameter("sun_dir", sun_dir)
+		m.set_shader_parameter("sun_warmth", sun_warmth)
+		m.set_shader_parameter("wetness", wetness)
 
 
 static func _shared_wind_mat(is_tree: bool, idx: int) -> ShaderMaterial:
@@ -68,7 +80,17 @@ func _ready() -> void:
 		if leafy and not GameState.low_spec:
 			_sprite.material = _shared_wind_mat(item_id == "wood", tile_pos.x * 3 + tile_pos.y)
 	if not GameState.low_spec:
-		_drop_shadow = VFX.add_drop_shadow(self, Vector2(40, 16) if item_id == "wood" else Vector2(28, 12), Vector2(0, 3))
+		_drop_shadow = VFX.add_drop_shadow(self, Vector2(44, 18) if item_id == "wood" else Vector2(32, 14), Vector2(0, 3))
+		# Cụm cỏ/rêu ôm gốc cây & chân đá để xoá đường cắt cứng với mặt nền (trừ Kỷ Băng Hà & Mỏ đá)
+		var zid := ZoneDB.zone_at_tile(tile_pos)
+		if zid != "ice_age_map" and zid != "mine_map" and (item_id == "wood" or item_id == "stone"):
+			_base_tuft = Sprite2D.new()
+			_base_tuft.name = "BaseTuft"
+			_base_tuft.texture = VFX.get_base_tuft_texture()
+			_base_tuft.position = Vector2(0, 1)
+			_base_tuft.scale = Vector2(1.05, 1.0) if item_id == "wood" else Vector2(0.88, 0.9)
+			_base_tuft.modulate = Color(1, 1, 1, 0.85)
+			add_child(_base_tuft)
 	if _sprite:
 		var sw_idx := (tile_pos.x * 3 + tile_pos.y) if leafy else -1
 		var sw_amp := (2.4 if item_id == "wood" else 1.5) if leafy else 0.0
@@ -81,6 +103,8 @@ func _on_low_spec_changed(enabled: bool) -> void:
 		_sun_shadow.visible = not enabled and (_sprite != null and _sprite.visible)
 	if _drop_shadow:
 		_drop_shadow.visible = not enabled
+	if _base_tuft:
+		_base_tuft.visible = (not enabled) and (not depleted)
 
 
 func hit(damage: int, from_position: Vector2) -> void:

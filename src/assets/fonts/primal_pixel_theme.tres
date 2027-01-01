@@ -1,10 +1,16 @@
-[gd_resource type="FontVariation" load_steps=3 format=3]
+[gd_resource type="FontVariation" format=3 uid="uid://ct1tcriypvt6y"]
 
-[ext_resource type="FontFile" path="res://assets/fonts/primal_pixel.ttf" id="1_pixel"]
+[ext_resource type="FontFile" uid="uid://jrguty7rb1sq" path="res://assets/fonts/primal_pixel.ttf" id="1_pixel"]
 
 [sub_resource type="SystemFont" id="SystemFont_emoji"]
 font_names = PackedStringArray("Segoe UI Emoji", "Segoe UI Symbol", "Tahoma")
 
 [resource]
+fallbacks = Array[Font]([SubResource("SystemFont_emoji")])
 base_font = ExtResource("1_pixel")
-fallbacks = [SubResource("SystemFont_emoji")]
+variation_opentype = {
+0: 1
+}
+opentype_features = {
+1667329140: 0
+}

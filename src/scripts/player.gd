@@ -41,6 +41,7 @@ var _step_side := 1.0
 var _fire_shadow_t := 0.0
 var _shake_strength := 0.0
 var _shake_timer := 0.0
+var _cam_look_ahead := Vector2.ZERO
 var _last_health := 100.0
 var _mouse_attack_held := false
 var _mouse_place_held := false
@@ -54,6 +55,7 @@ var _last_build_tile := Vector2i(2147483647, 2147483647)
 var _tool_pivot: Node2D
 var _tool: Sprite2D
 var _recolor_mat: ShaderMaterial
+var _char_tex: Texture2D
 var _audio_listener: AudioListener2D
 var _gun_pivot: Node2D
 var _gun_sprite: Sprite2D
@@ -204,17 +206,21 @@ func interact(_by_player: Node2D) -> void:
 
 
 func _on_appearance_changed() -> void:
-	apply_appearance(GameState.hair_color, GameState.shirt_color, GameState.pants_color, GameState.player_name)
+	apply_appearance(GameState.hair_color, GameState.shirt_color, GameState.pants_color, GameState.player_name, GameState.character_id)
 	var world := get_tree().get_first_node_in_group("world")
 	if world and world.has_method("broadcast_my_appearance"):
 		world.broadcast_my_appearance()
 
 
-func apply_appearance(hair: Color, shirt: Color, pants: Color, p_name: String = "") -> void:
+func apply_appearance(hair: Color, shirt: Color, pants: Color, p_name: String = "", char_id: String = "") -> void:
 	if p_name != "":
 		set_display_name(p_name)
 	if not sprite:
 		return
+	var cid := char_id if char_id != "" else (GameState.character_id if is_multiplayer_authority() else "explorer")
+	_char_tex = GameState.get_character_texture(cid)
+	if _char_tex:
+		sprite.texture = _char_tex
 	if _recolor_mat == null:
 		_recolor_mat = ShaderMaterial.new()
 		_recolor_mat.shader = RECOLOR_SHADER
@@ -570,6 +576,13 @@ func _physics_process(delta: float) -> void:
 	if _warmth_scan_t <= 0.0:
 		_warmth_scan_t = 0.15
 		_update_warmth()
+		if _recolor_mat:
+			var linfo := TimeManager.get_sun_lighting_info()
+			_recolor_mat.set_shader_parameter("sun_dir", linfo["sun_dir"])
+			_recolor_mat.set_shader_parameter("sun_warmth", float(linfo["sun_warmth"]))
+			_recolor_mat.set_shader_parameter("night_strength", TimeManager.get_night_strength())
+			_recolor_mat.set_shader_parameter("wetness", 1.0 if (GameState.is_raining and not GameState.in_cold_biome) else 0.0)
+			_recolor_mat.set_shader_parameter("enable_rim", 0.0 if GameState.low_spec else 1.0)
 	if not GameState.low_spec and (GameState.in_cold_biome or (TimeManager.is_night and GameState.warmth < 60.0)):
 		_breath_t -= delta
 		if _breath_t <= 0.0:
@@ -583,15 +596,24 @@ func _physics_process(delta: float) -> void:
 func _update_camera_shake(delta: float) -> void:
 	if not camera:
 		return
+	# Độ đằm camera nhìn trước nhẹ khi chạy thực tế (tắt tự động khi chụp ảnh khóa góc máy)
+	var target_la := Vector2.ZERO
+	if camera.position_smoothing_enabled and velocity.length() > 24.0:
+		target_la = velocity.normalized() * minf(12.0, velocity.length() * 0.08)
+	_cam_look_ahead = _cam_look_ahead.lerp(target_la, 1.0 - exp(-delta * 4.5))
+	if not camera.position_smoothing_enabled:
+		_cam_look_ahead = Vector2.ZERO
+
+	var shake_off := Vector2.ZERO
 	if _shake_timer > 0.0:
 		_shake_timer = maxf(0.0, _shake_timer - delta)
-		camera.offset = Vector2(
+		shake_off = Vector2(
 			randf_range(-_shake_strength, _shake_strength),
 			randf_range(-_shake_strength, _shake_strength)
 		)
 		if _shake_timer <= 0.0:
 			_shake_strength = 0.0
-			camera.offset = Vector2.ZERO
+	camera.offset = _cam_look_ahead + shake_off
 
 
 func handle_movement(delta: float) -> void:
@@ -606,11 +628,17 @@ func handle_movement(delta: float) -> void:
 		var raw_spd := 158.0
 		match mounted_dino.species:
 			"horse": raw_spd = 232.0
+			"ostrich": raw_spd = 228.0
+			"tiger": raw_spd = 224.0
+			"snow_leopard": raw_spd = 222.0
 			"parasaur": raw_spd = 215.0
 			"reindeer": raw_spd = 214.0
 			"deer": raw_spd = 208.0
+			"bear": raw_spd = 176.0
+			"buffalo": raw_spd = 172.0
 			"stegosaurus": raw_spd = 168.0
 			"triceratops": raw_spd = 158.0
+			"elephant": raw_spd = 156.0
 			"mammoth": raw_spd = 152.0
 			"brachiosaurus": raw_spd = 148.0
 			"ankylosaurus": raw_spd = 146.0
@@ -688,7 +716,13 @@ func toggle_mount() -> bool:
 		"ankylosaurus": perk = "Chùy đá ủi vỡ CẢ Mỏ Quặng Sắt lẫn Đá tảng!"
 		"stegosaurus": perk = "Đuôi gai quật ngã mọi kẻ địch áp sát!"
 		"mammoth": perk = "Ngà voi khổng lồ húc đổ cây, băng tinh thể & quái!"
+		"elephant": perk = "Voi rừng dũng mãnh húc đổ cây, đá & quái vật!"
+		"buffalo": perk = "Trâu nước húc xuyên bụi rậm & quái vật!"
 		"brachiosaurus": perk = "Bước chân khổng lồ húc đổ cây, đá & quái vật!"
+		"tiger": perk = "Chúa Sơn Lâm lao xé gió & hạ gục kẻ địch!"
+		"bear": perk = "Gấu nâu hộ vệ dũng mãnh húc văng quái vật!"
+		"snow_leopard": perk = "Báo tuyết lướt băng nhanh như chớp!"
+		"ostrich": perk = "Đà điểu chạy nước rút siêu tốc!"
 		"horse": perk = "Phi nước đại thần tốc nhanh nhất vùng đất!"
 		"reindeer": perk = "Lướt băng tuyết siêu tốc!"
 		"deer": perk = "Phi nước đại xuyên rừng!"
@@ -742,7 +776,7 @@ func _sync_mounted_dino(delta: float) -> void:
 		if mounted_dino._sun_shadow:
 			VFX.sync_sun_shadow(mounted_dino._sun_shadow, mounted_dino._sprite)
 
-	if mounted_dino.species in ["triceratops", "ankylosaurus", "stegosaurus", "mammoth", "brachiosaurus"] and velocity.length() > 50.0:
+	if mounted_dino.species in ["triceratops", "ankylosaurus", "stegosaurus", "mammoth", "brachiosaurus", "elephant", "buffalo", "tiger", "bear", "snow_leopard"] and velocity.length() > 50.0:
 		_ram_timer -= delta
 		if _ram_timer <= 0.0:
 			_try_triceratops_ram()
@@ -764,14 +798,14 @@ func _try_triceratops_ram() -> void:
 		if not is_instance_valid(body) or body == mounted_dino:
 			continue
 		if body is Enemy and not body.is_dead():
-			var edmg := 17.0 if sp == "mammoth" else (15.0 if sp == "ankylosaurus" else (14.0 if sp == "stegosaurus" else 12.0))
+			var edmg := 17.0 if sp in ["mammoth", "elephant"] else (15.0 if sp in ["ankylosaurus", "tiger", "bear"] else (14.0 if sp in ["stegosaurus", "snow_leopard"] else 12.0))
 			body.hurt(edmg, global_position)
 			hit_any = true
 		elif body is ResourceNode and not body.depleted:
-			if sp in ["ankylosaurus", "mammoth"] and body.item_id in ["stone", "iron_ore"]:
+			if sp in ["ankylosaurus", "mammoth", "elephant"] and body.item_id in ["stone", "iron_ore"]:
 				body.hit(3, global_position)
 				hit_any = true
-			elif sp in ["triceratops", "mammoth"] and not body.requires_pickaxe and body.item_id in ["wood", "stone"]:
+			elif sp in ["triceratops", "mammoth", "elephant", "buffalo", "brachiosaurus"] and not body.requires_pickaxe and body.item_id in ["wood", "stone"]:
 				body.hit(2, global_position)
 				hit_any = true
 	if hit_any:
@@ -804,6 +838,10 @@ func update_animation() -> void:
 			anim_player.play("idle_up")
 		else:
 			anim_player.play("idle_down")
+	if _char_tex and sprite and sprite.texture != _char_tex:
+		sprite.texture = _char_tex
+	if _sun_shadow and sprite:
+		VFX.sync_sun_shadow(_sun_shadow, sprite)
 
 
 func _update_target() -> void:

@@ -424,6 +424,27 @@ func _ready() -> void:
 	_check(flora_ok and ban_ic != null and ban_ic.get_width() == 64 and ban_ic.get_height() == 64,
 		"đủ 7 scene cây cối mới & icon Chuối rừng 64x64 nạp hợp lệ")
 
+	# --- 12) Nghiệm thu 5 nhân vật chơi NHƯ THẬT, 5 NPC & 12 loài động vật mới ---
+	var chars_ok := GameState.CHARACTER_ORDER.size() == 5
+	for cid: String in GameState.CHARACTER_ORDER:
+		var ctex := GameState.get_character_texture(cid)
+		if ctex == null or ctex.get_width() != 384 or ctex.get_height() != 384:
+			chars_ok = false
+			break
+	_check(chars_ok, "đủ 5 sprite sheet nhân vật chơi 384x384 (explorer/ranger/hunter/scholar/glacier)")
+
+	var npcs_found := get_tree().get_nodes_in_group("village_npc").size()
+	_check(npcs_found >= 2, "sinh được nhân vật NPC sống động tại Làng Bồ Câu (thực tế %d)" % npcs_found)
+
+	var new_creatures_ok := true
+	for nsp: String in ["dog", "cat", "buffalo", "elephant", "tiger", "bear", "ostrich", "eagle", "snow_leopard", "swan", "manta_ray", "frog"]:
+		var stex := load("res://assets/%s_sheet.png" % nsp) as Texture2D
+		var csfx := ProceduralAudio.sfx_animal(nsp)
+		if stex == null or stex.get_width() < 64 or csfx == null or csfx.data.size() < 1000:
+			new_creatures_ok = false
+			break
+	_check(new_creatures_ok, "đủ 12 loài động vật mới có sheet 4-frame & âm thanh tiếng kêu riêng")
+
 	print("=== QA UI: %d PASS / %d FAIL ===" % [_pass, _fail])
 	get_tree().quit(1 if _fail > 0 else 0)
 

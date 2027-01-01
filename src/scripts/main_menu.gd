@@ -18,6 +18,8 @@ var _diff_btn: Button
 var _low_spec_btn: Button
 var _vol_label: Label
 var _preview_mat: ShaderMaterial
+var _preview_atlas: AtlasTexture
+var _char_label: Label
 var _swatch_btns := {"hair": [], "shirt": [], "pants": []}
 
 
@@ -254,9 +256,42 @@ func _make_character_card() -> PanelContainer:
 	)
 	box.add_child(name_input)
 
+	# Hàng chọn 5 lớp nhân vật chơi mới (◀ Nhân vật ▶)
+	var char_row := HBoxContainer.new()
+	char_row.add_theme_constant_override("separation", 6)
+	box.add_child(char_row)
+
+	var prev_char_btn := Button.new()
+	prev_char_btn.name = "PrevCharButton"
+	prev_char_btn.text = "◀"
+	prev_char_btn.custom_minimum_size = Vector2(32, 30)
+	prev_char_btn.pressed.connect(func() -> void:
+		GameState.cycle_character(-1)
+		_refresh_character_preview()
+	)
+	char_row.add_child(prev_char_btn)
+
+	_char_label = Label.new()
+	_char_label.name = "CharacterNameLabel"
+	_char_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_char_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_char_label.add_theme_font_size_override("font_size", 14)
+	_char_label.add_theme_color_override("font_color", Color("ffd166"))
+	char_row.add_child(_char_label)
+
+	var next_char_btn := Button.new()
+	next_char_btn.name = "NextCharButton"
+	next_char_btn.text = "▶"
+	next_char_btn.custom_minimum_size = Vector2(32, 30)
+	next_char_btn.pressed.connect(func() -> void:
+		GameState.cycle_character(1)
+		_refresh_character_preview()
+	)
+	char_row.add_child(next_char_btn)
+
 	# Khung xem trước nhân vật phóng to sắc nét
 	var prev_wrap := PanelContainer.new()
-	prev_wrap.custom_minimum_size = Vector2(0, 108)
+	prev_wrap.custom_minimum_size = Vector2(0, 96)
 	var p_sb := StyleBoxFlat.new()
 	p_sb.bg_color = Color(0.11, 0.17, 0.19, 0.95)
 	p_sb.set_corner_radius_all(8)
@@ -268,17 +303,18 @@ func _make_character_card() -> PanelContainer:
 	var prev_center := CenterContainer.new()
 	prev_wrap.add_child(prev_center)
 
-	var atlas := AtlasTexture.new()
-	atlas.atlas = load("res://assets/player.png")
-	atlas.region = Rect2(0, 0, 64, 64)
+	_preview_atlas = AtlasTexture.new()
+	_preview_atlas.atlas = GameState.get_character_texture()
+	_preview_atlas.region = Rect2(0, 0, 64, 64)
 
 	_preview_mat = ShaderMaterial.new()
 	_preview_mat.shader = RECOLOR_SHADER
+	_preview_mat.set_shader_parameter("enable_rim", 0.0)
 
 	var preview := TextureRect.new()
 	preview.name = "CharacterPreview"
-	preview.texture = atlas
-	preview.custom_minimum_size = Vector2(104, 104)
+	preview.texture = _preview_atlas
+	preview.custom_minimum_size = Vector2(92, 92)
 	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -299,6 +335,7 @@ func _make_character_card() -> PanelContainer:
 	rand_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rand_btn.add_theme_font_size_override("font_size", 14)
 	rand_btn.pressed.connect(func() -> void:
+		GameState.set_character_id(GameState.CHARACTER_ORDER.pick_random())
 		var h := Color(GameState.HAIR_PALETTE.pick_random())
 		var s := Color(GameState.SHIRT_PALETTE.pick_random())
 		var p := Color(GameState.PANTS_PALETTE.pick_random())
@@ -313,6 +350,7 @@ func _make_character_card() -> PanelContainer:
 	reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	reset_btn.add_theme_font_size_override("font_size", 14)
 	reset_btn.pressed.connect(func() -> void:
+		GameState.set_character_id("explorer")
 		GameState.set_appearance(Color("0047aa"), Color("1c75fd"), Color("4d2689"))
 		_refresh_character_preview()
 	)
@@ -351,6 +389,10 @@ func _add_color_row(parent: VBoxContainer, title_text: String, part: String, pal
 
 
 func _refresh_character_preview() -> void:
+	if _preview_atlas:
+		_preview_atlas.atlas = GameState.get_character_texture()
+	if _char_label:
+		_char_label.text = GameState.get_character_name()
 	if _preview_mat:
 		_preview_mat.set_shader_parameter("hair_color", GameState.hair_color)
 		_preview_mat.set_shader_parameter("shirt_color", GameState.shirt_color)

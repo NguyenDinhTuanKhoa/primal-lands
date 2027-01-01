@@ -59,9 +59,12 @@ func _build_visual() -> void:
 
 	_sprite = Sprite2D.new()
 	_sprite.name = "Sprite2D"
+	if not GameState.low_spec:
+		_sprite.material = VFX.get_entity_lit_material()
 	add_child(_sprite)
 	_sun_shadow = VFX.attach_sun_shadow(self, _sprite, 2.0)
 	_apply_enemy_sheet("enemy_shadow", Vector2(0, -22))
+	GameState.low_spec_changed.connect(_on_low_spec_changed)
 
 	_bar_bg = ColorRect.new()
 	_bar_bg.color = Color(0, 0, 0, 0.7)
@@ -76,6 +79,11 @@ func _build_visual() -> void:
 	_bar_fill.size = Vector2(32, 3)
 	_bar_fill.visible = false
 	add_child(_bar_fill)
+
+
+func _on_low_spec_changed(enabled: bool) -> void:
+	if _sprite:
+		_sprite.material = null if enabled else VFX.get_entity_lit_material()
 
 
 func _apply_enemy_sheet(species_key: String, spr_offset: Vector2) -> void:

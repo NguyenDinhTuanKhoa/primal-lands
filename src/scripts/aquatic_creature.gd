@@ -65,6 +65,24 @@ const CONFIGS := {
 		"ripple": Vector2(18, 8),
 		"catch_item": "",
 	},
+	"swan": {
+		"name": "Thiên Nga Trắng",
+		"speed": 18.0,
+		"ripple": Vector2(16, 7),
+		"catch_item": "",
+	},
+	"manta_ray": {
+		"name": "Cá Đuối Đại Dương",
+		"speed": 22.0,
+		"ripple": Vector2(22, 9),
+		"catch_item": "",
+	},
+	"frog": {
+		"name": "Ếch Xanh Đầm Lầy",
+		"speed": 19.0,
+		"ripple": Vector2(10, 5),
+		"catch_item": "fish",
+	},
 }
 
 var item_id := "aquatic"
@@ -81,6 +99,7 @@ var _speed := 22.0
 var _ripple_sz := Vector2(13, 6)
 var _fed_cooldown := 0.0
 var _sprite: Sprite2D
+var _under_shadow: Sprite2D
 
 
 func setup(p_species: String, p_tile: Vector2i) -> void:
@@ -103,6 +122,18 @@ func _ready() -> void:
 	_speed = float(cfg["speed"])
 	_ripple_sz = cfg["ripple"] as Vector2
 
+	# Bóng đáy nước mềm giúp cá, thiên nga, cá đuối, ếch nổi lơ lửng 3D trong làn nước trong
+	_under_shadow = Sprite2D.new()
+	_under_shadow.name = "WaterDepthShadow"
+	_under_shadow.texture = VFX.get_shadow_texture()
+	_under_shadow.position = Vector2(3, 6)
+	_under_shadow.scale = Vector2(_ripple_sz.x * 1.4 / 64.0, _ripple_sz.y * 1.5 / 32.0)
+	_under_shadow.modulate = Color(0.02, 0.10, 0.18, 0.42)
+	_under_shadow.z_index = -1
+	_under_shadow.show_behind_parent = true
+	_under_shadow.visible = not GameState.low_spec
+	add_child(_under_shadow)
+
 	_sprite = Sprite2D.new()
 	var sheet_path := "res://assets/%s_sheet.png" % species
 	if ResourceLoader.exists(sheet_path):
@@ -113,9 +144,12 @@ func _ready() -> void:
 		_sprite.texture = load("res://assets/%s.png" % species)
 	if species == "plesiosaur":
 		_sprite.offset = Vector2(0, -10)
-	elif species == "narwhal":
+	elif species in ["narwhal", "swan"]:
 		_sprite.offset = Vector2(0, -4)
+	if not GameState.low_spec:
+		_sprite.material = VFX.get_entity_lit_material()
 	add_child(_sprite)
+	GameState.low_spec_changed.connect(_on_low_spec_changed)
 
 	var shape := CollisionShape2D.new()
 	var circle := CircleShape2D.new()
@@ -129,6 +163,13 @@ func _ready() -> void:
 	_target_dir = _dir
 	_swim_t = ang
 	_call_timer = randf_range(4.0, 12.0)
+
+
+func _on_low_spec_changed(enabled: bool) -> void:
+	if _sprite:
+		_sprite.material = null if enabled else VFX.get_entity_lit_material()
+	if _under_shadow:
+		_under_shadow.visible = not enabled
 
 
 func _process(delta: float) -> void:

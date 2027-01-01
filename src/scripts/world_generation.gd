@@ -9,6 +9,7 @@ const RENDER_DIST := 2 # Khoảng cách hiển thị (số Chunk) từ vị trí
 const MAX_GEN_PER_FRAME := 1 # Tối ưu máy yếu: chỉ sinh/huỷ tối đa 1 chunk mỗi frame để không giật khung hình
 const WATER_SHADER := preload("res://shaders/water_shimmer.gdshader")
 const GROUND_SHADER := preload("res://shaders/ground_detail.gdshader")
+const SHORE_SHADER := preload("res://shaders/shore_foam.gdshader")
 const OAK_SCENE := preload("res://scenes/OakTree.tscn")
 const APPLE_SCENE := preload("res://scenes/AppleTree.tscn")
 const PALM_SCENE := preload("res://scenes/PalmTree.tscn")
@@ -36,10 +37,19 @@ const GUN_SHOP_SCRIPT := preload("res://scripts/gun_shop.gd")
 const GUN_SHOP_TILE := Vector2i(-5, 8) # Góc Tây-Nam quảng trường Làng Bồ Câu (hiện ngay trên Minimap, không đụng 14 tượng)
 const STATUE_SCRIPT := preload("res://scripts/memorial_statue.gd")
 const AQUATIC_SCRIPT := preload("res://scripts/aquatic_creature.gd")
+const VILLAGE_NPC_SCRIPT := preload("res://scripts/village_npc.gd")
+const NPC_SPAWNS := {
+	Vector2i(-4, 8): "gunsmith",
+	Vector2i(-3, 2): "elder",
+	Vector2i(7, 1): "ranger_npc",
+	Vector2i(2, -299): "miner",
+	Vector2i(302, 301): "arctic_guide",
+}
 const SHIPWRECK_TILE := Vector2i(6, 3) # Xác tàu đắm Rạng Đông nằm sát bờ hồ khởi đầu
 const SAFE_SPAWN_TILES := 6.0 # bán kính ô quanh (0,0) luôn là đất liền để test/spawn an toàn
 
 var _water_layer: TileMapLayer
+var _shore_layer: TileMapLayer
 var _biome_overlay: TileMapLayer
 var _decor_layer: TileMapLayer
 
@@ -65,6 +75,7 @@ func _ready() -> void:
 	entity_noise.frequency = 0.15 # Tần số cao hơn để tạo mật độ phân bổ ngẫu nhiên dày hơn
 	biome_noise.frequency = 0.018 # Chia cụm vùng sinh thái lớn
 	_setup_water_layer()
+	_setup_shore_layer()
 	_setup_biome_overlay()
 	_setup_decor_layer()
 	_apply_low_spec_visuals(GameState.low_spec)
@@ -102,8 +113,40 @@ func _apply_low_spec_visuals(enabled: bool) -> void:
 			var wmat := ShaderMaterial.new()
 			wmat.shader = WATER_SHADER
 			_water_layer.material = wmat
+	if _shore_layer:
+		_shore_layer.visible = not enabled
+		if enabled:
+			_shore_layer.material = null
+		else:
+			var smat := ShaderMaterial.new()
+			smat.shader = SHORE_SHADER
+			_shore_layer.material = smat
 	if _decor_layer:
 		_decor_layer.visible = not enabled
+
+
+func update_shader_environment(sun_dir: Vector2, sun_warmth: float, wetness: float, wind_vec: Vector2, sky_reflect: Color) -> void:
+	if GameState.low_spec:
+		return
+	var sky_v := Vector3(sky_reflect.r, sky_reflect.g, sky_reflect.b)
+	if tilemap_layer:
+		var gmat: Material = tilemap_layer.get("display_material") if tilemap_layer.has_method("apply_display_material") else tilemap_layer.material
+		if gmat is ShaderMaterial:
+			var gsm := gmat as ShaderMaterial
+			gsm.set_shader_parameter("sun_dir", sun_dir)
+			gsm.set_shader_parameter("sun_warmth", sun_warmth)
+			gsm.set_shader_parameter("wetness", wetness)
+			gsm.set_shader_parameter("wind_vec", wind_vec)
+			gsm.set_shader_parameter("sky_reflect_color", sky_v)
+	if _water_layer and _water_layer.material is ShaderMaterial:
+		var wsm := _water_layer.material as ShaderMaterial
+		wsm.set_shader_parameter("wind_vec", wind_vec)
+		wsm.set_shader_parameter("sun_dir", sun_dir)
+		wsm.set_shader_parameter("sun_warmth", sun_warmth)
+		wsm.set_shader_parameter("sky_reflect_color", sky_v)
+	if _shore_layer and _shore_layer.material is ShaderMaterial:
+		var ssm := _shore_layer.material as ShaderMaterial
+		ssm.set_shader_parameter("sun_warmth", sun_warmth)
 
 
 func _setup_ground_shader() -> void:
@@ -111,9 +154,9 @@ func _setup_ground_shader() -> void:
 
 
 func _setup_biome_overlay() -> void:
-	# Lớp phủ nền sinh thái riêng cho Kỷ Băng Hà (tuyết trắng + băng trôi) và Rừng Ngập Mặn (bùn đước + lá súng).
-	# Luôn hiển thị kể cả ở Chế độ Máy yếu (F3) để nhận diện rõ từng Map.
-	var img := Image.create(256, 192, false, Image.FORMAT_RGBA8)
+	# Lớp phủ nền sinh thái riêng cho Kỷ Băng Hà (tuyết trắng + băng trôi), Rừng Ngập Mặn (bùn đước + lá súng)
+	# và Đá Lát Quảng Trường Làng Bồ Câu (hàng y=3).
+	var img := Image.create(256, 256, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 202612
@@ -197,6 +240,43 @@ func _setup_biome_overlay() -> void:
 		put.call(3, 2, fx, fy, Color("ccebf9"), 7)
 		put.call(3, 2, fx + 2, fy + 1, Color("ffffff"), 3)
 
+	# Hàng 3 (y=3): 4 biến thể Phiến Đá Lát Quảng Trường Làng Bồ Câu (sa thạch ấm vát cạnh, mạch vữa rêu nhẹ)
+	var stone_bases := [Color("c9b99c"), Color("c2b194"), Color("cfc0a4"), Color("bfb095")]
+	for tx: int in range(4):
+		fill_tile.call(tx, 3, Color("6e6456")) # nền mạch vữa đá sâu
+		# 4 phiến đá lớn xếp so le trên mỗi ô 64x64
+		var slabs := [
+			[2, 2, 28, 28], [33, 2, 29, 28],
+			[2, 33, 35, 29], [40, 33, 22, 29],
+		] if (tx % 2 == 0) else [
+			[2, 2, 36, 27], [41, 2, 21, 27],
+			[2, 32, 26, 30], [31, 32, 31, 30],
+		]
+		for si: int in range(slabs.size()):
+			var sb: Array = slabs[si]
+			var sx0: int = sb[0]
+			var sy0: int = sb[1]
+			var sw: int = sb[2]
+			var sh: int = sb[3]
+			var base_s: Color = stone_bases[(tx + si) % 4]
+			for dx: int in range(sw):
+				for dy: int in range(sh):
+					var col := base_s
+					# Vát cạnh sáng phía trên-trái, tối phía dưới-phải tạo khối 3D
+					if dy <= 1 or dx <= 1:
+						col = base_s.lightened(0.11)
+					elif dy >= sh - 2 or dx >= sw - 2:
+						col = base_s.darkened(0.16)
+					else:
+						var grain := fmod(absf(sin(float(tx * 64 + sx0 + dx) * 12.98 + float(sy0 + dy) * 78.23) * 43758.5), 1.0)
+						col = base_s.lightened((grain - 0.5) * 0.06)
+					img.set_pixel(tx * 64 + sx0 + dx, 3 * 64 + sy0 + dy, col)
+		# Rêu xanh lấm tấm dọc khe mạch vữa tạo cảm giác cổ kính tự nhiên
+		for _m: int in range(7):
+			var mx := rng.randi_range(2, 58)
+			var my := 30 if rng.randf() < 0.6 else rng.randi_range(2, 58)
+			put.call(tx, 3, mx, my, Color("4d7a46"), 2)
+
 	var tex := ImageTexture.create_from_image(img)
 	var ts := TileSet.new()
 	ts.tile_size = Vector2i(64, 64)
@@ -205,7 +285,7 @@ func _setup_biome_overlay() -> void:
 	src.texture_region_size = Vector2i(64, 64)
 	ts.add_source(src, 0)
 	for gx in 4:
-		for gy in 3:
+		for gy in 4:
 			src.create_tile(Vector2i(gx, gy))
 
 	_biome_overlay = TileMapLayer.new()
@@ -331,6 +411,89 @@ func _setup_water_layer() -> void:
 	_water_layer.material = mat
 	add_child(_water_layer)
 
+
+func _setup_shore_layer() -> void:
+	# Atlas 16 trạng thái bitmask NESW (bit0=Bắc, bit1=Đông, bit2=Nam, bit3=Tây giáp đất liền)
+	# Kênh R = độ gần bờ (1.0 sát bờ -> 0.0 ra nước sâu), Kênh G = bóng bờ đất đổ xuống mép nước
+	var img := Image.create(256, 256, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	for mask: int in range(1, 16):
+		var tx := mask % 4
+		var ty := mask / 4
+		var has_n := (mask & 1) != 0
+		var has_e := (mask & 2) != 0
+		var has_s := (mask & 4) != 0
+		var has_w := (mask & 8) != 0
+		for py: int in range(64):
+			for px: int in range(64):
+				var prox := 0.0
+				var bank_sh := 0.0
+				if has_n:
+					var d := float(py) / 52.0
+					prox = maxf(prox, clampf(1.0 - d, 0.0, 1.0))
+					bank_sh = maxf(bank_sh, clampf(1.0 - float(py) / 16.0, 0.0, 1.0))
+				if has_s:
+					var d := float(63 - py) / 48.0
+					prox = maxf(prox, clampf(1.0 - d, 0.0, 1.0))
+				if has_w:
+					var d := float(px) / 52.0
+					prox = maxf(prox, clampf(1.0 - d, 0.0, 1.0))
+					bank_sh = maxf(bank_sh, clampf(1.0 - float(px) / 14.0, 0.0, 1.0) * 0.7)
+				if has_e:
+					var d := float(63 - px) / 48.0
+					prox = maxf(prox, clampf(1.0 - d, 0.0, 1.0))
+				if prox > 0.005:
+					img.set_pixel(tx * 64 + px, ty * 64 + py, Color(prox, bank_sh, 0.0, 1.0))
+
+	var tex := ImageTexture.create_from_image(img)
+	var ts := TileSet.new()
+	ts.tile_size = Vector2i(64, 64)
+	var src := TileSetAtlasSource.new()
+	src.texture = tex
+	src.texture_region_size = Vector2i(64, 64)
+	ts.add_source(src, 0)
+	for gx: int in range(4):
+		for gy: int in range(4):
+			src.create_tile(Vector2i(gx, gy))
+
+	_shore_layer = TileMapLayer.new()
+	_shore_layer.name = "ShoreFoamLayer"
+	_shore_layer.position = Vector2(-32, -32)
+	_shore_layer.z_index = -2
+	_shore_layer.tile_set = ts
+	var smat := ShaderMaterial.new()
+	smat.shader = SHORE_SHADER
+	_shore_layer.material = smat
+	add_child(_shore_layer)
+
+
+func _refresh_shore_for_chunk(chunk_pos: Vector2i) -> void:
+	if _shore_layer == null or _water_layer == null:
+		return
+	var x0 := chunk_pos.x * CHUNK_SIZE - 1
+	var y0 := chunk_pos.y * CHUNK_SIZE - 1
+	var x1 := (chunk_pos.x + 1) * CHUNK_SIZE + 1
+	var y1 := (chunk_pos.y + 1) * CHUNK_SIZE + 1
+	for tx: int in range(x0, x1):
+		for ty: int in range(y0, y1):
+			var t := Vector2i(tx, ty)
+			if _water_layer.get_cell_source_id(t) == -1:
+				_shore_layer.set_cell(t, -1)
+				continue
+			var mask := 0
+			if tilemap_layer.get_cell_source_id(t + Vector2i(0, -1)) != -1:
+				mask |= 1
+			if tilemap_layer.get_cell_source_id(t + Vector2i(1, 0)) != -1:
+				mask |= 2
+			if tilemap_layer.get_cell_source_id(t + Vector2i(0, 1)) != -1:
+				mask |= 4
+			if tilemap_layer.get_cell_source_id(t + Vector2i(-1, 0)) != -1:
+				mask |= 8
+			if mask > 0:
+				_shore_layer.set_cell(t, 0, Vector2i(mask % 4, mask / 4))
+			else:
+				_shore_layer.set_cell(t, -1)
+
 func _process(_delta: float) -> void:
 	if not player_node or is_updating: return # Nếu không có người chơi hoặc đang trong quá trình cập nhật Chunk, không làm gì cả
 	
@@ -420,6 +583,8 @@ func process_chunk_tiles(chunk_pos: Vector2i, source_id: int) -> void:
 				tilemap_layer.set_cell(global_tile, -1)
 				if _water_layer:
 					_water_layer.set_cell(global_tile, -1)
+				if _shore_layer:
+					_shore_layer.set_cell(global_tile, -1)
 				if _biome_overlay:
 					_biome_overlay.set_cell(global_tile, -1)
 				if _decor_layer:
@@ -490,6 +655,8 @@ func process_chunk_tiles(chunk_pos: Vector2i, source_id: int) -> void:
 	# Đồng bộ tức thì TileMapDual DisplayLayer (tránh lỗi nền xám trống trên mọi máy & mọi phiên bản Godot 4.x)
 	if tilemap_layer and tilemap_layer.has_method("force_sync_cells"):
 		tilemap_layer.force_sync_cells(changed_cells)
+	if source_id != -1:
+		_refresh_shore_for_chunk(chunk_pos)
 
 
 func _is_near_portal_or_spawn(tile: Vector2i, zspawn: Vector2i) -> bool:
@@ -526,6 +693,9 @@ func _place_biome_overlay(global_tile: Vector2i, zid: String, is_water: bool) ->
 		else:
 			var variant := posmod(global_tile.x * 7 + global_tile.y * 3 + int(h * 4.0), 4)
 			_biome_overlay.set_cell(global_tile, 0, Vector2i(variant, 1))
+	elif zid == "pigeon_village" and not is_water and _is_village_road_tile(global_tile):
+		var variant := posmod(global_tile.x * 5 + global_tile.y * 3 + int(h * 4.0), 4)
+		_biome_overlay.set_cell(global_tile, 0, Vector2i(variant, 3))
 	else:
 		_biome_overlay.set_cell(global_tile, -1)
 
@@ -663,6 +833,16 @@ func generate_chunk_entities(chunk_pos: Vector2i) -> void:
 		container.add_child(shop)
 		shop.global_position = tilemap_layer.map_to_local(GUN_SHOP_TILE)
 		tile_nodes[GUN_SHOP_TILE] = shop
+
+	for npc_t_var in NPC_SPAWNS.keys():
+		var npc_tile: Vector2i = npc_t_var
+		if npc_tile.x >= cmin.x and npc_tile.x < cmax.x and npc_tile.y >= cmin.y and npc_tile.y < cmax.y:
+			var nid := String(NPC_SPAWNS[npc_t_var])
+			var npc := VILLAGE_NPC_SCRIPT.new()
+			npc.name = "NPC_%s" % nid
+			npc.setup(nid, npc_tile)
+			container.add_child(npc)
+			npc.global_position = tilemap_layer.map_to_local(npc_tile)
 
 	for st_var in ZoneDB.STATUE_TILES.keys():
 		var st_tile: Vector2i = st_var
@@ -852,17 +1032,17 @@ func _try_spawn_aquatic(zid: String, tile: Vector2i, pr: float, sr: float, paren
 	var sp := "koi_fish"
 	match zid:
 		"pigeon_village":
-			sp = ("otter" if sr < 0.32 else "koi_fish") if is_inland_pond else ("dolphin" if sr < 0.30 else ("sea_turtle" if sr < 0.58 else ("crab" if sr < 0.80 else "koi_fish")))
+			sp = ("swan" if sr < 0.24 else ("frog" if sr < 0.44 else ("otter" if sr < 0.68 else "koi_fish"))) if is_inland_pond else ("manta_ray" if sr < 0.22 else ("dolphin" if sr < 0.46 else ("sea_turtle" if sr < 0.72 else ("crab" if sr < 0.88 else "koi_fish"))))
 		"forest_map":
-			sp = "otter" if sr < 0.38 else ("koi_fish" if sr < 0.78 else "sea_turtle")
+			sp = "swan" if sr < 0.28 else ("otter" if sr < 0.56 else ("koi_fish" if sr < 0.84 else "frog"))
 		"mine_map":
 			sp = "glow_jelly"
 		"dino_map":
-			sp = "plesiosaur" if (is_inland_pond and sr < 0.52) or sr < 0.30 else ("dolphin" if sr < 0.52 else ("crab" if sr < 0.78 else "koi_fish"))
+			sp = "plesiosaur" if (is_inland_pond and sr < 0.46) or sr < 0.26 else ("manta_ray" if sr < 0.50 else ("dolphin" if sr < 0.70 else ("crab" if sr < 0.86 else "koi_fish")))
 		"ruins_map":
-			sp = "dolphin" if sr < 0.34 else ("sea_turtle" if sr < 0.62 else ("crab" if sr < 0.84 else "koi_fish"))
+			sp = "manta_ray" if sr < 0.28 else ("dolphin" if sr < 0.52 else ("sea_turtle" if sr < 0.76 else ("crab" if sr < 0.90 else "koi_fish")))
 		"mangrove_map":
-			sp = "mudskipper" if sr < 0.44 else ("otter" if sr < 0.70 else ("crab" if sr < 0.88 else "koi_fish"))
+			sp = "frog" if sr < 0.30 else ("mudskipper" if sr < 0.56 else ("otter" if sr < 0.78 else ("crab" if sr < 0.90 else "koi_fish")))
 		"ice_age_map":
 			sp = "narwhal" if (is_inland_pond and sr < 0.42) or sr < 0.28 else "seal"
 

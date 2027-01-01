@@ -7,32 +7,64 @@ extends RefCounted
 ## - Lá rơi, tia lửa kim loại, vòng xung kích va chạm, dấu chân địa hình, hơi thở lạnh & gợn nước.
 
 const SUN_SHADOW_SHADER := preload("res://shaders/sun_shadow.gdshader")
+const ENTITY_LIT_SHADER := preload("res://shaders/entity_lit.gdshader")
 
 static var _shadow_tex: Texture2D
 static var _pixel_tex: Texture2D
 static var _leaf_tex: Texture2D
+static var _base_tuft_tex: Texture2D
 static var _sun_mat_static: ShaderMaterial
 static var _sun_mats_sway: Array[ShaderMaterial] = []
+static var _entity_lit_mat: ShaderMaterial
 
 
 static func get_shadow_texture() -> Texture2D:
 	if _shadow_tex == null:
-		# Bóng tiếp xúc 48x24 kiểu pixel-art 3 bậc độ đậm (lõi bám chân đậm + penumbra dịu)
-		var img := Image.create(48, 24, false, Image.FORMAT_RGBA8)
+		# Bóng tiếp xúc AO 64x32 mềm mượt vật lý: lõi đậm sát điểm chạm đất + penumbra dịu xanh trời
+		var img := Image.create(64, 32, false, Image.FORMAT_RGBA8)
 		img.fill(Color(0, 0, 0, 0))
-		for x in 48:
-			for y in 24:
-				var dx := (float(x) - 23.5) / 22.5
-				var dy := (float(y) - 11.5) / 10.5
+		for x: int in range(64):
+			for y: int in range(32):
+				var dx := (float(x) - 31.5) / 30.0
+				var dy := (float(y) - 15.5) / 14.5
 				var d := sqrt(dx * dx + dy * dy)
-				if d <= 0.56:
-					img.set_pixel(x, y, Color(0.03, 0.04, 0.09, 0.46))
-				elif d <= 0.80:
-					img.set_pixel(x, y, Color(0.04, 0.05, 0.11, 0.26))
-				elif d <= 0.98:
-					img.set_pixel(x, y, Color(0.04, 0.05, 0.11, 0.11))
+				if d >= 1.0:
+					continue
+				# Contact AO đậm ở tâm (d < 0.45), tan mượt ra viền ngoài
+				var core := pow(clampf(1.0 - d / 0.62, 0.0, 1.0), 1.6) * 0.34
+				var penumbra := pow(clampf(1.0 - d, 0.0, 1.0), 1.85) * 0.30
+				var a := clampf(core + penumbra, 0.0, 0.58)
+				img.set_pixel(x, y, Color(0.03, 0.05, 0.13, a))
 		_shadow_tex = ImageTexture.create_from_image(img)
 	return _shadow_tex
+
+
+static func get_base_tuft_texture() -> Texture2D:
+	if _base_tuft_tex == null:
+		# Khóm cỏ/rêu nhỏ ôm gốc cây và chân đá để xoá đường cắt cứng với mặt đất
+		var img := Image.create(36, 14, false, Image.FORMAT_RGBA8)
+		img.fill(Color(0, 0, 0, 0))
+		var blades := [
+			[5, 11, 3, 6], [9, 12, 8, 5], [14, 12, 13, 7],
+			[21, 12, 22, 6], [26, 12, 28, 5], [30, 11, 33, 6],
+		]
+		for b: Array in blades:
+			var x0: int = b[0]
+			var y0: int = b[1]
+			var x1: int = b[2]
+			var y1: int = b[3]
+			var steps := maxi(absi(x1 - x0), absi(y1 - y0))
+			for s: int in range(steps + 1):
+				var t := float(s) / maxf(1.0, float(steps))
+				var px := int(round(lerpf(float(x0), float(x1), t)))
+				var py := int(round(lerpf(float(y0), float(y1), t)))
+				var col := Color("275930").lerp(Color("66b55b"), t)
+				if px >= 0 and px < 36 and py >= 0 and py < 14:
+					img.set_pixel(px, py, col)
+					if px + 1 < 36:
+						img.set_pixel(px + 1, py, col.darkened(0.14))
+		_base_tuft_tex = ImageTexture.create_from_image(img)
+	return _base_tuft_tex
 
 
 static func get_pixel_texture() -> Texture2D:
@@ -61,7 +93,7 @@ static func add_drop_shadow(parent: Node2D, size: Vector2 = Vector2(26, 12), off
 	shadow.name = "DropShadow"
 	shadow.texture = get_shadow_texture()
 	shadow.position = offset
-	shadow.scale = Vector2(size.x / 48.0, size.y / 24.0)
+	shadow.scale = Vector2(size.x / 64.0, size.y / 32.0)
 	shadow.z_index = -1
 	shadow.show_behind_parent = true
 	parent.add_child(shadow)
@@ -154,7 +186,14 @@ static func set_sun_shadow_static(shadow: Sprite2D) -> void:
 	shadow.material = _sun_mat_static
 
 
-static func update_environment_shadows() -> void:
+static func get_entity_lit_material() -> ShaderMaterial:
+	if _entity_lit_mat == null:
+		_entity_lit_mat = ShaderMaterial.new()
+		_entity_lit_mat.shader = ENTITY_LIT_SHADER
+	return _entity_lit_mat
+
+
+static func update_environment_shadows(wetness: float = 0.0) -> void:
 	_ensure_sun_mats()
 	var params := TimeManager.get_sun_shadow_params()
 	var skew_x := float(params["skew_x"])
@@ -167,6 +206,12 @@ static func update_environment_shadows() -> void:
 		m.set_shader_parameter("sun_skew_x", skew_x)
 		m.set_shader_parameter("sun_scale_y", scale_y)
 		m.set_shader_parameter("shadow_color", col)
+	if _entity_lit_mat != null:
+		var linfo := TimeManager.get_sun_lighting_info()
+		_entity_lit_mat.set_shader_parameter("sun_dir", linfo["sun_dir"])
+		_entity_lit_mat.set_shader_parameter("sun_warmth", float(linfo["sun_warmth"]))
+		_entity_lit_mat.set_shader_parameter("wetness", wetness)
+		_entity_lit_mat.set_shader_parameter("night_strength", TimeManager.get_night_strength())
 
 
 # --- Hiệu ứng hạt & chiến đấu / tương tác môi trường -------------------------
