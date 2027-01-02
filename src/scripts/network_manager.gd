@@ -1,43 +1,55 @@
 # NetworkManager.gd
 extends Node
 
-## Quản lý kết nối ENet + tự dò phòng trong LAN/VPN qua UDP broadcast.
+## Quản lý kết nối nhiều người chơi (tối đa 17 người: 1 Máy chủ + 16 Khách):
+## - Mạng LAN / Wi-Fi / Radmin VPN / Tailscale / ZeroTier (ENet UDP hoặc WebSocket).
+## - Online Khác Mạng (Internet): WebSocketMultiplayerPeer (ws:// & wss://, đệm 1MB)
+##   kết hợp Đường hầm đám mây tự động (Mã Phòng LHR-xxxx không cần cài thêm phần mềm)
+##   và tự động mở cổng router qua UPnP.
 
 const DEFAULT_PORT = 7000
-const MAX_CLIENTS = 4
+const MAX_CLIENTS = 16
 
-## Cổng UDP cố định dùng để dò phòng (không phải cổng chơi).
+## Cổng UDP cố định dùng để dò phòng trong LAN/VPN (không phải cổng chơi).
 const DISCOVERY_PORT = 7013
 const DISCOVERY_MAGIC = "PRIMAL_LANDS_DISC"
 
-## Các script có đồng bộ mạng: Godot băm danh sách hàm @rpc của node để kiểm tra
-## hai máy khớp nhau. Lệch bản -> "The rpc node checksum failed" -> Client đen
-## màn hình, nên hai bên đối chiếu dấu vân tay này ngay khi vừa kết nối.
 const SIG_SCRIPTS := ["res://scripts/world.gd", "res://scripts/player.gd"]
 
-## Phát ra ở Client khi phát hiện máy chủ chạy bản game khác.
 signal version_mismatch(local_sig: String, host_sig: String)
+signal online_tunnel_ready(room_code: String, public_url: String)
+signal online_tunnel_status(status_text: String, is_error: bool)
+signal upnp_ready(external_ip: String, port: int)
 
-## Thông báo lỗi vào phòng gần nhất (để menu "Chơi chung" hiện lại cho người chơi).
 var last_join_error := ""
 var _build_sig := ""
 
-## Tên adapter ảo coi như mạng riêng (kết nối được như LAN).
 const VPN_HINTS := ["radmin", "tailscale", "zerotier", "hamachi", "vpn", "wireguard", "openvpn"]
 
-var peer: ENetMultiplayerPeer
+var peer: MultiplayerPeer = null
+var active_transport := "enet"       # "enet" | "ws"
+var active_port: int = DEFAULT_PORT
+var online_room_code := ""
+var online_public_url := ""
+var upnp_external_ip := ""
+var pending_ws_fallback_url := ""
 
 var _beacon: PacketPeerUDP = null
 var _beacon_game_port: int = DEFAULT_PORT
 
-## Phòng đã từng vào (lưu ở user://lan_hosts.json). Radmin VPN không chuyển gói
-## broadcast nên "Tìm phòng" sẽ gửi thêm unicast thẳng tới các IP này để lần sau
-## vẫn tìm thấy phòng dù không cùng Wi-Fi.
 const KNOWN_HOSTS_PATH := "user://lan_hosts.json"
-const KNOWN_HOSTS_MAX := 6
+const KNOWN_HOSTS_MAX := 8
 var _known_hosts: Array = []
 var _pending_ip := ""
 var _pending_port := DEFAULT_PORT
+var _pending_transport := "enet"
+
+# Đường hầm đám mây (SSH Reverse WebSocket) & UPnP chạy trên luồng nền (không đơ game)
+var _tunnel_pid: int = -1
+var _tunnel_thread: Thread = null
+var _tunnel_stop := false
+var _tunnel_port: int = DEFAULT_PORT
+var _upnp_thread: Thread = null
 
 
 func _ready() -> void:
@@ -47,28 +59,41 @@ func _ready() -> void:
 	_load_known_hosts()
 
 
+func _exit_tree() -> void:
+	close_connection()
+
+
+func get_connected_player_count() -> int:
+	if not multiplayer.has_multiplayer_peer():
+		return 1
+	var mp := multiplayer.multiplayer_peer
+	if mp is OfflineMultiplayerPeer or mp.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
+		return 1
+	return 1 + multiplayer.get_peers().size()
+
+
 # --- Phòng đã từng vào -------------------------------------------------------
 
-## Danh sách phòng đã lưu: [{name, ip, port, kind}] (mới nhất đứng đầu).
 func get_known_hosts() -> Array:
 	var out: Array = []
 	for h in _known_hosts:
 		var ip := String(h.get("ip", ""))
 		if ip == "":
 			continue
+		var tr := String(h.get("transport", "enet"))
 		out.append({
 			"name": String(h.get("name", "")),
 			"ip": ip,
 			"port": int(h.get("port", DEFAULT_PORT)),
-			"kind": ip_kind(ip),
+			"transport": tr,
+			"kind": "online" if (tr == "ws" and (ip.begins_with("LHR-") or ip.begins_with("SRV-") or ip.begins_with("wss://") or ip.begins_with("ws://"))) else ip_kind(ip),
 		})
 	return out
 
 
-## Ghi nhớ phòng vừa vào / vừa dò thấy để lần sau dò được cả qua Radmin VPN.
-func remember_host(ip: String, port: int = DEFAULT_PORT, name: String = "") -> void:
+func remember_host(ip: String, port: int = DEFAULT_PORT, name: String = "", transport: String = "enet") -> void:
 	ip = ip.strip_edges()
-	if ip == "" or ip == "127.0.0.1" or ip.begins_with("0."):
+	if ip == "" or ip == "127.0.0.1" or ip.begins_with("0.") or ip.begins_with("ws://127.0.0.1"):
 		return
 	var kept: Array = []
 	var old_name := ""
@@ -79,7 +104,7 @@ func remember_host(ip: String, port: int = DEFAULT_PORT, name: String = "") -> v
 		kept.append(h)
 	if name == "":
 		name = old_name
-	kept.push_front({"ip": ip, "port": port, "name": name})
+	kept.push_front({"ip": ip, "port": port, "name": name, "transport": transport})
 	if kept.size() > KNOWN_HOSTS_MAX:
 		kept.resize(KNOWN_HOSTS_MAX)
 	_known_hosts = kept
@@ -118,6 +143,7 @@ func _load_known_hosts() -> void:
 			"ip": ip,
 			"port": int(h.get("port", DEFAULT_PORT)),
 			"name": String(h.get("name", "")),
+			"transport": String(h.get("transport", "enet")),
 		})
 	if _known_hosts.size() > KNOWN_HOSTS_MAX:
 		_known_hosts.resize(KNOWN_HOSTS_MAX)
@@ -131,8 +157,6 @@ func _save_known_hosts() -> void:
 	f.close()
 
 
-## Mã định danh ngắn (12 ký tự hex) của bản game đang chạy — tự đổi khi thêm/bớt
-## hàm trong world.gd hoặc player.gd, không cần nhớ tăng tay.
 func get_build_sig() -> String:
 	if _build_sig != "":
 		return _build_sig
@@ -153,13 +177,11 @@ func get_build_sig() -> String:
 func _on_connected_to_server() -> void:
 	if multiplayer.is_server():
 		return
-	remember_host(_pending_ip, _pending_port)
+	pending_ws_fallback_url = ""
+	remember_host(_pending_ip, _pending_port, "", _pending_transport)
 	rpc_id(1, "_net_hello", get_build_sig())
 
 
-## Client gửi dấu bản game của mình ngay khi kết nối xong; Host so với dấu của
-## mình rồi trả lời. Lệch bản thì Client báo lỗi rõ ràng và quay lại menu thay
-## vì treo màn hình đen chờ snapshot mãi không tới.
 @rpc("any_peer", "call_remote", "reliable")
 func _net_hello(client_sig: String) -> void:
 	if not multiplayer.is_server():
@@ -188,46 +210,310 @@ func _net_hello_result(ok: bool, host_sig: String) -> void:
 	version_mismatch.emit.call_deferred(my_sig, host_sig)
 
 
+# --- Tạo phòng & Vào phòng (ENet LAN + WebSocket Online Khác Mạng) -----------
+
 func host_game(port: int = DEFAULT_PORT) -> Error:
+	close_connection()
 	last_join_error = ""
-	peer = ENetMultiplayerPeer.new()
-	var error = peer.create_server(port, MAX_CLIENTS)
+	var enet := ENetMultiplayerPeer.new()
+	var error := enet.create_server(port, MAX_CLIENTS)
 	if error != OK:
 		print("Lỗi tạo Server LAN: ", error)
 		return error
-
+	peer = enet
+	active_transport = "enet"
+	active_port = port
 	multiplayer.multiplayer_peer = peer
-	print("Đã khởi tạo Host LAN tại port: ", port)
+	print("Đã khởi tạo Host LAN (tối đa %d khách) tại port: %d" % [MAX_CLIENTS, port])
+	return OK
+
+
+## Tạo phòng Online Khác Mạng + LAN dùng WebSocketMultiplayerPeer (ws:// & wss://).
+## Cùng một phòng nhận đồng thời bạn trong LAN/Wi-Fi lẫn bạn khác mạng qua Mã Phòng Online!
+func host_online_game(port: int = DEFAULT_PORT, enable_tunnel: bool = true, enable_upnp: bool = true) -> Error:
+	close_connection()
+	last_join_error = ""
+	var ws := WebSocketMultiplayerPeer.new()
+	ws.inbound_buffer_size = 1048576
+	ws.outbound_buffer_size = 1048576
+	ws.max_queued_packets = 4096
+	var error := ws.create_server(port)
+	if error != OK:
+		print("Lỗi tạo Server Online (WebSocket): ", error)
+		return error
+	peer = ws
+	active_transport = "ws"
+	active_port = port
+	multiplayer.multiplayer_peer = peer
+	print("Đã khởi tạo Host Online + LAN (WebSocket, tối đa %d khách) tại port: %d" % [MAX_CLIENTS, port])
+	if enable_tunnel and DisplayServer.get_name() != "headless":
+		start_cloud_tunnel(port)
+	if enable_upnp and DisplayServer.get_name() != "headless":
+		start_upnp_mapping_async(port, "TCP")
 	return OK
 
 
 func join_game(ip: String, port: int = DEFAULT_PORT) -> Error:
+	close_connection()
 	last_join_error = ""
 	_pending_ip = ip.strip_edges()
 	_pending_port = port
-	peer = ENetMultiplayerPeer.new()
-	var error = peer.create_client(ip, port)
+	_pending_transport = "enet"
+	var enet := ENetMultiplayerPeer.new()
+	var error := enet.create_client(_pending_ip, port)
 	if error != OK:
 		print("Lỗi kết nối tới Host LAN: ", error)
 		return error
-
+	peer = enet
+	active_transport = "enet"
+	active_port = port
 	multiplayer.multiplayer_peer = peer
-	print("Đang kết nối tới LAN Host: ", ip, ":", port)
+	print("Đang kết nối tới Host (ENet): ", _pending_ip, ":", port)
 	return OK
+
+
+func join_ws_game(ws_url: String, display_label: String = "") -> Error:
+	close_connection()
+	last_join_error = ""
+	var clean_url := ws_url.strip_edges()
+	_pending_ip = display_label if display_label != "" else clean_url
+	_pending_port = DEFAULT_PORT
+	_pending_transport = "ws"
+	var ws := WebSocketMultiplayerPeer.new()
+	ws.inbound_buffer_size = 1048576
+	ws.outbound_buffer_size = 1048576
+	ws.max_queued_packets = 4096
+	var error := ws.create_client(clean_url)
+	if error != OK:
+		print("Lỗi kết nối tới Host Online (WebSocket): ", clean_url, " -> ", error)
+		return error
+	peer = ws
+	active_transport = "ws"
+	multiplayer.multiplayer_peer = peer
+	print("Đang kết nối tới Host Online (WebSocket): ", clean_url)
+	return OK
+
+
+## Phân tích mọi kiểu nhập của người chơi:
+## - Mã phòng Online: "LHR-abcd1234" -> wss://abcd1234.lhr.life
+## - Mã phòng dự phòng: "SRV-abcd1234" -> wss://abcd1234.serveousercontent.com
+## - Đường dẫn đầy đủ: wss://..., ws://..., https://..., http://...
+## - Tên miền / Tunnel: 0.tcp.ap.ngrok.io:14321, myroom.lhr.life, play.example.com:7000
+## - IP:Cổng hoặc IP thuần: 192.168.1.10:7000, 26.83.44.221, 100.75.10.2
+static func parse_join_target(raw: String, fallback_port: int = DEFAULT_PORT) -> Dictionary:
+	var s := raw.strip_edges()
+	if s.is_empty():
+		return {"valid": false}
+	var up := s.to_upper()
+	if up.begins_with("LHR-") and s.length() > 4:
+		var sub := s.substr(4).strip_edges().to_lower()
+		return {"valid": true, "mode": "ws", "url": "wss://%s.lhr.life" % sub, "host": "%s.lhr.life" % sub, "port": 443, "display": "LHR-" + sub}
+	if up.begins_with("SRV-") and s.length() > 4:
+		var sub := s.substr(4).strip_edges().to_lower()
+		return {"valid": true, "mode": "ws", "url": "wss://%s.serveousercontent.com" % sub, "host": "%s.serveousercontent.com" % sub, "port": 443, "display": "SRV-" + sub}
+	if s.begins_with("wss://") or s.begins_with("ws://"):
+		return {"valid": true, "mode": "ws", "url": s, "host": s, "port": fallback_port, "display": s}
+	if s.begins_with("https://"):
+		var u := "wss://" + s.substr(8)
+		return {"valid": true, "mode": "ws", "url": u, "host": s.substr(8), "port": 443, "display": u}
+	if s.begins_with("http://"):
+		var u := "ws://" + s.substr(7)
+		return {"valid": true, "mode": "ws", "url": u, "host": s.substr(7), "port": 80, "display": u}
+
+	var low := s.to_lower()
+	if s.rfind(":") == -1 and (low.ends_with(".lhr.life") or low.ends_with(".serveousercontent.com") or low.ends_with(".trycloudflare.com") or low.contains(".ngrok")):
+		var clean_h := s.trim_suffix("/")
+		return {"valid": true, "mode": "ws", "url": "wss://" + clean_h, "host": clean_h, "port": 443, "display": clean_h}
+
+	# Tách host:port nếu người chơi dán liền "192.168.1.10:7000" hoặc "domain:port"
+	var host := s
+	var port := fallback_port
+	var colon := s.rfind(":")
+	if colon > 0 and colon < s.length() - 1:
+		var pstr := s.substr(colon + 1)
+		if pstr.is_valid_int():
+			var pval := pstr.to_int()
+			if pval >= 1 and pval <= 65535:
+				host = s.substr(0, colon)
+				port = pval
+
+	if host.is_empty() or host.contains(" "):
+		return {"valid": false}
+
+	# Chấp nhận cả IPv4 hợp lệ lẫn tên miền hợp lệ (có ít nhất 1 dấu chấm hoặc localhost)
+	var is_valid_host := _is_ipv4(host) or host == "localhost" or (host.contains(".") and host.length() >= 4)
+	if not is_valid_host:
+		return {"valid": false}
+
+	return {
+		"valid": true,
+		"mode": "auto",
+		"url": "ws://%s:%d" % [host, port],
+		"host": host,
+		"port": port,
+		"display": "%s:%d" % [host, port],
+	}
+
+
+static func _is_ipv4(ip: String) -> bool:
+	var parts := ip.split(".")
+	if parts.size() != 4:
+		return false
+	for p in parts:
+		if not p.is_valid_int():
+			return false
+		var v := int(p)
+		if v < 0 or v > 255:
+			return false
+	return true
+
+
+## Tự động chọn đúng giao thức (WebSocket Online hoặc ENet LAN) từ Mã phòng / Link / IP.
+func join_smart(raw: String, fallback_port: int = DEFAULT_PORT, transport_hint: String = "") -> Error:
+	var parsed := parse_join_target(raw, fallback_port)
+	if not bool(parsed.get("valid", false)):
+		return ERR_INVALID_PARAMETER
+	pending_ws_fallback_url = ""
+	var mode := String(parsed["mode"])
+	if mode == "ws" or transport_hint == "ws":
+		return join_ws_game(String(parsed["url"]), String(parsed["display"]))
+	if transport_hint == "enet":
+		return join_game(String(parsed["host"]), int(parsed["port"]))
+	# mode == "auto": thử ENet trước, lưu sẵn URL WebSocket để tự chuyển sau 3.2s nếu Host mở phòng Online!
+	var err := join_game(String(parsed["host"]), int(parsed["port"]))
+	if err == OK:
+		pending_ws_fallback_url = String(parsed["url"])
+	return err
 
 
 func close_connection() -> void:
 	stop_lan_beacon()
+	stop_cloud_tunnel()
+	pending_ws_fallback_url = ""
+	online_room_code = ""
+	online_public_url = ""
 	if peer:
 		peer.close()
 		peer = null
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 
 
-# --- Địa chỉ IP --------------------------------------------------------------
+# --- Đường hầm đám mây không cần cài đặt (Windows OpenSSH -> localhost.run) --
 
-## Danh sách địa chỉ máy này có thể dùng để người khác kết nối tới.
-## Trả về [{ip, adapter, kind}] với kind = "lan" | "radmin" | "vpn" | "other".
+func start_cloud_tunnel(port: int) -> void:
+	stop_cloud_tunnel()
+	_tunnel_stop = false
+	_tunnel_port = port
+	online_room_code = ""
+	online_public_url = ""
+	online_tunnel_status.emit("Đang tạo Mã Phòng Online Khác Mạng...", false)
+
+	var pipe: Dictionary = OS.execute_with_pipe(
+		"ssh",
+		[
+			"-o", "StrictHostKeyChecking=no",
+			"-o", "UserKnownHostsFile=NUL",
+			"-o", "BatchMode=yes",
+			"-o", "ServerAliveInterval=25",
+			"-o", "ConnectTimeout=10",
+			"-R", "80:127.0.0.1:%d" % port,
+			"nokey@localhost.run",
+		],
+		false
+	)
+	if pipe.is_empty() or int(pipe.get("pid", -1)) <= 0:
+		online_tunnel_status.emit("Không chạy được đường hầm tự động (thiếu OpenSSH) — vẫn dùng được LAN / Radmin / Tailscale / UPnP.", true)
+		return
+
+	_tunnel_pid = int(pipe["pid"])
+	var stdio: FileAccess = pipe.get("stdio")
+	if stdio == null:
+		return
+	_tunnel_thread = Thread.new()
+	_tunnel_thread.start(_tunnel_reader_worker.bind(stdio))
+
+
+func _tunnel_reader_worker(stdio: FileAccess) -> void:
+	var rx_lhr := RegEx.new()
+	rx_lhr.compile("https://([a-zA-Z0-9-]+)\\.lhr\\.life")
+	var rx_srv := RegEx.new()
+	rx_srv.compile("https://([a-zA-Z0-9-]+)\\.serveousercontent\\.com")
+
+	var found := false
+	while not _tunnel_stop and stdio != null and stdio.is_open():
+		var line := stdio.get_line()
+		if line.is_empty():
+			if stdio.eof_reached():
+				break
+			OS.delay_msec(40)
+			continue
+		if not found:
+			var m1 := rx_lhr.search(line)
+			if m1 != null:
+				found = true
+				var sub := m1.get_string(1).to_lower()
+				call_deferred("_on_tunnel_url_detected", "LHR-" + sub, "wss://%s.lhr.life" % sub)
+				continue
+			var m2 := rx_srv.search(line)
+			if m2 != null:
+				found = true
+				var sub := m2.get_string(1).to_lower()
+				call_deferred("_on_tunnel_url_detected", "SRV-" + sub, "wss://%s.serveousercontent.com" % sub)
+
+
+func _on_tunnel_url_detected(code: String, wss_url: String) -> void:
+	if _tunnel_stop:
+		return
+	online_room_code = code
+	online_public_url = wss_url
+	print("[ONLINE] Mã Phòng Khác Mạng sẵn sàng: %s (%s)" % [code, wss_url])
+	online_tunnel_ready.emit(code, wss_url)
+	online_tunnel_status.emit("Mã Phòng Online sẵn sàng: %s" % code, false)
+
+
+func stop_cloud_tunnel() -> void:
+	_tunnel_stop = true
+	if _tunnel_pid > 0:
+		OS.kill(_tunnel_pid)
+		_tunnel_pid = -1
+	if _tunnel_thread != null:
+		if _tunnel_thread.is_started():
+			_tunnel_thread.wait_to_finish()
+		_tunnel_thread = null
+
+
+# --- Tự động mở cổng router UPnP (chạy nền) ---------------------------------
+
+func start_upnp_mapping_async(port: int, proto: String = "TCP") -> void:
+	if _upnp_thread != null and _upnp_thread.is_started():
+		return
+	_upnp_thread = Thread.new()
+	_upnp_thread.start(_upnp_worker.bind(port, proto))
+
+
+func _upnp_worker(port: int, proto: String) -> void:
+	var upnp := UPNP.new()
+	var d_err := upnp.discover(2000, 2, "InternetGatewayDevice")
+	if d_err != UPNP.UPNP_RESULT_SUCCESS:
+		return
+	var gw := upnp.get_gateway()
+	if gw == null or not gw.is_valid_gateway():
+		return
+	var m_err := upnp.add_port_mapping(port, port, "PrimalLands", proto)
+	if m_err == UPNP.UPNP_RESULT_SUCCESS:
+		var ext := upnp.query_external_address()
+		if ext != "":
+			call_deferred("_on_upnp_done", ext, port)
+
+
+func _on_upnp_done(ext_ip: String, port: int) -> void:
+	upnp_external_ip = ext_ip
+	print("[UPnP] Đã tự mở cổng router %d -> IP công khai: %s" % [port, ext_ip])
+	upnp_ready.emit(ext_ip, port)
+
+
+# --- Địa chỉ IP & Phân loại Mạng (LAN / Radmin / Tailscale / ZeroTier) -------
+
 func get_local_endpoints() -> Array:
 	var out: Array = []
 	for itf in IP.get_local_interfaces():
@@ -248,7 +534,6 @@ func get_local_endpoints() -> Array:
 	return out
 
 
-## Chỉ các địa chỉ dùng để chơi chung được (LAN + mạng ảo như Radmin).
 func get_reachable_ips() -> Array[String]:
 	var out: Array[String] = []
 	for e in get_local_endpoints():
@@ -278,24 +563,36 @@ func get_primary_lan_ip() -> String:
 
 func has_vpn_adapter() -> bool:
 	for e in get_local_endpoints():
-		if e["kind"] == "radmin" or e["kind"] == "vpn":
+		if e["kind"] in ["radmin", "tailscale", "zerotier", "vpn"]:
 			return true
 	return false
 
 
+func _is_tailscale_ip(ip: String) -> bool:
+	var parts := ip.split(".")
+	if parts.size() != 4 or not parts[0].is_valid_int() or not parts[1].is_valid_int():
+		return false
+	return int(parts[0]) == 100 and int(parts[1]) >= 64 and int(parts[1]) <= 127
+
+
 func _kind_from_adapter(friendly: String, ip: String) -> String:
 	var low := friendly.to_lower()
+	if low.find("tailscale") != -1 or _is_tailscale_ip(ip):
+		return "tailscale"
+	if low.find("zerotier") != -1:
+		return "zerotier"
 	for hint in VPN_HINTS:
 		if low.find(hint) != -1:
 			return "radmin" if hint == "radmin" else "vpn"
 	if ip.begins_with("26."):
 		return "radmin"
+	if ip.begins_with("25."):
+		return "vpn"
 	if is_lan_ip(ip):
 		return "lan"
 	return "other"
 
 
-## 10.x.x.x / 172.16-31.x.x / 192.168.x.x
 func is_lan_ip(ip: String) -> bool:
 	var parts := ip.strip_edges().split(".")
 	if parts.size() != 4:
@@ -314,12 +611,15 @@ func is_lan_ip(ip: String) -> bool:
 	return false
 
 
-## Phân loại một IP chỉ từ dải địa chỉ (dùng cho phòng tìm được, không biết adapter).
 func ip_kind(ip: String) -> String:
 	if is_lan_ip(ip):
 		return "lan"
 	if ip.begins_with("26."):
 		return "radmin"
+	if _is_tailscale_ip(ip):
+		return "tailscale"
+	if ip.begins_with("25."):
+		return "vpn"
 	if ip == "127.0.0.1":
 		return "local"
 	return "other"
@@ -327,10 +627,16 @@ func ip_kind(ip: String) -> String:
 
 func kind_label(kind: String) -> String:
 	match kind:
+		"online":
+			return "Online Khác Mạng"
 		"lan":
 			return "LAN / Wi-Fi"
 		"radmin":
 			return "Radmin VPN"
+		"tailscale":
+			return "Tailscale VPN"
+		"zerotier":
+			return "ZeroTier VPN"
 		"vpn":
 			return "VPN"
 		"local":
@@ -339,18 +645,15 @@ func kind_label(kind: String) -> String:
 			return "Internet"
 
 
-## Địa chỉ có khả năng kết nối được không (LAN, Radmin, VPN, localhost).
 func is_reachable_ip(ip: String) -> bool:
 	var k := ip_kind(ip)
-	if k == "lan" or k == "radmin" or k == "local":
+	if k in ["lan", "radmin", "tailscale", "vpn", "local"]:
 		return true
-	# Máy đang có adapter VPN: dải địa chỉ riêng của VPN đó cũng đi được
 	return has_vpn_adapter()
 
 
-# --- Dò phòng trong LAN (UDP broadcast) --------------------------------------
+# --- Dò phòng trong LAN / VPN (UDP broadcast + unicast) ----------------------
 
-## Host gọi hàm này sau khi tạo phòng: lắng nghe gói dò và trả lời.
 func start_lan_beacon(game_port: int) -> bool:
 	stop_lan_beacon()
 	var sock := PacketPeerUDP.new()
@@ -380,13 +683,10 @@ func _process(_delta: float) -> void:
 		if raw != DISCOVERY_MAGIC or from_ip == "":
 			continue
 		_beacon.set_dest_address(from_ip, from_port)
-		var reply := "%s|%s|%d" % [DISCOVERY_MAGIC, GameState.player_name, _beacon_game_port]
+		var reply := "%s|%s|%d|%s|%d" % [DISCOVERY_MAGIC, GameState.player_name, _beacon_game_port, active_transport, get_connected_player_count()]
 		_beacon.put_packet(reply.to_utf8_buffer())
 
 
-## Client gọi hàm này để tìm phòng. Trả về [{name, ip, port, kind}].
-## Một máy có thể trả lời từ nhiều địa chỉ (Wi-Fi và Radmin) nên mỗi địa chỉ
-## là một dòng riêng — người chơi chọn cái nào thông được.
 func scan_lan_hosts(duration: float = 1.8) -> Array:
 	var by_addr := {}
 	var sock := PacketPeerUDP.new()
@@ -397,12 +697,10 @@ func scan_lan_hosts(duration: float = 1.8) -> Array:
 
 	sock.set_broadcast_enabled(true)
 	var targets := _broadcast_targets()
-	# Radmin VPN / VPN ảo thường không chuyển gói broadcast: dò thêm unicast tới
-	# các phòng đã từng vào (Wi-Fi vẫn dò broadcast như cũ).
 	var unicast: Array[String] = []
 	for kh in get_known_hosts():
 		var kip := String(kh["ip"])
-		if not unicast.has(kip):
+		if _is_ipv4(kip) and not unicast.has(kip):
 			unicast.append(kip)
 
 	var deadline := Time.get_ticks_msec() + int(duration * 1000.0)
@@ -423,22 +721,24 @@ func scan_lan_hosts(duration: float = 1.8) -> Array:
 			var parts := raw.split("|")
 			if parts.size() < 3 or parts[0] != DISCOVERY_MAGIC:
 				continue
-			var key := "%s|%s" % [ip, parts[2]]
+			var tr := String(parts[3]) if parts.size() >= 4 else "enet"
+			var pcount := int(parts[4]) if parts.size() >= 5 else 1
+			var key := "%s|%s|%s" % [ip, parts[2], tr]
 			if not by_addr.has(key):
 				by_addr[key] = {
 					"name": String(parts[1]),
 					"ip": ip,
 					"port": int(parts[2]),
+					"transport": tr,
+					"players": pcount,
 					"kind": ip_kind(ip),
 				}
-				remember_host(ip, int(parts[2]), String(parts[1]))
+				remember_host(ip, int(parts[2]), String(parts[1]), tr)
 		await get_tree().process_frame
 
 	sock.close()
 
 	var found: Array = by_addr.values()
-	# Nếu máy này đang dùng Radmin/VPN thì ưu tiên địa chỉ Radmin lên đầu,
-	# vì bạn chơi chung nhiều khả năng cũng ở trong mạng ảo đó.
 	var prefer_radmin := has_vpn_adapter()
 	found.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return _kind_rank(String(a["kind"]), prefer_radmin) < _kind_rank(String(b["kind"]), prefer_radmin))
@@ -448,7 +748,7 @@ func scan_lan_hosts(duration: float = 1.8) -> Array:
 func _kind_rank(kind: String, prefer_radmin: bool) -> int:
 	if prefer_radmin:
 		match kind:
-			"radmin":
+			"radmin", "tailscale", "zerotier":
 				return 0
 			"vpn":
 				return 1
@@ -459,7 +759,7 @@ func _kind_rank(kind: String, prefer_radmin: bool) -> int:
 	match kind:
 		"lan":
 			return 0
-		"radmin":
+		"radmin", "tailscale", "zerotier":
 			return 1
 		"vpn":
 			return 2
@@ -467,7 +767,6 @@ func _kind_rank(kind: String, prefer_radmin: bool) -> int:
 			return 3
 
 
-## 255.255.255.255 + broadcast của từng subnet (một số router chặn gói global).
 func _broadcast_targets() -> Array[String]:
 	var out: Array[String] = ["255.255.255.255"]
 	for ip in get_local_lan_ips():

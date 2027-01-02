@@ -50,10 +50,18 @@ func is_pos_in_arena(world_pos: Vector2) -> bool:
 
 
 func get_spawn_point(slot_index: int) -> Vector2:
-	# Góc Đỏ (Tây) và Góc Xanh (Đông) đều có bao cát che chắn ngay trước mặt!
-	if slot_index % 2 == 0:
-		return global_position + Vector2(-445.0, 0.0)
-	return global_position + Vector2(445.0, 0.0)
+	# 8 vị trí xuất phát phân bố đều quanh phòng đấu, đều có bao cát / trụ đá che chắn!
+	var spawns: Array[Vector2] = [
+		Vector2(-445.0, 0.0),      # 0: Tây (Góc Đỏ)
+		Vector2(445.0, 0.0),       # 1: Đông (Góc Xanh)
+		Vector2(-445.0, -225.0),   # 2: Tây Bắc
+		Vector2(445.0, 225.0),     # 3: Đông Nam
+		Vector2(-445.0, 225.0),    # 4: Tây Nam
+		Vector2(445.0, -225.0),    # 5: Đông Bắc
+		Vector2(-190.0, -260.0),   # 6: Bắc Tây
+		Vector2(190.0, 260.0),     # 7: Nam Đông
+	]
+	return global_position + spawns[posmod(slot_index, spawns.size())]
 
 
 func pick_respawn_corner(away_from: Vector2) -> Vector2:

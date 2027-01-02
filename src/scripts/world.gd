@@ -349,6 +349,10 @@ func _ready() -> void:
 	GameState.player_died.connect(_on_run_ended)
 	GameState.game_won.connect(_on_run_ended)
 	GameState.solo_ko_triggered.connect(_on_local_solo_ko)
+	if not NetworkManager.online_tunnel_ready.is_connected(_on_online_tunnel_ready):
+		NetworkManager.online_tunnel_ready.connect(_on_online_tunnel_ready)
+	if not NetworkManager.upnp_ready.is_connected(_on_upnp_ready):
+		NetworkManager.upnp_ready.connect(_on_upnp_ready)
 
 	_spawn_initial_players()
 
@@ -359,9 +363,27 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if NetworkManager.online_tunnel_ready.is_connected(_on_online_tunnel_ready):
+		NetworkManager.online_tunnel_ready.disconnect(_on_online_tunnel_ready)
+	if NetworkManager.upnp_ready.is_connected(_on_upnp_ready):
+		NetworkManager.upnp_ready.disconnect(_on_upnp_ready)
 	EventBus.stop_music.emit()
 	TimeManager.reset()
 	GameState.reset_to_menu()
+
+
+func _on_online_tunnel_ready(room_code: String, _public_url: String) -> void:
+	if room_code == "" or not _is_online() or not multiplayer.is_server():
+		return
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.clipboard_set(room_code)
+	GameState.message_requested.emit("🌐 Mã Phòng Online Khác Mạng: %s (Đã tự chép! Bấm ESC để xem lại)" % room_code, Color("ffd166"))
+
+
+func _on_upnp_ready(ext_ip: String, port: int) -> void:
+	if ext_ip == "" or not _is_online() or not multiplayer.is_server():
+		return
+	GameState.message_requested.emit("🌐 Router đã mở cổng UPnP: %s:%d" % [ext_ip, port], Color("8ee88e"))
 
 
 func _setup_environment() -> void:
@@ -1086,7 +1108,7 @@ func enter_solo_arena() -> void:
 	GameState.in_solo_arena = true
 
 	var my_id := multiplayer.get_unique_id() if _is_online() else 1
-	var slot_idx := 0 if my_id == 1 else 1
+	var slot_idx := 0 if my_id == 1 else (1 + posmod(_solo_lives.size(), 7))
 	local_player.global_position = _solo_arena.get_spawn_point(slot_idx)
 	if "velocity" in local_player:
 		local_player.velocity = Vector2.ZERO
@@ -1169,7 +1191,10 @@ func _apply_solo_rematch() -> void:
 		var my_id := multiplayer.get_unique_id() if _is_online() else 1
 		_solo_lives[my_id] = SoloArena.MAX_LIVES
 		_solo_names[my_id] = GameState.player_name
-		local_player.global_position = _solo_arena.get_spawn_point(0 if my_id == 1 else 1)
+		var pids_r: Array = _solo_lives.keys()
+		pids_r.sort()
+		var r_slot := maxi(0, pids_r.find(my_id))
+		local_player.global_position = _solo_arena.get_spawn_point(r_slot)
 		GameState.health = GameState.MAX_HEALTH
 		GameState.spawn_protect_timer = 2.0
 		for gid: String in GunDB.GUNS.keys():
@@ -1244,10 +1269,30 @@ func _handle_solo_ko_ui(victim_id: int, lives_left: int, killer_name: String, we
 	var vname := String(_solo_names.get(victim_id, "Đấu thủ"))
 	EventBus.play_sfx.emit(ProceduralAudio.sfx_arena_horn(), 1.12 if lives_left > 0 else 0.92, -3.5)
 	if lives_left <= 0:
-		_solo_winner = killer_name
-		GameState.message_requested.emit("🏆 %s CHIẾN THẮNG SOLO 1v1! (%s đã hết 5 mạng) — Bấm F5 hoặc Đấu lại!" % [killer_name, vname], Color("ffd166"))
+		if _solo_lives.size() >= 3:
+			var alive_ids: Array[int] = []
+			for pid in _solo_lives.keys():
+				if int(_solo_lives[pid]) > 0:
+					alive_ids.append(int(pid))
+			if alive_ids.size() == 1:
+				var win_name := String(_solo_names.get(alive_ids[0], killer_name))
+				_solo_winner = win_name
+				GameState.message_requested.emit("🏆 %s CHIẾN THẮNG ĐẤU TRƯỜNG SOLO! — Bấm F5 hoặc Đấu lại!" % win_name, Color("ffd166"))
+			else:
+				GameState.message_requested.emit("💀 %s đã hết 5 mạng và bị loại! (Còn %d đấu thủ)" % [vname, alive_ids.size()], Color("ff8c42"))
+		else:
+			_solo_winner = killer_name
+			GameState.message_requested.emit("🏆 %s CHIẾN THẮNG SOLO! (%s đã hết 5 mạng) — Bấm F5 hoặc Đấu lại!" % [killer_name, vname], Color("ffd166"))
 	else:
 		GameState.message_requested.emit("⚔ %s hạ gục %s bằng %s! (%s còn %d ♥)" % [killer_name, vname, weapon_label, vname, lives_left], Color("ff8c42"))
+	GameState.solo_state_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_solo_sync_full(lives: Dictionary, names: Dictionary, winner: String) -> void:
+	_solo_lives = lives.duplicate()
+	_solo_names = names.duplicate()
+	_solo_winner = winner
 	GameState.solo_state_changed.emit()
 
 
@@ -1707,7 +1752,10 @@ func _spawn_player(peer_id: int) -> void:
 	var base_pos := Vector2(sp_tile.x * 64.0 + 32.0, sp_tile.y * 64.0 + 32.0)
 	if world_generation and world_generation.tilemap_layer:
 		base_pos = world_generation.tilemap_layer.map_to_local(sp_tile)
-	var peer_offset := Vector2.ZERO if peer_id == 1 else Vector2(44.0 * float((peer_id % 3) - 1) + 32.0, 12.0)
+	var peer_offset := Vector2.ZERO
+	if peer_id != 1:
+		var ang := float(peer_id % 16) * (TAU / 12.0)
+		peer_offset = Vector2(cos(ang), sin(ang)) * 44.0
 	player_instance.global_position = base_pos + peer_offset
 
 	if (not _is_online()) or peer_id == multiplayer.get_unique_id():
@@ -1796,6 +1844,8 @@ func _send_world_snapshot_to_peer(peer_id: int) -> void:
 		var pk = _pickups_by_id[pk_id]
 		if is_instance_valid(pk):
 			rpc_id(peer_id, "_rpc_spawn_pickup", String(pk_id), String(pk.item_id), int(pk.amount), pk.global_position.x, pk.global_position.y)
+	if not _solo_lives.is_empty():
+		rpc_id(peer_id, "_rpc_solo_sync_full", _solo_lives, _solo_names, _solo_winner)
 	_broadcast_mob_snapshot(peer_id)
 
 
@@ -1833,6 +1883,7 @@ func _rpc_client_world_ready() -> void:
 
 	# 4. Gửi toàn bộ snapshot thế giới (seed, môi trường, cây đã chặt, công trình, vật phẩm rơi, quái/thú)
 	_send_world_snapshot_to_peer(peer_id)
+	GameState.message_requested.emit("🌐 Có người vừa vào phòng (%d người đang chơi)" % NetworkManager.get_connected_player_count(), Color("8ee88e"))
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1862,9 +1913,14 @@ func _despawn_player(peer_id: int) -> void:
 	if not _is_online() or not multiplayer.is_server():
 		return
 	_ready_peers.erase(peer_id)
+	_peer_appearances.erase(peer_id)
 	_peer_held.erase(peer_id)
 	_peer_aim.erase(peer_id)
+	_peer_riding.erase(peer_id)
 	_peer_downed.erase(peer_id)
+	var was_in_solo := _solo_lives.has(peer_id)
+	_solo_lives.erase(peer_id)
+	_solo_names.erase(peer_id)
 	if is_instance_valid(local_player):
 		var hsync := local_player.get_node_or_null("MultiplayerSynchronizer") as MultiplayerSynchronizer
 		if hsync:
@@ -1873,6 +1929,10 @@ func _despawn_player(peer_id: int) -> void:
 	if p_node:
 		p_node.queue_free()
 	_rpc_to_ready_peers("_rpc_despawn_player", [peer_id])
+	if was_in_solo:
+		_rpc_to_ready_peers("_rpc_solo_leave", [peer_id])
+		GameState.solo_state_changed.emit()
+	GameState.message_requested.emit("🌐 Một người chơi vừa rời phòng (%d người còn lại)" % NetworkManager.get_connected_player_count(), Color("ffd166"))
 
 
 @rpc("authority", "call_remote", "reliable")

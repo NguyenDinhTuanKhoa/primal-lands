@@ -106,6 +106,9 @@ var _active_food_shop: Node = null
 var _well_fed_label: Label
 var _coin_ammo_label: Label
 var _pause_panel: Control
+var _pause_net_panel: PanelContainer
+var _pause_net_lbl: Label
+var _pause_net_copy_btn: Button
 var _low_spec_btn: Button
 var _fullscreen_btn: Button
 var _music_vol_label: Label
@@ -992,6 +995,8 @@ func _refresh_zone_banner() -> void:
 	var zid := ZoneDB.zone_at_world_pos(p.global_position)
 	var cfg: Dictionary = ZoneDB.ZONES.get(zid, ZoneDB.ZONES["pigeon_village"])
 	var txt := "📍 %s [G]" % String(cfg.get("short", ZoneDB.zone_name(zid)))
+	if GameState.is_lan_session():
+		txt += " · 🌐 %d người" % NetworkManager.get_connected_player_count()
 	if _zone_label.text != txt:
 		_zone_label.text = txt
 		_zone_label.add_theme_color_override("font_color", ZoneDB.zone_color(zid))
@@ -2597,7 +2602,18 @@ func _refresh_solo_bar() -> void:
 	if winner != "":
 		_solo_score_lbl.text = "🏆 %s CHIẾN THẮNG SOLO!  ·  Bấm 🔄 Đấu lại (F5)" % winner
 		return
-	if pids.size() >= 2:
+	if pids.size() >= 3:
+		var parts: Array[String] = []
+		var shown := 0
+		for pid_v in pids:
+			if shown >= 5:
+				parts.append("+%d" % (pids.size() - shown))
+				break
+			var pid := int(pid_v)
+			parts.append("%s %d♥" % [String(names.get(pid, "P%d" % pid)).left(8), int(lives[pid])])
+			shown += 1
+		_solo_score_lbl.text = "⚔ SOLO (%d người): %s" % [pids.size(), " · ".join(parts)]
+	elif pids.size() == 2:
 		var p1 := int(pids[0])
 		var p2 := int(pids[1])
 		_solo_score_lbl.text = "🔴 %s %s (%d)   ⚔   (%d) %s %s 🔵" % [
@@ -2631,6 +2647,35 @@ func _build_pause_panel() -> void:
 	keys.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(keys)
+
+	# Thanh hiển thị Mã Phòng Online / IP LAN khi đang chơi nhiều người
+	_pause_net_panel = PanelContainer.new()
+	var nsb := StyleBoxFlat.new()
+	nsb.bg_color = Color(0.06, 0.10, 0.14, 0.94)
+	nsb.set_corner_radius_all(8)
+	nsb.set_border_width_all(1)
+	nsb.border_color = Color("ffd166")
+	nsb.content_margin_left = 12
+	nsb.content_margin_right = 12
+	nsb.content_margin_top = 8
+	nsb.content_margin_bottom = 8
+	_pause_net_panel.add_theme_stylebox_override("panel", nsb)
+	_pause_net_panel.visible = false
+	vbox.add_child(_pause_net_panel)
+
+	var nrow := HBoxContainer.new()
+	nrow.add_theme_constant_override("separation", 8)
+	_pause_net_panel.add_child(nrow)
+	_pause_net_lbl = _label("🌐 Phòng: ...", 13, C_GOLD)
+	_pause_net_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pause_net_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	nrow.add_child(_pause_net_lbl)
+	_pause_net_copy_btn = Button.new()
+	_pause_net_copy_btn.text = "📋 Chép"
+	_pause_net_copy_btn.custom_minimum_size = Vector2(78, 30)
+	_pause_net_copy_btn.add_theme_font_size_override("font_size", 12)
+	_pause_net_copy_btn.pressed.connect(_on_copy_room_info)
+	nrow.add_child(_pause_net_copy_btn)
 
 	# Khung Cài đặt Âm thanh & Hiển thị (lưu vĩnh viễn vào user://settings.cfg)
 	var cfg_panel := PanelContainer.new()
@@ -2770,6 +2815,17 @@ func _toggle_pause() -> void:
 
 func _refresh_pause_settings() -> void:
 	_refresh_low_spec_btn()
+	if _pause_net_panel and _pause_net_lbl:
+		var in_mp := GameState.is_lan_session()
+		_pause_net_panel.visible = in_mp
+		if in_mp:
+			var pcnt := NetworkManager.get_connected_player_count()
+			if NetworkManager.online_room_code != "":
+				_pause_net_lbl.text = "🌐 Mã Phòng Online: %s  (%d/17 người)" % [NetworkManager.online_room_code, pcnt]
+			elif NetworkManager.upnp_external_ip != "":
+				_pause_net_lbl.text = "🌐 IP Online (UPnP): %s:%d  (%d/17 người)" % [NetworkManager.upnp_external_ip, NetworkManager.active_port, pcnt]
+			else:
+				_pause_net_lbl.text = "🏠 Phòng LAN: %s:%d  (%d/17 người)" % [NetworkManager.get_primary_lan_ip(), NetworkManager.active_port, pcnt]
 	if _fullscreen_btn:
 		_fullscreen_btn.text = "Toàn màn (F11): %s" % ("BẬT" if GameState.fullscreen else "TẮT")
 	if _music_vol_slider:
@@ -2785,6 +2841,18 @@ func _refresh_pause_settings() -> void:
 func _refresh_low_spec_btn() -> void:
 	if _low_spec_btn:
 		_low_spec_btn.text = "Máy yếu (F3): %s" % ("BẬT" if GameState.low_spec else "TẮT")
+
+
+func _on_copy_room_info() -> void:
+	var txt := ""
+	if NetworkManager.online_room_code != "":
+		txt = NetworkManager.online_room_code
+	elif NetworkManager.upnp_external_ip != "":
+		txt = "%s:%d" % [NetworkManager.upnp_external_ip, NetworkManager.active_port]
+	else:
+		txt = "%s:%d" % [NetworkManager.get_primary_lan_ip(), NetworkManager.active_port]
+	DisplayServer.clipboard_set(txt)
+	_show_toast("📋 Đã chép '%s' — gửi cho bạn bè dán vào Vào phòng!" % txt, C_GOOD)
 
 
 # --- Màn hình mở đầu ---------------------------------------------------------

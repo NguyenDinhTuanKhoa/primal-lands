@@ -334,12 +334,131 @@ func _ready() -> void:
 	_check(not GameState.in_solo_arena and GameState.count("wood") == 17 and GameState.count("war_hammer") == 0,
 		"Rời Phòng Solo -> khôi phục nguyên vẹn 100% túi đồ sinh tồn cũ")
 
-	print("\n--- LAN SYNC: %d PASS / %d FAIL ---" % [_pass, _fail])
-	# Ngắt kết nối mạng trước khi giải phóng scene để không phát gói rác lúc tắt
+	# --- 9. Hỗ trợ Nhiều Người (17 người) + Parse Mã Phòng / Link Online ---
+	print("\n[7] NetworkManager: Tối đa 17 người & Nhận diện Mã Phòng / Link Online / VPN / LAN")
+	_check(NetworkManager.MAX_CLIENTS >= 16, "MAX_CLIENTS >= 16 (hỗ trợ tối đa 17 người cùng phòng)", "max=%d" % NetworkManager.MAX_CLIENTS)
+	var p_lhr := NetworkManager.parse_join_target("LHR-test99", 7000)
+	_check(bool(p_lhr.get("valid", false)) and String(p_lhr.get("mode", "")) == "ws" and String(p_lhr.get("url", "")) == "wss://test99.lhr.life",
+		"parse_join_target hiểu Mã Phòng LHR-test99 -> wss://test99.lhr.life", str(p_lhr))
+	var p_https := NetworkManager.parse_join_target("https://abc.lhr.life", 7000)
+	_check(bool(p_https.get("valid", false)) and String(p_https.get("mode", "")) == "ws" and String(p_https.get("url", "")) == "wss://abc.lhr.life",
+		"parse_join_target hiểu link https://abc.lhr.life -> wss://abc.lhr.life", str(p_https))
+	var p_ngrok := NetworkManager.parse_join_target("0.tcp.ap.ngrok.io:14321", 7000)
+	_check(bool(p_ngrok.get("valid", false)) and int(p_ngrok.get("port", 0)) == 14321,
+		"parse_join_target hiểu domain:port (0.tcp.ap.ngrok.io:14321)", str(p_ngrok))
+	var p_radmin := NetworkManager.parse_join_target("26.83.44.221:7000", 7000)
+	_check(bool(p_radmin.get("valid", false)) and String(p_radmin.get("host", "")) == "26.83.44.221" and NetworkManager.ip_kind("26.83.44.221") == "radmin",
+		"parse_join_target hiểu Radmin VPN 26.83.44.221:7000", str(p_radmin))
+	var p_ts := NetworkManager.parse_join_target("100.75.10.2", 7000)
+	_check(bool(p_ts.get("valid", false)) and NetworkManager.ip_kind("100.75.10.2") == "tailscale",
+		"parse_join_target & ip_kind hiểu Tailscale VPN 100.75.10.2", str(p_ts))
+	var p_lan := NetworkManager.parse_join_target("192.168.1.10", 7000)
+	_check(bool(p_lan.get("valid", false)) and String(p_lan.get("mode", "")) == "auto" and NetworkManager.ip_kind("192.168.1.10") == "lan",
+		"parse_join_target hiểu IP LAN 192.168.1.10", str(p_lan))
+
+	# --- 10. Phòng 3 người chơi cùng lúc (Host + Client 1 + Client 2) ---
+	print("\n[8] Phòng 3 người chơi cùng lúc (Host + Client 1 + Client 2) & Solo 3 người")
+	var client2_root := Node.new()
+	client2_root.name = "Client2Root"
+	add_child(client2_root)
+	var client2_peer := ENetMultiplayerPeer.new()
+	var err_c2 := client2_peer.create_client("127.0.0.1", 7198)
+	_check(err_c2 == OK, "Client 2 gửi kết nối tới Host thành công", "err=%d" % err_c2)
+	var client2_mp := SceneMultiplayer.new()
+	client2_mp.multiplayer_peer = client2_peer
+	get_tree().set_multiplayer(client2_mp, client2_root.get_path())
+	for _i in 60:
+		await get_tree().process_frame
+		if client2_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+			break
+	_check(client2_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED, "Client 2 kết nối thành công vào phòng đang có 2 người")
+	var client2_world := world_scene.instantiate()
+	client2_root.add_child(client2_world)
+	await _wait_frames(35)
+
+	var c2_id_str := str(client2_mp.get_unique_id())
+	var h_sees_c2 = host_world.entity_container.get_node_or_null(c2_id_str)
+	var c1_sees_c2 = client_world.entity_container.get_node_or_null(c2_id_str)
+	var c2_sees_h = client2_world.entity_container.get_node_or_null("1")
+	var c2_sees_c1 = client2_world.entity_container.get_node_or_null(cid_str)
+	_check(is_instance_valid(h_sees_c2) and is_instance_valid(c1_sees_c2) and is_instance_valid(c2_sees_h) and is_instance_valid(c2_sees_c1),
+		"Cả 3 người chơi (Host, Client 1, Client 2) đều nhìn thấy nhau đầy đủ")
+
+	# Thử bảng điểm Solo 3 người (Free-For-All)
+	host_world._solo_lives = {1: 5, 2: 4, 3: 3}
+	host_world._solo_names = {1: "Host", 2: "BanA", 3: "BanB"}
+	host_world._solo_winner = ""
+	GameState.in_solo_arena = true
+	var h_hud_s := host_world.get_node_or_null("HUD")
+	if h_hud_s and h_hud_s.has_method("_refresh_solo_bar"):
+		h_hud_s.call("_refresh_solo_bar")
+	var slbl: Label = h_hud_s.get("_solo_score_lbl") if h_hud_s else null
+	_check(slbl != null and slbl.text.find("3 người") != -1 and slbl.text.find("BanB") != -1,
+		"Bảng điểm Solo hiển thị gọn đầy đủ khi 3+ người cùng đấu", slbl.text if slbl else "")
+	GameState.in_solo_arena = false
+	host_world._solo_lives.clear()
+	host_world._solo_names.clear()
+
+	# Đóng phiên ENet trước khi chạy phiên WebSocket Online
 	host_peer.close()
 	client_peer.close()
-	await _wait_frames(2)
+	client2_peer.close()
+	await _wait_frames(3)
 	host_root.queue_free()
 	client_root.queue_free()
+	client2_root.queue_free()
+	await _wait_frames(4)
+
+	# --- 11. Kiểm thử WebSocketMultiplayerPeer (Online Khác Mạng) ---
+	print("\n[9] Online Khác Mạng qua WebSocketMultiplayerPeer (ws://127.0.0.1)")
+	var ws_host_peer := WebSocketMultiplayerPeer.new()
+	ws_host_peer.inbound_buffer_size = 1048576
+	ws_host_peer.outbound_buffer_size = 1048576
+	ws_host_peer.max_queued_packets = 4096
+	var err_wsh := ws_host_peer.create_server(7199)
+	_check(err_wsh == OK, "Host mở server WebSocket Online (1MB buffer) thành công", "err=%d" % err_wsh)
+
+	var ws_hroot := Node.new()
+	ws_hroot.name = "WsHostRoot"
+	add_child(ws_hroot)
+	var ws_hmp := SceneMultiplayer.new()
+	ws_hmp.multiplayer_peer = ws_host_peer
+	get_tree().set_multiplayer(ws_hmp, ws_hroot.get_path())
+	var ws_hworld := world_scene.instantiate()
+	ws_hroot.add_child(ws_hworld)
+	await _wait_frames(15)
+
+	var ws_croot := Node.new()
+	ws_croot.name = "WsClientRoot"
+	add_child(ws_croot)
+	var ws_client_peer := WebSocketMultiplayerPeer.new()
+	ws_client_peer.inbound_buffer_size = 1048576
+	ws_client_peer.outbound_buffer_size = 1048576
+	ws_client_peer.max_queued_packets = 4096
+	var err_wsc := ws_client_peer.create_client("ws://127.0.0.1:7199")
+	_check(err_wsc == OK, "Client kết nối WebSocket Online (ws://127.0.0.1:7199) thành công", "err=%d" % err_wsc)
+	var ws_cmp := SceneMultiplayer.new()
+	ws_cmp.multiplayer_peer = ws_client_peer
+	get_tree().set_multiplayer(ws_cmp, ws_croot.get_path())
+	for _i in 90:
+		await get_tree().process_frame
+		if ws_client_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+			break
+	_check(ws_client_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED, "Client WebSocket bắt tay CONNECTED thành công với Host")
+	var ws_cworld := world_scene.instantiate()
+	ws_croot.add_child(ws_cworld)
+	await _wait_frames(35)
+	_check(ws_cworld.current_world_seed == ws_hworld.current_world_seed and is_instance_valid(ws_cworld.local_player),
+		"Thế giới & nhân vật đồng bộ hoàn hảo qua WebSocket Online", "%d vs %d" % [ws_cworld.current_world_seed, ws_hworld.current_world_seed])
+	var ws_cid := str(ws_cmp.get_unique_id())
+	_check(is_instance_valid(ws_hworld.entity_container.get_node_or_null(ws_cid)) and is_instance_valid(ws_cworld.entity_container.get_node_or_null("1")),
+		"Host & Client nhìn thấy nhau đầy đủ qua WebSocket Online")
+
+	print("\n--- LAN & ONLINE SYNC: %d PASS / %d FAIL ---" % [_pass, _fail])
+	ws_host_peer.close()
+	ws_client_peer.close()
+	await _wait_frames(2)
+	ws_hroot.queue_free()
+	ws_croot.queue_free()
 	await _wait_frames(2)
 	get_tree().quit(1 if _fail > 0 else 0)
