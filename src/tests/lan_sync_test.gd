@@ -40,6 +40,7 @@ func _ready() -> void:
 	host_mp.multiplayer_peer = host_peer
 	get_tree().set_multiplayer(host_mp, host_root.get_path())
 
+	GameState.character_id = "ranger"
 	var host_world := world_scene.instantiate()
 	host_root.add_child(host_world)
 	await _wait_frames(18)
@@ -102,6 +103,7 @@ func _ready() -> void:
 
 	# Chờ vài frame mô phỏng Client đang chuyển từ MultiplayerMenu sang World.tscn
 	await _wait_frames(5)
+	GameState.character_id = "glacier"
 	var client_world := world_scene.instantiate()
 	client_root.add_child(client_world)
 	await _wait_frames(35)
@@ -138,6 +140,26 @@ func _ready() -> void:
 	var h_sees_client = host_world.entity_container.get_node_or_null(cid_str)
 	var c_sees_host = client_world.entity_container.get_node_or_null("1")
 	_check(is_instance_valid(h_sees_client) and is_instance_valid(c_sees_host), "Host thấy nhân vật Client và Client thấy nhân vật Host (không rớt spawn)")
+	if is_instance_valid(h_sees_client) and is_instance_valid(c_sees_host):
+		# Trong test 1 tiến trình, GameState dùng chung nên gọi broadcast_my_appearance
+		# thủ công trên từng World để mô phỏng mỗi máy có lựa chọn nhân vật riêng.
+		GameState.character_id = "ranger"
+		host_world.broadcast_my_appearance()
+		await _wait_frames(4)
+		GameState.character_id = "glacier"
+		client_world.broadcast_my_appearance()
+		var hspr := h_sees_client.get_node_or_null("Sprite2D") as Sprite2D
+		var cspr := c_sees_host.get_node_or_null("Sprite2D") as Sprite2D
+		var hpath := ""
+		var cpath := ""
+		for _try in 60:
+			await get_tree().process_frame
+			hpath = String(hspr.texture.resource_path) if hspr and hspr.texture else ""
+			cpath = String(cspr.texture.resource_path) if cspr and cspr.texture else ""
+			if hpath.ends_with("player_glacier.png") and cpath.ends_with("player_ranger.png"):
+				break
+		_check(hpath.ends_with("player_glacier.png"), "Host thấy đúng nhân vật Client đã chọn (glacier)", hpath)
+		_check(cpath.ends_with("player_ranger.png"), "Client thấy đúng nhân vật Host đã chọn (ranger)", cpath)
 	if is_instance_valid(host_world.local_player) and is_instance_valid(c_sees_host) and is_instance_valid(client_world.local_player) and is_instance_valid(h_sees_client):
 		host_world.local_player.global_position = Vector2(20.0, 150.0)
 		client_world.local_player.global_position = Vector2(-30.0, 150.0)
@@ -209,6 +231,108 @@ func _ready() -> void:
 	client_world.sync_mounted_animal("TriSyncTest", true, Vector2(300.0, 200.0), true)
 	await _wait_frames(10)
 	_check(h_dino.state == Animal.State.TAMED and h_dino.is_mounted and h_dino.global_position.distance_to(Vector2(300.0, 200.0)) < 2.0, "Client thuần hoá & cưỡi Khủng long đồng bộ chuẩn lên máy Host")
+
+	# --- 6. Kiểm tra Cứu đồng đội qua LAN & Tự Hồi sinh khi không ai cứu ---
+	print("\n[4] Cứu đồng đội qua LAN (Revive) & Hồi sinh khi không ai cứu (Respawn)")
+	if is_instance_valid(h_sees_client) and is_instance_valid(client_world.local_player):
+		# Client gục -> Host phải thấy trạng thái bị gục
+		client_world.local_player.set_downed(true)
+		client_world.broadcast_downed_state(true)
+		await _wait_frames(15)
+		_check(bool(h_sees_client.get("is_downed")), "Client bị gục -> Host thấy ngay trạng thái cần cứu (is_downed=true)")
+		var h_hud := host_world.get_node_or_null("HUD")
+		if h_hud and h_hud.has_method("_update_downed_and_rescue_hud"):
+			h_hud.call("_update_downed_and_rescue_hud", 0.25)
+		var h_banner := h_hud.get("_teammate_down_banner") as Control if h_hud else null
+		_check(h_banner != null and h_banner.visible, "HUD của Host hiện banner chỉ hướng đồng đội đang gục cần cứu")
+
+		# Host chạy lại bấm E cứu Client -> gói RPC qua ENet dựng Client dậy!
+		host_world.request_revive_player(h_sees_client)
+		await _wait_frames(15)
+		_check(not bool(h_sees_client.get("is_downed")) and not bool(client_world.local_player.get("is_downed")),
+			"Host cứu đồng đội qua LAN -> cả Host lẫn Client đều đứng dậy thành công")
+
+	# Host bị gục & không ai cứu -> bấm nút Hồi sinh về Làng / Giường
+	if is_instance_valid(host_world.local_player) and is_instance_valid(c_sees_host):
+		host_world.local_player.set_downed(true)
+		host_world.broadcast_downed_state(true)
+		await _wait_frames(12)
+		_check(bool(c_sees_host.get("is_downed")), "Host bị gục -> Client thấy ngay trạng thái cần cứu")
+		host_world.respawn_local_player()
+		await _wait_frames(15)
+		_check(not GameState.is_dead and not GameState.is_downed and GameState.health >= 70.0 and not bool(c_sees_host.get("is_downed")),
+			"Khi không ai cứu, nút Hồi sinh dựng nhân vật dậy an toàn (+75 máu) và đồng bộ sang đồng đội")
+
+	# --- 7. Đồng nhất hình ảnh: đòn đánh, cưỡi thú, gốc cây, vị trí vật rơi ---
+	print("\n[5] Đồng nhất hình ảnh Host <-> Client")
+	if is_instance_valid(h_sees_client) and is_instance_valid(client_world.local_player):
+		client_world.broadcast_player_fx("swing", ["iron_sword", 1.0, 0.0, 1.0])
+		await _wait_frames(10)
+		_check(String(h_sees_client.get("_remote_wkind")) == "iron_sword", "Client vung đòn -> Host thấy animation vung đòn của Client")
+		client_world.broadcast_player_fx("ride", [true])
+		await _wait_frames(10)
+		_check(bool(h_sees_client.call("is_riding")), "Client lên thú cưỡi -> Host thấy Client ngồi trên lưng thú")
+		client_world.broadcast_player_fx("ride", [false])
+		await _wait_frames(10)
+		_check(not bool(h_sees_client.call("is_riding")), "Client xuống thú -> Host thấy Client xuống theo")
+	var h_shadow := Enemy.new()
+	h_shadow.name = "ShadowSyncTest"
+	host_world._enemies.add_child(h_shadow)
+	h_shadow.global_position = Vector2(400.0, 300.0)
+	await _wait_frames(15)
+	var c_shadow = client_world._enemies.get_node_or_null("ShadowSyncTest")
+	_check(is_instance_valid(c_shadow) and c_shadow.is_inside_tree(), "Bóng đêm do Host sinh ra -> Client cũng nhìn thấy")
+	if is_instance_valid(c_shadow):
+		_check(c_shadow.global_position.distance_to(h_shadow.global_position) < 40.0 and c_shadow.visible, "Bóng đêm hiện đúng chỗ trên Client")
+	var s_tile := Vector2i(9000, 9000)
+	var rn := ResourceNode.new()
+	var s_spr := Sprite2D.new()
+	s_spr.name = "Sprite2D"
+	s_spr.texture = ImageTexture.create_from_image(Image.create(8, 8, false, Image.FORMAT_RGBA8))
+	rn.add_child(s_spr)
+	rn.stump_texture = ImageTexture.create_from_image(Image.create(8, 8, false, Image.FORMAT_RGBA8))
+	rn.tile_pos = s_tile
+	host_world.add_child(rn)
+	host_world.world_generation.tile_nodes[s_tile] = rn
+	host_world.world_generation.mark_depleted(s_tile, true)
+	await _wait_frames(3)
+	_check(is_instance_valid(rn) and not rn.is_queued_for_deletion() and rn.depleted and rn.stump_texture == s_spr.texture, "Cây bị máy kia chặt -> còn GỐC CÂY y hệt (không biến mất)")
+	var pk_h: Pickup = host_world.spawn_pickup("wood", 1, Vector2(5000, 5000), "pk_det_test", false)
+	var pk_c: Pickup = client_world.spawn_pickup("wood", 1, Vector2(5000, 5000), "pk_det_test", false)
+	_check(pk_h != null and pk_c != null and pk_h.get("_spawn_offset") == pk_c.get("_spawn_offset"), "Vật rơi nảy ra ĐÚNG cùng một chỗ trên cả 2 máy")
+
+	# --- 8. Phòng Đấu Solo 1v1 (5 Mạng, Súng, Búa Chiến & Chỗ Núp) ---
+	print("\n[6] Phòng Đấu Solo 1v1 (5 Mạng · Súng & Búa Chiến · Chỗ Núp)")
+	GameState.inventory.clear()
+	GameState.inventory["wood"] = 17
+	host_world.enter_solo_arena()
+	await _wait_frames(8)
+	_check(GameState.in_solo_arena and GameState.count("war_hammer") >= 1 and GameState.count("rifle") >= 1,
+		"Vào Phòng Solo -> tự động trang bị Búa Chiến Sắt & toàn bộ Súng đạn")
+	_check(int(host_world._solo_lives.get(1, 0)) == 5, "Mỗi người bắt đầu với đúng 5 Mạng (♥♥♥♥♥)")
+	_check(host_world._solo_arena != null and host_world._solo_arena._covers.size() >= 14,
+		"Phòng Solo có đủ chỗ để núp (Bao cát, Trụ đá & Thùng gỗ chắn đạn)")
+
+	var crate_entry: Dictionary = host_world._solo_arena._covers[11]
+	var crate_hp0 := float(crate_entry["hp"])
+	host_world._solo_arena.damage_cover(11, 50.0, false)
+	_check(float(host_world._solo_arena._covers[11]["hp"]) < crate_hp0, "Thùng gỗ núp chắn đạn nhận sát thương khi trúng đạn/Búa Chiến")
+
+	GameState.spawn_protect_timer = 0.0
+	GameState.hurt(200.0, "Trúng Búa Chiến!")
+	await _wait_frames(4)
+	_check(not GameState.is_dead and not GameState.is_downed and int(host_world._solo_lives.get(1, 0)) == 4,
+		"Hết máu trong Phòng Solo trừ 1 mạng (5 -> 4), KHÔNG chết sinh tồn mà hồi sinh tiếp")
+
+	host_world.request_solo_rematch()
+	await _wait_frames(4)
+	_check(int(host_world._solo_lives.get(1, 0)) == 5 and float(host_world._solo_arena._covers[11]["hp"]) == crate_hp0,
+		"Đấu lại (Rematch) khôi phục đủ 5 Mạng & dựng lại toàn bộ Thùng gỗ núp")
+
+	host_world.exit_solo_arena()
+	await _wait_frames(4)
+	_check(not GameState.in_solo_arena and GameState.count("wood") == 17 and GameState.count("war_hammer") == 0,
+		"Rời Phòng Solo -> khôi phục nguyên vẹn 100% túi đồ sinh tồn cũ")
 
 	print("\n--- LAN SYNC: %d PASS / %d FAIL ---" % [_pass, _fail])
 	# Ngắt kết nối mạng trước khi giải phóng scene để không phát gói rác lúc tắt

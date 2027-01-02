@@ -25,9 +25,24 @@ func _ready() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 
-	_check(_main.current_scene != null and _main.current_scene.is_in_group("world"),
-		"Bấm CHƠI ĐƠN -> vào World")
+	_check(_main.current_scene != null and _main.current_scene.name == "CharacterSelect",
+		"Bấm CHƠI ĐƠN -> mở màn hình CHỌN NHÂN VẬT")
 	_check(not is_instance_valid(menu), "Menu cũ đã được giải phóng (không leak)")
+
+	# 1b. Chọn nhân vật rồi bấm BẮT ĐẦU -> vào World
+	var sel: Node = _main.current_scene
+	var start_game_btn: Button = _find_button_prefix(sel, "BẮT ĐẦU")
+	_check(start_game_btn != null, "Màn chọn nhân vật có nút BẮT ĐẦU")
+	if start_game_btn:
+		GameState.set_character_id("ranger")
+		start_game_btn.emit_signal("pressed")
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	_check(_main.current_scene != null and _main.current_scene.is_in_group("world"),
+		"Bấm BẮT ĐẦU -> vào World")
+	_check(not is_instance_valid(sel), "Màn chọn nhân vật cũ đã được giải phóng")
+	_check(GameState.character_id == "ranger", "Nhân vật đã chọn được giữ khi vào ván", GameState.character_id)
 
 	# 2. World -> Menu qua EventBus
 	EventBus.request_back_to_menu.emit()
@@ -65,6 +80,13 @@ func _ready() -> void:
 		start2.emit_signal("pressed")
 		await get_tree().process_frame
 		await get_tree().process_frame
+	var begin2: Button = null
+	if _main.current_scene != null and _main.current_scene.name == "CharacterSelect":
+		begin2 = _find_button_prefix(_main.current_scene, "BẮT ĐẦU")
+		if begin2:
+			begin2.emit_signal("pressed")
+			await get_tree().process_frame
+			await get_tree().process_frame
 	_check(_main.current_scene != null and _main.current_scene.is_in_group("world"),
 		"Vào World lần hai vẫn được")
 	_check(GameState.inventory.is_empty(), "Túi đồ được reset khi vào ván mới",
@@ -72,6 +94,13 @@ func _ready() -> void:
 
 	print("--- menu_switch: %d pass, %d fail ---" % [_pass, _fail])
 	get_tree().quit(0 if _fail == 0 else 1)
+
+
+func _find_button_prefix(node: Node, prefix: String) -> Button:
+	for b in _all_buttons(node):
+		if String(b.text).strip_edges().begins_with(prefix):
+			return b
+	return null
 
 
 func _find_button(node: Node, text: String) -> Button:

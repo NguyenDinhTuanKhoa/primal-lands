@@ -108,6 +108,17 @@ func _process(delta: float) -> void:
 			_light.energy = base * (1.0 + sin(_t * 8.0) * 0.05)
 
 
+func get_net_state() -> Dictionary:
+	return {"lit": _lit_timer}
+
+
+func apply_net_state(state: Dictionary) -> void:
+	if state.has("lit"):
+		_lit_timer = float(state["lit"])
+		if _lit_timer > 0.0:
+			VFX.spawn_burst(get_parent(), global_position + Vector2(0, -18), Color("ff9f38"), 8, 80.0, 0.85, 120.0)
+
+
 func get_warmth_radius() -> float:
 	return WARMTH_RADIUS
 
@@ -124,6 +135,9 @@ func interact(_player: Node2D) -> void:
 		GameState.remove_item("wood", 1)
 		GameState.add_item("iron_bar", 1)
 		_lit_timer = 15.0
+		var _w := get_tree().get_first_node_in_group("world")
+		if _w and _w.has_method("sync_structure_state"):
+			_w.sync_structure_state(tile_pos, get_net_state())
 		VFX.spawn_burst(get_parent(), global_position + Vector2(0, -18), Color("ff9f38"), 8, 80.0, 0.85, 120.0)
 		VFX.spawn_floating_text(get_parent(), global_position, "+1 Phôi sắt", Color("dce2f2"))
 		EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_sizzle(), global_position, 0.9, -2.0)

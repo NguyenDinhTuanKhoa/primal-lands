@@ -2,7 +2,9 @@ class_name VillageNPC
 extends StaticBody2D
 
 ## Nhân vật NPC sống động tại Làng Bồ Câu & các vùng đất:
-## - Dùng 5 sprite sheet nhân vật NHƯ THẬT + shader viền nắng 3D & bóng đổ mặt trời
+## - Mỗi NPC có sprite sheet RIÊNG (npc_elder/gunsmith/ranger/miner/arctic) — không
+##   dùng chung sprite 5 nhân vật người chơi chọn lúc vào đảo
+## - Shader viền nắng 3D & bóng đổ mặt trời cho đồng bộ ánh sáng
 ## - Nhịp thở tự nhiên, tự quay mặt nhìn người chơi khi lại gần, trò chuyện & tặng quà hỗ trợ
 ## - Dùng collision_layer = 2 (không cản đường đi, vẫn bấm E tương tác mượt mà)
 
@@ -12,7 +14,7 @@ const NPC_CONFIGS := {
 	"gunsmith": {
 		"name": "Ông Ba Thiện Xạ",
 		"role": "Chủ tiệm súng",
-		"char": "hunter",
+		"texture": "res://assets/npc_gunsmith.png",
 		"hair": "d8e2ec",
 		"shirt": "2b2f38",
 		"pants": "69462b",
@@ -25,7 +27,7 @@ const NPC_CONFIGS := {
 	"elder": {
 		"name": "Cụ Hải Rạng Đông",
 		"role": "Trưởng Làng",
-		"char": "scholar",
+		"texture": "res://assets/npc_elder.png",
 		"hair": "d8e2ec",
 		"shirt": "8042c7",
 		"pants": "2a2d34",
@@ -39,7 +41,7 @@ const NPC_CONFIGS := {
 	"ranger_npc": {
 		"name": "Kiểm Lâm Thảo Linh",
 		"role": "Thuần thú",
-		"char": "ranger",
+		"texture": "res://assets/npc_ranger.png",
 		"hair": "6b3e26",
 		"shirt": "2ea852",
 		"pants": "365c3a",
@@ -53,7 +55,7 @@ const NPC_CONFIGS := {
 	"miner": {
 		"name": "Chú Năm Thợ Mỏ",
 		"role": "Khai khoáng",
-		"char": "explorer",
+		"texture": "res://assets/npc_miner.png",
 		"hair": "22242c",
 		"shirt": "f09b28",
 		"pants": "2b508a",
@@ -67,7 +69,7 @@ const NPC_CONFIGS := {
 	"arctic_guide": {
 		"name": "Bắc Phong",
 		"role": "Thợ săn tuyết",
-		"char": "glacier",
+		"texture": "res://assets/npc_arctic.png",
 		"hair": "e8c24a",
 		"shirt": "1c75fd",
 		"pants": "2b508a",
@@ -112,7 +114,9 @@ func _ready() -> void:
 
 	_sprite = Sprite2D.new()
 	_sprite.name = "Sprite2D"
-	_sprite.texture = GameState.get_character_texture(String(cfg["char"]))
+	var tex_path := String(cfg.get("texture", "res://assets/npc_elder.png"))
+	if ResourceLoader.exists(tex_path):
+		_sprite.texture = load(tex_path) as Texture2D
 	_sprite.hframes = 6
 	_sprite.vframes = 6
 	_sprite.frame = 0

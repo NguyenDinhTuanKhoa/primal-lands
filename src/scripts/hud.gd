@@ -94,6 +94,16 @@ var _shop_sell_tab_btn: Button
 var _shop_tab := "buy"
 var _shop_open := false
 var _active_shop: Node = null
+var _shop_opened_player_pos := Vector2.ZERO
+var _food_shop_panel: PanelContainer
+var _food_shop_coin_label: Label
+var _food_shop_list: VBoxContainer
+var _food_shop_buy_tab_btn: Button
+var _food_shop_sell_tab_btn: Button
+var _food_shop_tab := "buy"
+var _food_shop_open := false
+var _active_food_shop: Node = null
+var _well_fed_label: Label
 var _coin_ammo_label: Label
 var _pause_panel: Control
 var _low_spec_btn: Button
@@ -105,6 +115,20 @@ var _sfx_vol_slider: HSlider
 var _intro_panel: Control
 var _death_panel: Control
 var _death_stats_label: Label
+var _death_warn_label: Label
+var _death_retry_btn: Button
+var _respawn_btn: Button
+var _downed_panel: PanelContainer
+var _downed_bar: ProgressBar
+var _downed_timer_label: Label
+var _sos_btn: Button
+var _downed_respawn_btn: Button
+var _sos_cooldown := 0.0
+var _teammate_down_banner: PanelContainer
+var _teammate_down_label: Label
+var _solo_bar: PanelContainer
+var _solo_score_lbl: Label
+var _solo_bot_btn: Button
 var _win_panel: Control
 var _win_title_label: Label
 var _win_body_label: Label
@@ -130,11 +154,15 @@ func _ready() -> void:
 	GameState.chat_received.connect(_on_chat_received)
 	GameState.story_banner_requested.connect(_show_story_banner)
 	GameState.player_died.connect(_show_death)
+	GameState.player_downed_changed.connect(_on_player_downed_changed)
+	GameState.player_respawned.connect(_on_player_respawned)
+	GameState.solo_state_changed.connect(_refresh_solo_bar)
 	GameState.game_won.connect(_show_win)
 	EventBus.request_toggle_craft.connect(_toggle_craft)
 	EventBus.request_toggle_pause.connect(_toggle_pause)
 	EventBus.request_open_chest.connect(_open_chest)
 	EventBus.request_open_shop.connect(_open_shop)
+	EventBus.request_open_food_shop.connect(_open_food_shop)
 	EventBus.interact_hint_changed.connect(_on_interact_hint)
 
 	_refresh_stats()
@@ -178,6 +206,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_G and GameState.active and not _paused:
 			_toggle_world_map()
+		elif event.keycode == KEY_F5 and GameState.active and GameState.in_solo_arena and not _paused:
+			var ws := get_tree().get_first_node_in_group("world")
+			if ws and ws.has_method("request_solo_rematch"):
+				ws.request_solo_rematch()
 			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_O and GameState.active and not _paused and not _craft_open and not _inv_open:
 			_toggle_info_expanded()
@@ -185,6 +217,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_F3:
 			GameState.toggle_low_spec()
 			_refresh_low_spec_btn()
+			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_H and GameState.is_downed and not GameState.is_dead:
+			_on_sos_pressed()
 			get_viewport().set_input_as_handled()
 
 
@@ -194,7 +229,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		if not is_node_ready():
 			return
-		if not GameState.active or _paused or GameState.is_dead or GameState.has_won:
+		if not GameState.active or _paused or GameState.is_dead or GameState.has_won or GameState.is_lan_session():
 			return
 		if _intro_panel and _intro_panel.visible:
 			return
@@ -235,15 +270,24 @@ func _process(delta: float) -> void:
 			_status_label.visible = not tags.is_empty()
 	_update_boss_bar()
 	_update_vignette()
+	_refresh_well_fed_badge()
+	_update_downed_and_rescue_hud(0.20)
 	if _shop_open and is_instance_valid(_active_shop):
 		var w := get_tree().get_first_node_in_group("world")
 		var lp: Node2D = w.get("local_player") if w else null
-		if is_instance_valid(lp) and lp.global_position.distance_to((_active_shop as Node2D).global_position) > 220.0:
+		if is_instance_valid(lp) and lp.global_position.distance_to((_active_shop as Node2D).global_position) > 220.0 \
+				and lp.global_position.distance_to(_shop_opened_player_pos) > 32.0:
 			_close_shop()
+	if _food_shop_open and is_instance_valid(_active_food_shop):
+		var wf := get_tree().get_first_node_in_group("world")
+		var lpf: Node2D = wf.get("local_player") if wf else null
+		if is_instance_valid(lpf) and lpf.global_position.distance_to((_active_food_shop as Node2D).global_position) > 220.0 \
+				and lpf.global_position.distance_to(_shop_opened_player_pos) > 32.0:
+			_close_food_shop()
 
 
 func is_modal_open() -> bool:
-	return _paused or _craft_open or _inv_open or _world_map_open or _shop_open \
+	return _paused or _craft_open or _inv_open or _world_map_open or _shop_open or _food_shop_open \
 		or (_chest_panel != null and _chest_panel.visible) \
 		or (_intro_panel != null and _intro_panel.visible)
 
@@ -273,6 +317,10 @@ func _build() -> void:
 	_build_world_map_panel()
 	_build_chest_panel()
 	_build_shop_panel()
+	_build_food_shop_panel()
+	_build_downed_panel()
+	_build_teammate_down_banner()
+	_build_solo_bar()
 	_build_pause_panel()
 	_build_intro_panel()
 	_build_death_panel()
@@ -304,6 +352,10 @@ func _build_stats() -> void:
 
 	_bars["health"] = _make_bar(box, "MÁU", Color("d84a4a"))
 	_bars["hunger"] = _make_bar(box, "ĐÓI", Color("e0913c"))
+	_well_fed_label = _label("", 11, C_GOOD)
+	_well_fed_label.add_theme_constant_override("outline_size", 3)
+	_well_fed_label.visible = false
+	box.add_child(_well_fed_label)
 	_bars["warmth"] = _make_bar(box, "ẤM", Color("ffb347"))
 	_coin_ammo_label = _label("🪙 0 Xu", 12, C_GOLD)
 	_coin_ammo_label.add_theme_constant_override("outline_size", 3)
@@ -802,6 +854,20 @@ func _refresh_stats() -> void:
 	_set_bar("health", GameState.health, GameState.MAX_HEALTH)
 	_set_bar("hunger", GameState.hunger, GameState.MAX_HUNGER)
 	_set_bar("warmth", GameState.warmth, GameState.MAX_WARMTH)
+	_refresh_well_fed_badge()
+
+
+func _refresh_well_fed_badge() -> void:
+	if not _well_fed_label:
+		return
+	if GameState.well_fed_timer > 0.5:
+		var total_s := int(ceilf(GameState.well_fed_timer))
+		var mins := total_s / 60
+		var secs := total_s % 60
+		_well_fed_label.text = "🍲 No lâu: %02d:%02d (-68%% đói)" % [mins, secs]
+		_well_fed_label.visible = true
+	else:
+		_well_fed_label.visible = false
 
 
 func _set_bar(key: String, value: float, max_value: float) -> void:
@@ -865,6 +931,8 @@ func _refresh_inventory() -> void:
 		_refresh_chest_panel()
 	if _shop_open:
 		_refresh_shop_panel()
+	if _food_shop_open:
+		_refresh_food_shop_panel()
 	_refresh_build_banner(GameState.build_item)
 
 
@@ -1014,6 +1082,20 @@ func _build_world_map_panel() -> void:
 	_world_map_caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_world_map_caption.custom_minimum_size = Vector2(552, 28)
 	vbox.add_child(_world_map_caption)
+
+	var solo_btn := Button.new()
+	solo_btn.text = "⚔ Vào Phòng Đấu Solo 1v1 (5 Mạng · Súng & Búa · Có chỗ núp)"
+	solo_btn.custom_minimum_size = Vector2(0, 36)
+	solo_btn.add_theme_font_size_override("font_size", 13)
+	solo_btn.add_theme_color_override("font_color", Color("ffd166"))
+	solo_btn.pressed.connect(func() -> void:
+		var w := get_tree().get_first_node_in_group("world")
+		if w and w.has_method("enter_solo_arena"):
+			w.enter_solo_arena()
+		_world_map_open = false
+		_world_map_panel.visible = false
+	)
+	vbox.add_child(solo_btn)
 
 	var close_btn := Button.new()
 	close_btn.text = "Đóng (G)"
@@ -1772,6 +1854,9 @@ func _refresh_inv_detail() -> void:
 			parts.append("+%d Máu" % int(food["health"]))
 		if float(food.get("warmth", 0.0)) > 0.0:
 			parts.append("+%d Ấm" % int(food["warmth"]))
+		var sat_s := float(food.get("satiety_sec", 0.0))
+		if sat_s > 0.0:
+			parts.append("No lâu %d phút (-68%% đói)" % int(round(sat_s / 60.0)))
 		_inv_detail_desc.text = "Thức ăn · " + " · ".join(parts)
 		_inv_use_btn.text = "Ăn (%s)" % parts[0]
 		_inv_use_btn.visible = true
@@ -1828,8 +1913,14 @@ func _use_selected_inv_item() -> void:
 		GameState.hunger = minf(GameState.MAX_HUNGER, GameState.hunger + float(food["hunger"]))
 		GameState.health = minf(GameState.MAX_HEALTH, GameState.health + float(food["health"]))
 		GameState.warmth = minf(GameState.MAX_WARMTH, GameState.warmth + float(food.get("warmth", 0.0)))
+		var sat := float(food.get("satiety_sec", 0.0))
+		if sat > 0.0:
+			GameState.well_fed_timer = maxf(GameState.well_fed_timer, sat)
 		GameState.stats_changed.emit()
-		GameState.message_requested.emit("Đã ăn %s (+%d đói)" % [food["name"], int(food["hunger"])], C_GOLD)
+		var msg := "Đã ăn %s (+%d đói)" % [food["name"], int(food["hunger"])]
+		if sat > 0.0:
+			msg = "Đã ăn %s (+%d đói · No lâu %d phút!)" % [food["name"], int(food["hunger"]), int(round(sat / 60.0))]
+		GameState.message_requested.emit(msg, C_GOLD)
 		EventBus.play_sfx.emit(load("res://assets/sfx_eat.wav"), 1.0, -2.0)
 		_refresh_inventory_panel()
 
@@ -2067,10 +2158,195 @@ func _open_shop(shop_node: Node = null) -> void:
 		_toggle_inventory()
 	if _world_map_open:
 		_toggle_world_map()
+	if _food_shop_open:
+		_close_food_shop()
 	_active_shop = shop_node
+	var ws_o := get_tree().get_first_node_in_group("world")
+	var lp_o: Node2D = ws_o.get("local_player") if ws_o else null
+	if is_instance_valid(lp_o):
+		_shop_opened_player_pos = lp_o.global_position
 	_shop_open = true
 	_shop_panel.visible = true
 	_refresh_shop_panel()
+
+
+# --- Quán Ăn Làng Bồ Câu (Đồ Ăn No Lâu) --------------------------------------
+
+func _build_food_shop_panel() -> void:
+	_food_shop_panel = PanelContainer.new()
+	_food_shop_panel.name = "FoodShopPanel"
+	_food_shop_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_food_shop_panel.position = Vector2(-320, -220)
+	_food_shop_panel.custom_minimum_size = Vector2(640, 440)
+	_food_shop_panel.add_theme_stylebox_override("panel", _panel_style())
+	_food_shop_panel.visible = false
+	_root.add_child(_food_shop_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	_food_shop_panel.add_child(vbox)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 10)
+	vbox.add_child(hdr)
+
+	var title := _label("🍜 QUÁN ĂN LÀNG BỒ CÂU — ĐỒ ĂN NO LÂU", 19, C_GOLD)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(title)
+
+	_food_shop_coin_label = _label("🪙 Xu của bạn: 0", 15, C_GOLD)
+	hdr.add_child(_food_shop_coin_label)
+
+	var sub := _label("Món ngon đặc sản giúp giảm 68% tốc độ tụt đói (No lâu gấp 3 lần bình thường) · Bấm Q để ăn nhanh!", 12, C_GOOD)
+	vbox.add_child(sub)
+
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 8)
+	vbox.add_child(tabs)
+
+	_food_shop_buy_tab_btn = Button.new()
+	_food_shop_buy_tab_btn.text = "🍲 Thực Đơn No Lâu"
+	_food_shop_buy_tab_btn.custom_minimum_size = Vector2(190, 32)
+	_food_shop_buy_tab_btn.pressed.connect(func() -> void:
+		_food_shop_tab = "buy"
+		_refresh_food_shop_panel()
+	)
+	tabs.add_child(_food_shop_buy_tab_btn)
+
+	_food_shop_sell_tab_btn = Button.new()
+	_food_shop_sell_tab_btn.text = "💰 Bán Nguyên Liệu Lấy Xu"
+	_food_shop_sell_tab_btn.custom_minimum_size = Vector2(215, 32)
+	_food_shop_sell_tab_btn.pressed.connect(func() -> void:
+		_food_shop_tab = "sell"
+		_refresh_food_shop_panel()
+	)
+	tabs.add_child(_food_shop_sell_tab_btn)
+
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(600, 276)
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(sc)
+
+	_food_shop_list = VBoxContainer.new()
+	_food_shop_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_food_shop_list.add_theme_constant_override("separation", 6)
+	sc.add_child(_food_shop_list)
+
+	var close := Button.new()
+	close.text = "Đóng Quán Ăn (ESC)"
+	close.custom_minimum_size = Vector2(0, 34)
+	close.pressed.connect(_close_food_shop)
+	vbox.add_child(close)
+
+
+func _open_food_shop(shop_node: Node = null) -> void:
+	if GameState.is_dead or GameState.has_won or _paused:
+		return
+	if _craft_open:
+		_toggle_craft()
+	if _inv_open:
+		_toggle_inventory()
+	if _world_map_open:
+		_toggle_world_map()
+	if _shop_open:
+		_close_shop()
+	_active_food_shop = shop_node
+	var wf_o := get_tree().get_first_node_in_group("world")
+	var lpf_o: Node2D = wf_o.get("local_player") if wf_o else null
+	if is_instance_valid(lpf_o):
+		_shop_opened_player_pos = lpf_o.global_position
+	_food_shop_open = true
+	_food_shop_panel.visible = true
+	_refresh_food_shop_panel()
+
+
+func _close_food_shop() -> void:
+	_food_shop_open = false
+	_active_food_shop = null
+	if _food_shop_panel:
+		_food_shop_panel.visible = false
+
+
+func _refresh_food_shop_panel() -> void:
+	if not _food_shop_panel or not _food_shop_list:
+		return
+	var coins := GameState.count("coin")
+	if _food_shop_coin_label:
+		_food_shop_coin_label.text = "🪙 Xu của bạn: %d" % coins
+	if _food_shop_buy_tab_btn:
+		_food_shop_buy_tab_btn.add_theme_color_override("font_color", C_GOLD if _food_shop_tab == "buy" else C_DIM)
+	if _food_shop_sell_tab_btn:
+		_food_shop_sell_tab_btn.add_theme_color_override("font_color", C_GOLD if _food_shop_tab == "sell" else C_DIM)
+
+	for c in _food_shop_list.get_children():
+		_food_shop_list.remove_child(c)
+		c.queue_free()
+
+	if _food_shop_tab == "buy":
+		for id in ItemDB.FOOD_SHOP_STOCK:
+			_food_shop_list.add_child(_make_food_shop_buy_row(id, coins))
+	else:
+		var any_sellable := false
+		for id in GunDB.SELL_PRICE.keys():
+			var s_id := String(id)
+			var qty := GameState.count(s_id)
+			if qty > 0:
+				any_sellable = true
+				_food_shop_list.add_child(_make_shop_sell_row(s_id, qty, int(GunDB.SELL_PRICE[id])))
+		if not any_sellable:
+			var empty_lbl := _label("Túi đồ chưa có nguyên liệu để bán. Hãy chặt gỗ, đào quặng, câu cá hoặc săn quái kiếm Xu!", 13, C_DIM)
+			empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			empty_lbl.custom_minimum_size = Vector2(560, 0)
+			_food_shop_list.add_child(empty_lbl)
+
+
+func _make_food_shop_buy_row(id: String, coins: int) -> PanelContainer:
+	var card := _make_shop_row_card()
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	card.add_child(row)
+
+	var ic := TextureRect.new()
+	ic.texture = ItemDB.item_icon(id)
+	ic.custom_minimum_size = Vector2(44, 44)
+	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	row.add_child(ic)
+
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.add_theme_constant_override("separation", 2)
+	row.add_child(info)
+
+	var price := int(ItemDB.FOOD_SHOP_PRICE.get(id, 10))
+	var owned := GameState.count(id)
+	var food := _find_food_info(id)
+	var parts: Array[String] = []
+	if not food.is_empty():
+		parts.append("+%d Đói" % int(food["hunger"]))
+		if float(food.get("health", 0.0)) > 0.0:
+			parts.append("+%d Máu" % int(food["health"]))
+		if float(food.get("warmth", 0.0)) > 0.0:
+			parts.append("+%d Ấm" % int(food["warmth"]))
+		var sat_s := float(food.get("satiety_sec", 0.0))
+		if sat_s > 0.0:
+			parts.append("No lâu %d phút" % int(round(sat_s / 60.0)))
+
+	var owned_txt := ("  ·  Đang có: %d" % owned) if owned > 0 else ""
+	info.add_child(_label("%s%s" % [ItemDB.item_name(id), owned_txt], 14, C_GOLD))
+	info.add_child(_label(" · ".join(parts), 12, C_GOOD))
+
+	var btn := Button.new()
+	btn.custom_minimum_size = Vector2(132, 36)
+	btn.text = "Mua (%d Xu)" % price
+	btn.add_theme_color_override("font_color", C_GOLD if coins >= price else C_BAD)
+	btn.pressed.connect(func() -> void:
+		GameState.food_shop_buy(id)
+		_refresh_food_shop_panel()
+	)
+	row.add_child(btn)
+	return card
 
 
 func _close_shop() -> void:
@@ -2228,6 +2504,119 @@ func _make_shop_sell_row(id: String, qty: int, unit_price: int) -> PanelContaine
 
 # --- Tạm dừng & Cài đặt ------------------------------------------------------
 
+func _build_solo_bar() -> void:
+	_solo_bar = PanelContainer.new()
+	_solo_bar.name = "SoloScoreboardBar"
+	_solo_bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_solo_bar.offset_left = 240
+	_solo_bar.offset_right = -240
+	_solo_bar.offset_top = 48
+	_solo_bar.offset_bottom = 94
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.08, 0.06, 0.11, 0.92)
+	sb.set_corner_radius_all(10)
+	sb.set_border_width_all(2)
+	sb.border_color = Color("ff8c42")
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	_solo_bar.add_theme_stylebox_override("panel", sb)
+	_solo_bar.visible = false
+	_root.add_child(_solo_bar)
+
+	var hbox := HBoxContainer.new()
+	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	hbox.add_theme_constant_override("separation", 10)
+	_solo_bar.add_child(hbox)
+
+	_solo_score_lbl = _label("⚔ PHÒNG SOLO 1v1 · ♥♥♥♥♥ (5 Mạng)", 13, Color("ffd166"))
+	_solo_score_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_solo_score_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hbox.add_child(_solo_score_lbl)
+
+	var rematch_btn := Button.new()
+	rematch_btn.text = "🔄 Đấu lại (F5)"
+	rematch_btn.custom_minimum_size = Vector2(108, 28)
+	rematch_btn.add_theme_font_size_override("font_size", 11)
+	rematch_btn.pressed.connect(func() -> void:
+		var w := get_tree().get_first_node_in_group("world")
+		if w and w.has_method("request_solo_rematch"):
+			w.request_solo_rematch()
+	)
+	hbox.add_child(rematch_btn)
+
+	_solo_bot_btn = Button.new()
+	_solo_bot_btn.text = "🤖 Đấu sĩ tập"
+	_solo_bot_btn.custom_minimum_size = Vector2(100, 28)
+	_solo_bot_btn.add_theme_font_size_override("font_size", 11)
+	_solo_bot_btn.pressed.connect(func() -> void:
+		var w := get_tree().get_first_node_in_group("world")
+		if w and w.has_method("interact_solo_pedestal"):
+			w.interact_solo_pedestal()
+	)
+	hbox.add_child(_solo_bot_btn)
+
+	var exit_btn := Button.new()
+	exit_btn.text = "🚪 Về Làng"
+	exit_btn.custom_minimum_size = Vector2(84, 28)
+	exit_btn.add_theme_font_size_override("font_size", 11)
+	exit_btn.pressed.connect(func() -> void:
+		var w := get_tree().get_first_node_in_group("world")
+		if w and w.has_method("exit_solo_arena"):
+			w.exit_solo_arena()
+	)
+	hbox.add_child(exit_btn)
+
+
+func _hearts_str(n: int) -> String:
+	var c := clampi(n, 0, 5)
+	return "♥".repeat(c) + "♡".repeat(5 - c)
+
+
+func _refresh_solo_bar() -> void:
+	if not _solo_bar or not _solo_score_lbl:
+		return
+	_solo_bar.visible = GameState.in_solo_arena
+	if not GameState.in_solo_arena:
+		return
+	var w := get_tree().get_first_node_in_group("world")
+	if w == null or not w.has_method("get_solo_scoreboard"):
+		return
+	var sb: Dictionary = w.get_solo_scoreboard()
+	var lives: Dictionary = sb["lives"]
+	var names: Dictionary = sb["names"]
+	var winner := String(sb["winner"])
+	var bot_on := bool(sb["bot_active"])
+	var bot_lives := int(sb["bot_lives"])
+	var pids: Array = lives.keys()
+	pids.sort()
+	if _solo_bot_btn:
+		_solo_bot_btn.visible = pids.size() < 2
+		_solo_bot_btn.text = "🤖 Tắt Bot" if bot_on else "🤖 Đấu sĩ tập"
+	if winner != "":
+		_solo_score_lbl.text = "🏆 %s CHIẾN THẮNG SOLO!  ·  Bấm 🔄 Đấu lại (F5)" % winner
+		return
+	if pids.size() >= 2:
+		var p1 := int(pids[0])
+		var p2 := int(pids[1])
+		_solo_score_lbl.text = "🔴 %s %s (%d)   ⚔   (%d) %s %s 🔵" % [
+			String(names.get(p1, "P1")), _hearts_str(int(lives[p1])), int(lives[p1]),
+			int(lives[p2]), _hearts_str(int(lives[p2])), String(names.get(p2, "P2"))
+		]
+	elif pids.size() == 1:
+		var p1 := int(pids[0])
+		if bot_on:
+			_solo_score_lbl.text = "🔴 %s %s (%d)   ⚔   (%d) %s 🤖 Đấu Sĩ Tập" % [
+				String(names.get(p1, "Bạn")), _hearts_str(int(lives[p1])), int(lives[p1]),
+				bot_lives, _hearts_str(bot_lives)
+			]
+		else:
+			_solo_score_lbl.text = "🔴 %s %s (%d)   ·   Đang chờ đối thủ vào phòng (hoặc bấm 🤖 Đấu sĩ tập)" % [
+				String(names.get(p1, "Bạn")), _hearts_str(int(lives[p1])), int(lives[p1])
+			]
+
+
 func _build_pause_panel() -> void:
 	var o := _overlay_panel("TẠM DỪNG", 520.0)
 	_pause_panel = o.panel
@@ -2341,6 +2730,9 @@ func _handle_pause_key() -> void:
 		return
 	if _shop_open:
 		_close_shop()
+		return
+	if _food_shop_open:
+		_close_food_shop()
 		return
 	if _chest_panel and _chest_panel.visible:
 		_close_chest()
@@ -2467,11 +2859,9 @@ func _build_death_panel() -> void:
 
 	vbox.add_child(_paragraph("Hòn đảo đã giữ bạn lại.\nNhưng lần này, bạn đã biết phải làm gì."))
 
-	# Nói rõ hậu quả: trước đây nút "Thử lại từ đầu" không hề cho biết file
-	# lưu đã bị xoá, người chơi tưởng vẫn còn đường quay lại ván cũ.
-	var warn := _paragraph("Lượt chơi này đã kết thúc — file lưu bị xoá.\nBấm \"Thử lại\" để bắt đầu lại từ Đêm 1.")
-	warn.add_theme_color_override("font_color", Color("ff8f7a"))
-	vbox.add_child(warn)
+	_death_warn_label = _paragraph("Bấm \"Hồi sinh tại Làng / Giường\" để tiếp tục ngay tại thế giới này, hoặc \"Thử lại từ đầu\" để chơi ván mới từ Đêm 1.")
+	_death_warn_label.add_theme_color_override("font_color", Color("ff8f7a"))
+	vbox.add_child(_death_warn_label)
 
 	_death_stats_label = _label("", 13, C_GOLD)
 	_death_stats_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2479,15 +2869,214 @@ func _build_death_panel() -> void:
 	_death_stats_label.custom_minimum_size = Vector2(520, 0)
 	vbox.add_child(_death_stats_label)
 
-	var retry := _big_button("Thử lại từ đầu")
-	retry.pressed.connect(_on_restart)
-	vbox.add_child(retry)
+	_respawn_btn = _big_button("✚ Hồi sinh tại Làng / Giường")
+	_respawn_btn.name = "RespawnButton"
+	_respawn_btn.add_theme_color_override("font_color", C_GOOD)
+	var r_sb := StyleBoxFlat.new()
+	r_sb.bg_color = Color(0.14, 0.36, 0.22, 0.96)
+	r_sb.set_corner_radius_all(6)
+	r_sb.set_border_width_all(2)
+	r_sb.border_color = Color("7ae582")
+	r_sb.content_margin_top = 8
+	r_sb.content_margin_bottom = 8
+	var r_hv := r_sb.duplicate() as StyleBoxFlat
+	r_hv.bg_color = r_sb.bg_color.lightened(0.15)
+	_respawn_btn.add_theme_stylebox_override("normal", r_sb)
+	_respawn_btn.add_theme_stylebox_override("hover", r_hv)
+	_respawn_btn.add_theme_stylebox_override("pressed", r_hv)
+	_respawn_btn.pressed.connect(_on_respawn_pressed)
+	vbox.add_child(_respawn_btn)
+
+	_death_retry_btn = _big_button("Thử lại từ đầu")
+	_death_retry_btn.pressed.connect(_on_restart)
+	vbox.add_child(_death_retry_btn)
 
 	var menu := _big_button("Về menu chính")
 	menu.pressed.connect(_on_quit_to_menu)
 	vbox.add_child(menu)
 
 	_death_panel.visible = false
+
+
+func _build_downed_panel() -> void:
+	_downed_panel = PanelContainer.new()
+	_downed_panel.name = "DownedPanel"
+	_downed_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_downed_panel.position = Vector2(-248, -222)
+	_downed_panel.custom_minimum_size = Vector2(496, 122)
+	var sb := _panel_style()
+	sb.bg_color = Color(0.11, 0.05, 0.06, 0.94)
+	sb.border_color = Color("ff6b6b")
+	_downed_panel.add_theme_stylebox_override("panel", sb)
+	_downed_panel.visible = false
+	_root.add_child(_downed_panel)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	_downed_panel.add_child(box)
+
+	var hdr := _label("✚ BẠN ĐÃ GỤC — CHỜ ĐỒNG ĐỘI CỨU!", 17, Color("ff8080"))
+	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(hdr)
+
+	_downed_bar = ProgressBar.new()
+	_downed_bar.custom_minimum_size = Vector2(456, 14)
+	_downed_bar.max_value = GameState.DOWNED_DURATION
+	_downed_bar.value = GameState.DOWNED_DURATION
+	_downed_bar.show_percentage = false
+	var b_bg := StyleBoxFlat.new()
+	b_bg.bg_color = Color(0, 0, 0, 0.6)
+	b_bg.set_corner_radius_all(4)
+	var b_fill := StyleBoxFlat.new()
+	b_fill.bg_color = Color("ff595e")
+	b_fill.set_corner_radius_all(4)
+	_downed_bar.add_theme_stylebox_override("background", b_bg)
+	_downed_bar.add_theme_stylebox_override("fill", b_fill)
+	box.add_child(_downed_bar)
+
+	_downed_timer_label = _label("Còn 35 giây · Đồng đội lại gần bấm E hoặc Chuột phải để cứu dậy!", 12, C_TEXT)
+	_downed_timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_downed_timer_label)
+
+	var btns := HBoxContainer.new()
+	btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	btns.add_theme_constant_override("separation", 10)
+	box.add_child(btns)
+
+	_sos_btn = Button.new()
+	_sos_btn.name = "SosButton"
+	_sos_btn.text = "📣 Gọi cứu trợ (H)"
+	_sos_btn.custom_minimum_size = Vector2(180, 34)
+	_sos_btn.add_theme_font_size_override("font_size", 13)
+	_sos_btn.add_theme_color_override("font_color", C_GOLD)
+	_sos_btn.pressed.connect(_on_sos_pressed)
+	btns.add_child(_sos_btn)
+
+	_downed_respawn_btn = Button.new()
+	_downed_respawn_btn.name = "DownedRespawnButton"
+	_downed_respawn_btn.text = "✚ Hồi sinh ngay (Về Làng / Giường)"
+	_downed_respawn_btn.custom_minimum_size = Vector2(260, 34)
+	_downed_respawn_btn.add_theme_font_size_override("font_size", 13)
+	_downed_respawn_btn.add_theme_color_override("font_color", C_GOOD)
+	_downed_respawn_btn.pressed.connect(_on_respawn_pressed)
+	btns.add_child(_downed_respawn_btn)
+
+
+func _build_teammate_down_banner() -> void:
+	_teammate_down_banner = PanelContainer.new()
+	_teammate_down_banner.name = "TeammateDownBanner"
+	_teammate_down_banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_teammate_down_banner.position = Vector2(-280, 74)
+	_teammate_down_banner.custom_minimum_size = Vector2(560, 34)
+	_teammate_down_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.28, 0.05, 0.06, 0.92)
+	sb.set_corner_radius_all(8)
+	sb.set_border_width_all(2)
+	sb.border_color = Color("ff6b6b")
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
+	_teammate_down_banner.add_theme_stylebox_override("panel", sb)
+	_teammate_down_banner.visible = false
+	_root.add_child(_teammate_down_banner)
+
+	_teammate_down_label = _label("", 13, Color("ffe5b4"))
+	_teammate_down_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_teammate_down_banner.add_child(_teammate_down_label)
+
+
+func _on_player_downed_changed(downed: bool) -> void:
+	if _downed_panel:
+		_downed_panel.visible = downed and not GameState.is_dead
+	if downed:
+		_craft_panel.visible = false
+		_craft_open = false
+		_inv_panel.visible = false
+		_inv_open = false
+		_close_shop()
+		_close_food_shop()
+		_sos_cooldown = 0.0
+
+
+func _on_player_respawned() -> void:
+	get_tree().paused = false
+	_paused = false
+	if _pause_panel:
+		_pause_panel.visible = false
+	if _death_panel:
+		_death_panel.visible = false
+	if _downed_panel:
+		_downed_panel.visible = false
+	_set_gameplay_hud_visible(true)
+
+
+func _on_sos_pressed() -> void:
+	if _sos_cooldown > 0.0:
+		return
+	_sos_cooldown = 4.0
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("broadcast_sos_ping"):
+		world.call("broadcast_sos_ping")
+
+
+func _on_respawn_pressed() -> void:
+	_on_player_respawned()
+	var world := get_tree().get_first_node_in_group("world")
+	if world and world.has_method("respawn_local_player"):
+		world.call("respawn_local_player")
+
+
+func _update_downed_and_rescue_hud(dt: float) -> void:
+	if _sos_cooldown > 0.0:
+		_sos_cooldown = maxf(0.0, _sos_cooldown - dt)
+	var world := get_tree().get_first_node_in_group("world")
+	var raw_lp: Variant = world.get("local_player") if world else null
+	var lp: Node2D = raw_lp if is_instance_valid(raw_lp) else null
+
+	# 1) Bảng chờ đồng đội cứu của chính mình
+	if _downed_panel:
+		var show_d := GameState.is_downed and not GameState.is_dead
+		_downed_panel.visible = show_d
+		if show_d:
+			var t_left := float(lp.get("_bleedout_timer")) if lp != null else GameState.DOWNED_DURATION
+			if _downed_bar:
+				_downed_bar.max_value = GameState.DOWNED_DURATION
+				_downed_bar.value = clampf(t_left, 0.0, GameState.DOWNED_DURATION)
+			if _downed_timer_label:
+				_downed_timer_label.text = "Còn %d giây · Đồng đội lại gần bấm E / Chuột phải để cứu dậy!" % int(ceilf(maxf(0.0, t_left)))
+			if _sos_btn:
+				_sos_btn.disabled = _sos_cooldown > 0.0
+				_sos_btn.text = ("📣 Chờ %ds..." % int(ceilf(_sos_cooldown))) if _sos_cooldown > 0.0 else "📣 Gọi cứu trợ (H)"
+
+	# 2) Banner chỉ hướng đồng đội đang gục cần cứu
+	if _teammate_down_banner and lp != null:
+		var downed_peer: Node2D = null
+		var best_d := INF
+		for p_node in get_tree().get_nodes_in_group("player"):
+			if p_node == lp or not is_instance_valid(p_node) or not (p_node is Node2D):
+				continue
+			if bool(p_node.get("is_downed")):
+				var d := (p_node as Node2D).global_position.distance_squared_to(lp.global_position)
+				if d < best_d:
+					best_d = d
+					downed_peer = p_node as Node2D
+		if downed_peer != null:
+			var dv := downed_peer.global_position - lp.global_position
+			var dist_m := int(round(dv.length() / 24.0))
+			var arrows := ["➡", "↘", "⬇", "↙", "⬅", "↖", "⬆", "↗"]
+			var a_idx := posmod(int(round(dv.angle() / (TAU / 8.0))), 8)
+			var zid := ZoneDB.zone_at_world_pos(downed_peer.global_position)
+			var zshort := String(ZoneDB.ZONES.get(zid, {}).get("short", "Làng Bồ Câu"))
+			var pname := String(downed_peer.get("display_name"))
+			var sec_left := int(ceilf(maxf(0.0, float(downed_peer.get("_bleedout_timer")))))
+			_teammate_down_label.text = "🆘 %s ĐANG GỤC (%ds)! (%s %dm · %s) — Lại gần bấm E để cứu!" % [pname, sec_left, arrows[a_idx], dist_m, zshort]
+			_teammate_down_banner.visible = true
+		else:
+			_teammate_down_banner.visible = false
+	elif _teammate_down_banner:
+		_teammate_down_banner.visible = false
 
 
 func _build_win_panel() -> void:
@@ -2546,10 +3135,21 @@ func _format_run_stats() -> String:
 func _show_death() -> void:
 	_craft_panel.visible = false
 	_craft_open = false
+	if _downed_panel:
+		_downed_panel.visible = false
 	if _death_stats_label:
 		_death_stats_label.text = _format_run_stats()
+	var in_lan := GameState.is_lan_session()
+	if _death_warn_label:
+		if in_lan:
+			_death_warn_label.text = "Không có ai kịp cứu bạn!\nBấm \"Hồi sinh tại Làng / Giường\" để quay lại sát cánh cùng đồng đội (giữ nguyên toàn bộ đồ đạc & công trình)."
+		else:
+			_death_warn_label.text = "Bấm \"Hồi sinh tại Làng / Giường\" để tiếp tục ngay tại thế giới này, hoặc \"Thử lại từ đầu\" để chơi ván mới từ Đêm 1."
+	if _death_retry_btn:
+		_death_retry_btn.visible = not in_lan
 	_death_panel.visible = true
-	get_tree().paused = true
+	if not in_lan:
+		get_tree().paused = true
 
 
 func _show_win() -> void:

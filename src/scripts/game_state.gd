@@ -17,19 +17,65 @@ signal build_item_changed(id: String)
 signal low_spec_changed(enabled: bool)
 signal appearance_changed
 signal player_downed_changed(downed: bool)
+signal player_respawned
+signal solo_ko_triggered
+signal solo_state_changed
 signal chat_received(sender: String, text: String)
 signal story_banner_requested(title: String, body: String)
 
 const HAIR_PALETTE: Array[String] = ["0047aa", "22242c", "6b3e26", "e8c24a", "c83b3b", "d8e2ec", "7d48b8", "2d8a4e"]
 const SHIRT_PALETTE: Array[String] = ["1c75fd", "d63838", "2ea852", "f09b28", "8042c7", "e85a90", "e8e4da", "2b2f38"]
 const PANTS_PALETTE: Array[String] = ["4d2689", "2b508a", "69462b", "2a2d34", "365c3a", "7a2632", "c9b286", "69727d"]
-const CHARACTER_ORDER: Array[String] = ["explorer", "ranger", "hunter", "scholar", "glacier"]
+const CHARACTER_ORDER: Array[String] = ["explorer", "ranger", "hunter", "scholar", "glacier", "elder", "gunsmith", "miner"]
 const CHARACTER_DEFS := {
-	"explorer": {"name": "Nhà Thám Hiểm", "texture": "res://assets/player.png"},
-	"ranger": {"name": "Nữ Kiểm Lâm", "texture": "res://assets/player_ranger.png"},
-	"hunter": {"name": "Thợ Săn Tiền Sử", "texture": "res://assets/player_hunter.png"},
-	"scholar": {"name": "Học Giả Cổ Đại", "texture": "res://assets/player_scholar.png"},
-	"glacier": {"name": "Chiến Binh Băng Giá", "texture": "res://assets/player_glacier.png"},
+	"explorer": {
+		"name": "Nhà Thám Hiểm",
+		"desc": "Cân bằng, bền bỉ — hợp với người mới bước vào đảo.",
+		"texture": "res://assets/player.png",
+		"hair": "0047aa", "shirt": "1c75fd", "pants": "4d2689",
+	},
+	"ranger": {
+		"name": "Nữ Kiểm Lâm",
+		"desc": "Tóc đuôi ngựa, áo choàng ngắn & ống tên — quen rừng già.",
+		"texture": "res://assets/player_ranger.png",
+		"hair": "6b3e26", "shirt": "2ea852", "pants": "365c3a",
+	},
+	"hunter": {
+		"name": "Thợ Săn Tiền Sử",
+		"desc": "Băng trán da thú & giáp vai xương — dẻo dai truy dấu mồi.",
+		"texture": "res://assets/player_hunter.png",
+		"hair": "22242c", "shirt": "f09b28", "pants": "69462b",
+	},
+	"scholar": {
+		"name": "Học Giả Cổ Đại",
+		"desc": "Kính gọng tròn & cuộn bản đồ — điềm tĩnh khám phá di tích.",
+		"texture": "res://assets/player_scholar.png",
+		"hair": "6b3e26", "shirt": "8042c7", "pants": "2a2d34",
+	},
+	"glacier": {
+		"name": "Chiến Binh Băng Giá",
+		"desc": "Áo choàng lông tuyết dày — vững chãi nơi Kỷ Băng Hà.",
+		"texture": "res://assets/player_glacier.png",
+		"hair": "e8c24a", "shirt": "1c75fd", "pants": "2b508a",
+	},
+	"elder": {
+		"name": "Trưởng Làng Râu Trắng",
+		"desc": "Râu bạc dài & gậy trúc — thông thái, dẫn dắt dân làng.",
+		"texture": "res://assets/player_elder.png",
+		"hair": "d8e2ec", "shirt": "8042c7", "pants": "69462b",
+	},
+	"gunsmith": {
+		"name": "Thiện Xạ Cao Bồi",
+		"desc": "Mũ cao bồi vành rộng & dây đạn đồng — xạ thủ bậc thầy.",
+		"texture": "res://assets/player_gunsmith.png",
+		"hair": "d8e2ec", "shirt": "2b2f38", "pants": "69462b",
+	},
+	"miner": {
+		"name": "Thợ Mỏ Đèn Pin",
+		"desc": "Mũ bảo hộ đèn pha xanh ngọc — chuyên gia săn quặng sắt.",
+		"texture": "res://assets/player_miner.png",
+		"hair": "22242c", "shirt": "f09b28", "pants": "2b508a",
+	},
 }
 const APPEARANCE_PATH := "user://appearance.cfg"
 const SETTINGS_PATH := "user://settings.cfg"
@@ -51,6 +97,7 @@ const SPRINT_HUNGER_MULT := 2.2
 var health := MAX_HEALTH
 var hunger := 80.0
 var warmth := MAX_WARMTH
+var well_fed_timer := 0.0    # Hiệu ứng "No lâu" từ Quán Ăn (giảm 68% tốc độ tụt đói)
 
 var inventory := {}          # id -> số lượng
 var equipped_gun := ""       # súng đang cầm khi chọn ô "gun" trên hotbar (phím V đổi súng)
@@ -78,9 +125,12 @@ var music_volume := 80.0
 var sfx_volume := 85.0
 var fullscreen := false
 
+const DOWNED_DURATION := 35.0
 var active := false          # chỉ tick khi đang trong màn chơi
 var is_dead := false
-var is_downed := false       # chế độ co-op LAN: gục chờ đồng đội cứu trong 25s
+var is_downed := false       # chế độ co-op LAN: gục chờ đồng đội cứu trong 35s
+var in_solo_arena := false   # đang ở trong Phòng Đấu Solo 1v1 (5 Mạng, không tụt đói/lạnh, không gục co-op)
+var spawn_protect_timer := 0.0 # bảo vệ miễn sát thương 3s ngay sau khi được cứu / hồi sinh
 var has_won := false
 var near_fire := false
 var in_shelter := false      # đang đứng trong nhà có sàn + tường che chắn
@@ -211,6 +261,12 @@ func get_character_name(cid: String = "") -> String:
 	return String(def.get("name", "Nhà Thám Hiểm"))
 
 
+func get_character_desc(cid: String = "") -> String:
+	var key := cid if cid != "" else character_id
+	var def: Dictionary = CHARACTER_DEFS.get(key, CHARACTER_DEFS["explorer"])
+	return String(def.get("desc", ""))
+
+
 func get_character_texture(cid: String = "") -> Texture2D:
 	var key := cid if cid != "" else character_id
 	var def: Dictionary = CHARACTER_DEFS.get(key, CHARACTER_DEFS["explorer"])
@@ -279,7 +335,19 @@ func _process(delta: float) -> void:
 		return
 
 	var d_mult := difficulty_mult()
-	var drain := HUNGER_DRAIN * d_mult * (SPRINT_HUNGER_MULT if sprinting else 1.0)
+	if spawn_protect_timer > 0.0:
+		spawn_protect_timer = maxf(0.0, spawn_protect_timer - delta)
+	if in_solo_arena:
+		_damage_cooldown -= delta
+		_stats_emit_accum += delta
+		if _stats_emit_accum >= 0.125:
+			_stats_emit_accum = 0.0
+			stats_changed.emit()
+		return
+	if well_fed_timer > 0.0:
+		well_fed_timer = maxf(0.0, well_fed_timer - delta)
+	var well_fed_mult := 0.32 if well_fed_timer > 0.0 else 1.0
+	var drain := HUNGER_DRAIN * d_mult * well_fed_mult * (SPRINT_HUNGER_MULT if sprinting else 1.0)
 	hunger = maxf(0.0, hunger - drain * delta)
 
 	if count("primal_amulet") > 0 and health < MAX_HEALTH:
@@ -333,31 +401,55 @@ func toggle_low_spec() -> void:
 	message_requested.emit("Chế độ Máy yếu: %s" % ("ĐÃ BẬT (Tăng FPS)" if low_spec else "ĐÃ TẮT (Đồ họa đầy đủ)"), Color("8ee88e"))
 
 
+func is_lan_session() -> bool:
+	if not multiplayer.has_multiplayer_peer():
+		return false
+	var mp := multiplayer.multiplayer_peer
+	if mp is OfflineMultiplayerPeer:
+		return false
+	return mp.get_connection_status() != MultiplayerPeer.CONNECTION_DISCONNECTED
+
+
 func _can_enter_downed() -> bool:
-	if is_downed or not multiplayer.has_multiplayer_peer():
-		return false
-	if multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
-		return false
-	return get_tree().get_nodes_in_group("player").size() >= 2
+	return (not in_solo_arena) and (not is_downed) and is_lan_session()
 
 
 func _enter_downed() -> void:
 	is_downed = true
 	health = 1.0
 	EventBus.play_sfx.emit(_sfx("res://assets/sfx_hurt.wav"), 0.85, -2.0)
-	message_requested.emit("Bạn đã gục! Chờ đồng đội chạy tới bấm E cứu trong 25 giây...", Color("ff6b6b"))
+	message_requested.emit("Bạn đã gục! Chờ đồng đội tới bấm E cứu trong %d giây, hoặc bấm Hồi sinh ngay." % int(DOWNED_DURATION), Color("ff6b6b"))
 	player_downed_changed.emit(true)
 	stats_changed.emit()
 
 
-func revive_self(hp_amount: float = 45.0, rescuer: String = "") -> void:
-	if not is_downed or is_dead:
+func revive_self(hp_amount: float = 55.0, rescuer: String = "") -> void:
+	if not is_downed and not (is_dead and is_lan_session()):
 		return
 	is_downed = false
-	health = minf(MAX_HEALTH, hp_amount)
+	is_dead = false
+	active = true
+	health = minf(MAX_HEALTH, maxf(hp_amount, 45.0))
+	hunger = maxf(hunger, 35.0)
+	warmth = maxf(warmth, 45.0)
+	spawn_protect_timer = 3.0
 	player_downed_changed.emit(false)
+	player_respawned.emit()
 	var by_txt := (" được %s cứu dậy!" % rescuer) if rescuer != "" else " đã hồi phục!"
-	message_requested.emit("Bạn%s (+%d máu)" % [by_txt, int(hp_amount)], Color("8ee88e"))
+	message_requested.emit("✚ Bạn%s (+%d máu · 3s bảo vệ)" % [by_txt, int(health)], Color("8ee88e"))
+	stats_changed.emit()
+
+
+func respawn_at_safe_point() -> void:
+	is_downed = false
+	is_dead = false
+	active = true
+	health = 75.0
+	hunger = maxf(hunger, 70.0)
+	warmth = maxf(warmth, 85.0)
+	spawn_protect_timer = 3.5
+	player_downed_changed.emit(false)
+	player_respawned.emit()
 	stats_changed.emit()
 
 
@@ -375,10 +467,17 @@ func force_die_from_bleedout() -> void:
 
 
 func _apply_damage(amount: float, reason: String) -> void:
-	if is_dead or is_downed:
+	if is_dead or is_downed or spawn_protect_timer > 0.0:
 		return
 	health = maxf(0.0, health - amount)
 	if health <= 0.0:
+		if in_solo_arena:
+			health = MAX_HEALTH
+			spawn_protect_timer = 2.0
+			EventBus.play_sfx.emit(_sfx("res://assets/sfx_hurt.wav"), 0.82, -2.0)
+			solo_ko_triggered.emit()
+			stats_changed.emit()
+			return
 		if _can_enter_downed():
 			_enter_downed()
 			return
@@ -393,11 +492,18 @@ func _apply_damage(amount: float, reason: String) -> void:
 
 
 func hurt(amount: float, reason: String = "") -> void:
-	if is_dead or is_downed:
+	if is_dead or is_downed or spawn_protect_timer > 0.0:
 		return
 	var final_dmg := amount * (0.60 if count("iron_armor") > 0 else 1.0)
 	health = maxf(0.0, health - final_dmg)
 	if health <= 0.0:
+		if in_solo_arena:
+			health = MAX_HEALTH
+			spawn_protect_timer = 2.0
+			EventBus.play_sfx.emit(_sfx("res://assets/sfx_hurt.wav"), 0.82, -2.0)
+			solo_ko_triggered.emit()
+			stats_changed.emit()
+			return
 		if _can_enter_downed():
 			_enter_downed()
 			return
@@ -638,6 +744,11 @@ func craft(id: String, auto_place: bool = true) -> bool:
 	add_item(id, out_qty)
 	items_crafted += 1
 	var hb_idx := ItemDB.HOTBAR.find(id)
+	if hb_idx == -1:
+		if id == "iron_axe":
+			hb_idx = ItemDB.HOTBAR.find("axe")
+		elif id == "dino_spear":
+			hb_idx = ItemDB.HOTBAR.find("spear")
 	if hb_idx != -1:
 		select_slot(hb_idx)
 	if bool(recipe.get("requires_fire", false)):
@@ -661,10 +772,32 @@ func eat_food() -> void:
 	hunger = minf(MAX_HUNGER, hunger + float(food["hunger"]))
 	health = minf(MAX_HEALTH, health + float(food["health"]))
 	warmth = minf(MAX_WARMTH, warmth + float(food.get("warmth", 0.0)))
+	var sat := float(food.get("satiety_sec", 0.0))
+	if sat > 0.0:
+		well_fed_timer = maxf(well_fed_timer, sat)
 	EventBus.play_sfx.emit(_sfx("res://assets/sfx_eat.wav"), 1.0, -2.0)
 	ate_food.emit(String(food["name"]))
-	message_requested.emit("+%d đói" % int(food["hunger"]), Color("ffd166"))
+	if sat > 0.0:
+		message_requested.emit("+%d đói · No lâu %d giây (giảm 68%% tụt đói)!" % [int(food["hunger"]), int(sat)], Color("ffd166"))
+	else:
+		message_requested.emit("+%d đói" % int(food["hunger"]), Color("ffd166"))
 	stats_changed.emit()
+
+
+## Mua món ăn đặc sản "No lâu" tại Quán Ăn Làng Bồ Câu bằng Xu.
+func food_shop_buy(id: String) -> bool:
+	var price := int(ItemDB.FOOD_SHOP_PRICE.get(id, 0))
+	if price <= 0:
+		return false
+	if count("coin") < price:
+		message_requested.emit("Cần %d Xu (đang có %d)." % [price, count("coin")], Color("ff6b6b"))
+		return false
+	remove_item("coin", price)
+	add_item(id, 1)
+	EventBus.play_sfx.emit(ProceduralAudio.sfx_buy(), 1.05, -2.0)
+	message_requested.emit("Đã mua %s (-%d Xu) — bấm Q để ăn & kích hoạt No lâu!" % [ItemDB.item_name(id), price], Color("8ee88e"))
+	stats_changed.emit()
+	return true
 
 
 ## Giữ tên cũ cho tương thích (Q giờ ăn món no nhất đang có).
@@ -696,6 +829,7 @@ func start_new_run() -> void:
 	health = MAX_HEALTH
 	hunger = 100.0 if difficulty == 0 else 80.0
 	warmth = MAX_WARMTH
+	well_fed_timer = 0.0
 	inventory = {}
 	gun_mags = {}
 	equipped_gun = ""
@@ -717,6 +851,7 @@ func start_new_run() -> void:
 	freeplay_after_win = false
 	is_dead = false
 	is_downed = false
+	spawn_protect_timer = 0.0
 	has_won = false
 	near_fire = false
 	in_shelter = false
@@ -735,6 +870,7 @@ func reset_to_menu() -> void:
 	active = false
 	is_dead = false
 	is_downed = false
+	spawn_protect_timer = 0.0
 	has_won = false
 	freeplay_after_win = false
 	near_fire = false
@@ -764,6 +900,7 @@ func reset_to_menu() -> void:
 	health = MAX_HEALTH
 	hunger = 100.0 if difficulty == 0 else 80.0
 	warmth = MAX_WARMTH
+	well_fed_timer = 0.0
 	inventory_changed.emit()
 	stats_changed.emit()
 

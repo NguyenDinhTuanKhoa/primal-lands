@@ -104,7 +104,7 @@ func _draw() -> void:
 			continue
 		var mp: Vector2 = center + ((lm as Node2D).global_position - p_pos) * scale_f
 		if mp.x >= 4 and mp.x <= MAP_SIZE - 4 and mp.y >= 4 and mp.y <= MAP_SIZE - 4:
-			var inner_col := Color("ff7b29") if lm.is_in_group("gun_shop") else (Color("ffd166") if lm.is_in_group("statue") else Color("4ea8ff"))
+			var inner_col := Color("ff7b29") if lm.is_in_group("gun_shop") else (Color("ffb703") if lm.is_in_group("food_shop") else (Color("ffd166") if lm.is_in_group("statue") else Color("4ea8ff")))
 			draw_rect(Rect2(mp - Vector2(3.5, 3.5), Vector2(7.0, 7.0)), Color("f2ece1"), true)
 			draw_rect(Rect2(mp - Vector2(2.0, 2.0), Vector2(4.0, 4.0)), inner_col, true)
 

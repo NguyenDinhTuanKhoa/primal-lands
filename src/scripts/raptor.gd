@@ -33,8 +33,13 @@ func _physics_process(delta: float) -> void:
 		VFX.sync_sun_shadow(_sun_shadow, _sprite)
 
 	if _is_remote_client():
+		var prev_p := global_position
 		if _net_target_pos != Vector2.ZERO:
 			global_position = global_position.lerp(_net_target_pos, clampf(delta * 14.0, 0.0, 1.0))
+		var rvel := (global_position - prev_p) / maxf(0.001, delta)
+		if rvel.length() > 8.0:
+			_walk_t += delta * 12.0
+		_tick_enemy_limbs(delta, rvel, rvel.length() > 55.0)
 		return
 
 	var target := _nearest_target()
@@ -75,18 +80,9 @@ func _physics_process(delta: float) -> void:
 		# Sprite gốc raptor quay mặt sang trái -> đi sang phải thì flip_h = true
 		_sprite.flip_h = velocity.x > 0.0
 
-	if _sprite:
-		if velocity.length() > 8.0:
-			_walk_t += delta * 12.0
-			_sprite.position.y = -absf(sin(_walk_t)) * 2.6
-			_sprite.rotation = sin(_walk_t) * 0.065
-			if _sprite.hframes > 1:
-				_sprite.frame = int(_walk_t * 0.95) % _sprite.hframes
-		else:
-			_sprite.position.y = lerpf(_sprite.position.y, 0.0, clampf(delta * 10.0, 0.0, 1.0))
-			_sprite.rotation = lerpf(_sprite.rotation, 0.0, clampf(delta * 10.0, 0.0, 1.0))
-			if _sprite.hframes > 1:
-				_sprite.frame = 0
+	if velocity.length() > 8.0:
+		_walk_t += delta * 12.0
+	_tick_enemy_limbs(delta, velocity, aggro_now or fleeing)
 	_tick_enemy_voice(delta, aggro_now, 0.92, 1.12)
 
 

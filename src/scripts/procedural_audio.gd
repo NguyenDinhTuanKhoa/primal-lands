@@ -744,6 +744,116 @@ static func sfx_animal(species: String) -> AudioStreamWAV:
 				ph += TAU * f / SR
 				buf[i] = clampf((sin(ph) * 0.72 + sin(ph * 2.0) * 0.18) * (e1 + e2) * 0.52, -0.84, 0.84)
 
+		"lion":
+			# Sư tử bờm vàng gầm vang trầm hùng sâu trong lồng ngực (82->52 Hz + formant gầm 165 Hz)
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.032, 0.22, 0.16)
+				var f := lerpf(84.0, 52.0, clampf(t / 0.40, 0.0, 1.0)) + sin(TAU * 19.0 * t) * 7.5
+				ph += TAU * f / SR
+				ph2 += TAU * (f * 2.02) / SR
+				lp = lp * 0.62 + rng.randf_range(-1.0, 1.0) * 0.38
+				var roar := sin(ph) * 0.54 + sin(ph2) * 0.28 + sin(ph * 3.0) * 0.14 + lp * 0.32
+				buf[i] = clampf(roar * env * 0.78, -0.92, 0.92)
+
+		"wolf":
+			# Sói xám hú rừng sâu đặc trưng "a-ú-ú-ú~" lên cao rồi ngân trầm
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.055, 0.24, 0.16)
+				var arc := sin(clampf(t / 0.42, 0.0, 1.0) * PI)
+				var f := 230.0 + arc * 255.0 + sin(TAU * 6.5 * t) * 9.0
+				ph += TAU * f / SR
+				var howl := sin(ph) * 0.66 + sin(ph * 2.0) * 0.24 + sin(ph * 3.0) * 0.08
+				buf[i] = clampf(howl * env * 0.66, -0.88, 0.88)
+
+		"giraffe":
+			# Hươu cao cổ ngân tiếng trầm ấm êm dịu (96->72 Hz)
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.04, 0.16, 0.14)
+				var f := lerpf(96.0, 72.0, clampf(t / 0.36, 0.0, 1.0)) + sin(TAU * 10.0 * t) * 3.5
+				ph += TAU * f / SR
+				lp = lp * 0.82 + rng.randf_range(-1.0, 1.0) * 0.18
+				buf[i] = clampf((sin(ph) * 0.62 + sin(ph * 2.0) * 0.22 + lp * 0.16) * env * 0.58, -0.84, 0.84)
+
+		"zebra":
+			# Ngựa vằn kêu "kwa-ha-ha!" 3 nhịp sắc vui tai, khác hẳn tiếng hí ngựa thường
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.010, 0.042, 0.038)
+				var e2 := _syllable_env(t, 0.11, 0.010, 0.045, 0.040)
+				var e3 := _syllable_env(t, 0.225, 0.010, 0.050, 0.055)
+				var base_z := 740.0 if t < 0.11 else (610.0 if t < 0.225 else 540.0)
+				var f := base_z + sin(TAU * 34.0 * t) * 38.0
+				ph += TAU * f / SR
+				lp = lp * 0.68 + rng.randf_range(-1.0, 1.0) * 0.32
+				var yip := sin(ph) * 0.54 + sin(ph * 2.0) * 0.28 + lp * 0.20
+				buf[i] = clampf(yip * (e1 + e2 * 0.95 + e3 * 0.88) * 0.62, -0.86, 0.86)
+
+		"rhino":
+			# Tê giác khịt hơi nặng + tiếng gầm thấp dày đặc
+			for i in n:
+				var t := float(i) / SR
+				var e_huff := _syllable_env(t, 0.0, 0.012, 0.06, 0.06)
+				var e_bel := _syllable_env(t, 0.11, 0.028, 0.16, 0.12)
+				var f := lerpf(112.0, 66.0, clampf((t - 0.11) / 0.28, 0.0, 1.0)) + sin(TAU * 18.0 * t) * 7.0
+				ph += TAU * maxf(55.0, f) / SR
+				lp = lp * 0.54 + rng.randf_range(-1.0, 1.0) * 0.46
+				var huff := lp * 0.58 * e_huff
+				var bellow := (sin(ph) * 0.58 + sin(ph * 2.0) * 0.26 + lp * 0.24) * e_bel
+				buf[i] = clampf((huff + bellow) * 0.72, -0.90, 0.90)
+
+		"hippo":
+			# Hà mã phát 3 nhịp "hộc-hộc-hộc" trầm vang mặt nước đầm lầy
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.015, 0.055, 0.050)
+				var e2 := _syllable_env(t, 0.13, 0.015, 0.055, 0.050)
+				var e3 := _syllable_env(t, 0.26, 0.015, 0.065, 0.065)
+				var f := 94.0 if t < 0.13 else (78.0 if t < 0.26 else 64.0)
+				ph += TAU * (f + sin(TAU * 22.0 * t) * 6.0) / SR
+				lp = lp * 0.68 + rng.randf_range(-1.0, 1.0) * 0.32
+				var honk := sin(ph) * 0.56 + sin(ph * 2.0) * 0.30 + lp * 0.24
+				buf[i] = clampf(honk * (e1 + e2 * 0.94 + e3 * 0.88) * 0.74, -0.90, 0.90)
+
+		"camel":
+			# Lạc đà gầm cổ họng ọc ọc trầm ấm (148->104 Hz rung 19 Hz)
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.035, 0.20, 0.14)
+				var gurgle := 0.74 + 0.26 * sin(TAU * 19.0 * t)
+				var f := lerpf(148.0, 104.0, clampf(t / 0.38, 0.0, 1.0)) + sin(TAU * 19.0 * t) * 14.0
+				ph += TAU * f / SR
+				lp = lp * 0.66 + rng.randf_range(-1.0, 1.0) * 0.34
+				var groan := (sin(ph) * 0.52 + sin(ph * 2.0) * 0.28 + lp * 0.26) * gurgle
+				buf[i] = clampf(groan * env * 0.68, -0.88, 0.88)
+
+		"kangaroo":
+			# Chuột túi Kangaroo khịt 2 tiếng "chất-chất" + tiếng giậm chân mạnh trên đất
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.008, 0.032, 0.035)
+				var e2 := _syllable_env(t, 0.12, 0.008, 0.035, 0.040)
+				var eth := _syllable_env(t, 0.22, 0.005, 0.015, 0.055)
+				ph += TAU * lerpf(320.0, 190.0, clampf(fmod(t, 0.12) / 0.08, 0.0, 1.0)) / SR
+				ph2 += TAU * lerpf(92.0, 48.0, clampf((t - 0.22) / 0.08, 0.0, 1.0)) / SR
+				lp = lp * 0.58 + rng.randf_range(-1.0, 1.0) * 0.42
+				var chuck := (sin(ph) * 0.48 + lp * 0.44) * (e1 + e2 * 0.9)
+				var thump := sin(ph2) * eth * 0.55
+				buf[i] = clampf((chuck * 0.58 + thump), -0.85, 0.85)
+
+		"owl":
+			# Cú mèo kêu đêm thanh vang "cú-cú... cú-ù~" tròn tiếng sáo rừng
+			for i in n:
+				var t := float(i) / SR
+				var e1 := _syllable_env(t, 0.0, 0.018, 0.055, 0.045)
+				var e2 := _syllable_env(t, 0.15, 0.025, 0.14, 0.11)
+				var f := 388.0 if t < 0.15 else lerpf(382.0, 330.0, clampf((t - 0.15) / 0.26, 0.0, 1.0))
+				ph += TAU * f / SR
+				var hoot := sin(ph) * 0.82 + sin(ph * 2.0) * 0.14
+				buf[i] = clampf(hoot * (e1 * 0.82 + e2) * 0.56, -0.84, 0.84)
+
 		_:
 			for i in n:
 				var t := float(i) / SR
@@ -751,6 +861,55 @@ static func sfx_animal(species: String) -> AudioStreamWAV:
 				ph += TAU * maxf(240.0, 520.0 - t * 650.0) / SR
 				buf[i] = clampf(sin(ph) * env * 0.50, -0.80, 0.80)
 
+	_cache[key] = _make_wav(buf)
+	return _cache[key]
+
+
+## Tiếng bước chân / vó ngựa / dậm chân nặng / vỗ cánh tinh tế phát ở cự ly gần (< 210px)
+static func sfx_creature_step(step_kind: String) -> AudioStreamWAV:
+	var key := "cstep_" + step_kind
+	if _cache.has(key):
+		return _cache[key]
+	var dur := 0.14 if step_kind in ["heavy", "wing"] else 0.09
+	var n := int(SR * dur)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = absi(key.hash()) + 77
+	var ph := 0.0
+	var lp := 0.0
+	match step_kind:
+		"hoof":
+			# Tiếng vó gõ khô gọn trên đất
+			for i in n:
+				var t := float(i) / SR
+				var env := exp(-t / 0.018)
+				ph += TAU * lerpf(520.0, 210.0, clampf(t / 0.04, 0.0, 1.0)) / SR
+				lp = lp * 0.55 + rng.randf_range(-1.0, 1.0) * 0.45
+				buf[i] = clampf((sin(ph) * 0.52 + lp * 0.42) * env * 0.55, -0.8, 0.8)
+		"heavy":
+			# Bước chân voi / ma mút / tê giác / khủng long đầm trầm
+			for i in n:
+				var t := float(i) / SR
+				var env := exp(-t / 0.045)
+				ph += TAU * lerpf(86.0, 38.0, clampf(t / 0.09, 0.0, 1.0)) / SR
+				lp = lp * 0.78 + rng.randf_range(-1.0, 1.0) * 0.22
+				buf[i] = clampf((sin(ph) * 0.68 + lp * 0.28) * env * 0.68, -0.85, 0.85)
+		"wing":
+			# Tiếng vỗ cánh mềm cắt gió của đại bàng, cú mèo, dực long
+			for i in n:
+				var t := float(i) / SR
+				var env := _syllable_env(t, 0.0, 0.025, 0.045, 0.065)
+				lp = lp * 0.82 + rng.randf_range(-1.0, 1.0) * 0.18
+				buf[i] = clampf(lp * env * 0.52, -0.8, 0.8)
+		_:
+			# Tiếng bật nhảy / đệm chân êm trên cỏ
+			for i in n:
+				var t := float(i) / SR
+				var env := exp(-t / 0.024)
+				ph += TAU * lerpf(165.0, 75.0, clampf(t / 0.05, 0.0, 1.0)) / SR
+				lp = lp * 0.65 + rng.randf_range(-1.0, 1.0) * 0.35
+				buf[i] = clampf((sin(ph) * 0.45 + lp * 0.35) * env * 0.45, -0.8, 0.8)
 	_cache[key] = _make_wav(buf)
 	return _cache[key]
 
@@ -1149,3 +1308,133 @@ static func sfx_coin() -> AudioStreamWAV:
 		buf[i] = clampf(v * 0.45, -0.75, 0.75)
 	_cache["coin_pick"] = _make_wav(buf)
 	return _cache["coin_pick"]
+
+
+## Tiếng đấm liên hoàn 3 nhịp (gió rít + đấm chắc nịch kiểu Gatling)
+static func sfx_punch_barrage() -> AudioStreamWAV:
+	if _cache.has("punch_barrage"):
+		return _cache["punch_barrage"]
+	var n := int(SR * 0.28)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var beats := [0.0, 0.062, 0.128]
+	for b_idx: int in range(beats.size()):
+		var start_s: float = beats[b_idx]
+		var s0 := int(start_s * SR)
+		var dur_i := int(0.11 * SR)
+		var lp := 0.0
+		var ph := 0.0
+		var pitch_m := 1.0 + float(b_idx) * 0.09
+		for k: int in range(dur_i):
+			var idx := s0 + k
+			if idx >= n:
+				break
+			var t := float(k) / SR
+			var w := rng.randf_range(-1.0, 1.0)
+			lp = lp * 0.72 + w * 0.28
+			var whoosh := (w - lp * 0.5) * exp(-t / 0.022) * 0.45
+			var f := (175.0 - 115.0 * clampf(t / 0.055, 0.0, 1.0)) * pitch_m
+			ph += TAU * f / SR
+			var thud := sin(ph) * exp(-t / 0.032) * 0.75 * clampf(t / 0.002, 0.0, 1.0)
+			buf[idx] = clampf(buf[idx] + (whoosh + thud) * 0.75, -0.92, 0.92)
+	_cache["punch_barrage"] = _make_wav(buf)
+	return _cache["punch_barrage"]
+
+
+## Tiếng vung vũ khí đặc trưng (rìu bổ nặng, kiếm vút bén, giáo đâm xé gió)
+static func sfx_weapon_swing(kind: String) -> AudioStreamWAV:
+	var key := "swing_" + kind
+	if _cache.has(key):
+		return _cache[key]
+	var dur := 0.26 if kind == "war_hammer" else (0.20 if kind in ["axe", "iron_axe", "pickaxe"] else 0.16)
+	var n := int(SR * dur)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = abs(kind.hash()) + 3133
+	var lp := 0.0
+	for i: int in range(n):
+		var t := float(i) / SR
+		var w := rng.randf_range(-1.0, 1.0)
+		var env := sin(clampf(t / dur, 0.0, 1.0) * PI)
+		if kind == "war_hammer":
+			# Búa chiến hạng nặng: gió rít trầm + tiếng va thép rền vang
+			lp = lp * 0.88 + w * 0.12
+			var thud := sin(TAU * lerpf(135.0, 46.0, t / dur) * t) * exp(-t / 0.095) * 0.72
+			var clang := sin(TAU * 780.0 * t) * exp(-maxf(0.0, t - 0.04) / 0.06) * (0.22 if t > 0.04 else 0.0)
+			buf[i] = clampf(lp * env * 1.4 + thud + clang, -0.92, 0.92)
+		elif kind in ["axe", "iron_axe", "pickaxe"]:
+			lp = lp * 0.86 + w * 0.14
+			var heavy := lp * env * 1.45 + sin(TAU * lerpf(160.0, 68.0, t / dur) * t) * env * 0.35
+			buf[i] = clampf(heavy, -0.88, 0.88)
+		elif kind == "iron_sword":
+			lp = lp * 0.55 + w * 0.45
+			var slice := (w - lp * 0.4) * env * 0.65 + sin(TAU * lerpf(2400.0, 1150.0, t / dur) * t) * exp(-t / 0.06) * 0.22
+			buf[i] = clampf(slice, -0.85, 0.85)
+		else:
+			lp = lp * 0.68 + w * 0.32
+			var whip := (w - lp * 0.3) * env * 0.72 + sin(TAU * lerpf(620.0, 260.0, t / dur) * t) * env * 0.25
+			buf[i] = clampf(whip, -0.85, 0.85)
+	_cache[key] = _make_wav(buf)
+	return _cache[key]
+
+
+## Tiếng cứu sống / hồi sinh (hợp âm C trưởng ngân lên ấm áp)
+static func sfx_revive() -> AudioStreamWAV:
+	if _cache.has("revive"):
+		return _cache["revive"]
+	var n := int(SR * 0.48)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var notes := [[0.0, 523.25], [0.075, 659.25], [0.15, 783.99], [0.225, 1046.5]]
+	for nt in notes:
+		var s0 := int(float(nt[0]) * SR)
+		var freq := float(nt[1])
+		for k: int in range(n - s0):
+			var t := float(k) / SR
+			var env := exp(-t / 0.14) * clampf(t / 0.008, 0.0, 1.0)
+			var s := (sin(TAU * freq * t) * 0.65 + sin(TAU * freq * 2.0 * t) * 0.20) * env
+			buf[s0 + k] = clampf(buf[s0 + k] + s * 0.36, -0.88, 0.88)
+	_cache["revive"] = _make_wav(buf)
+	return _cache["revive"]
+
+
+## Tiếng còi đấu trường Solo (bắt đầu trận / hạ gục / chiến thắng)
+static func sfx_arena_horn() -> AudioStreamWAV:
+	if _cache.has("arena_horn"):
+		return _cache["arena_horn"]
+	var n := int(SR * 0.52)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var notes := [[0.0, 293.66], [0.11, 369.99], [0.22, 440.0], [0.32, 587.33]]
+	for nt in notes:
+		var s0 := int(float(nt[0]) * SR)
+		var freq := float(nt[1])
+		for k: int in range(n - s0):
+			var t := float(k) / SR
+			var env := exp(-t / 0.18) * clampf(t / 0.01, 0.0, 1.0)
+			var brass := (sin(TAU * freq * t) * 0.55 + sin(TAU * freq * 2.0 * t) * 0.28 + sin(TAU * freq * 3.0 * t) * 0.12) * env
+			buf[s0 + k] = clampf(buf[s0 + k] + brass * 0.40, -0.90, 0.90)
+	_cache["arena_horn"] = _make_wav(buf)
+	return _cache["arena_horn"]
+
+
+## Tiếng còi gọi cứu trợ SOS (2 nhịp sáng rõ)
+static func sfx_sos_ping() -> AudioStreamWAV:
+	if _cache.has("sos_ping"):
+		return _cache["sos_ping"]
+	var n := int(SR * 0.34)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	for p: int in range(2):
+		var s0 := int(float(p) * 0.14 * SR)
+		var freq := 880.0 if p == 0 else 1318.5
+		var span := mini(int(0.13 * SR), n - s0)
+		for k: int in range(span):
+			var t := float(k) / SR
+			var env := sin(clampf(t / 0.13, 0.0, 1.0) * PI)
+			buf[s0 + k] = clampf(buf[s0 + k] + sin(TAU * freq * t) * env * 0.45, -0.85, 0.85)
+	_cache["sos_ping"] = _make_wav(buf)
+	return _cache["sos_ping"]

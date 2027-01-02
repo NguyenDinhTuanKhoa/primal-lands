@@ -57,6 +57,9 @@ func _physics_process(delta: float) -> void:
 	if triggered:
 		_cd = COOLDOWN
 		uses_left -= 1
+		var _w := get_tree().get_first_node_in_group("world")
+		if _w and _w.has_method("sync_structure_state") and uses_left > 0:
+			_w.sync_structure_state(tile_pos, {"uses": uses_left})
 		if _sprite:
 			var tw := create_tween()
 			tw.tween_property(_sprite, "scale", Vector2(1.12, 0.85), 0.06)

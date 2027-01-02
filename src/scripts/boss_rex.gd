@@ -65,8 +65,13 @@ func _physics_process(delta: float) -> void:
 		VFX.sync_sun_shadow(_sun_shadow, _sprite)
 
 	if _is_remote_client():
+		var prev_p := global_position
 		if _net_target_pos != Vector2.ZERO:
 			global_position = global_position.lerp(_net_target_pos, clampf(delta * 14.0, 0.0, 1.0))
+		var rvel := (global_position - prev_p) / maxf(0.001, delta)
+		if rvel.length() > 10.0:
+			_walk_t += delta * 9.5
+		_tick_enemy_limbs(delta, rvel, rvel.length() > 120.0)
 		return
 
 	var target := _nearest_target()
@@ -137,18 +142,13 @@ func _physics_process(delta: float) -> void:
 
 	if velocity.length() > 10.0:
 		_walk_t += delta * 9.5
-		if _sprite:
-			_sprite.position.y = -absf(sin(_walk_t)) * 3.8
-			if _sprite.hframes > 1:
-				_sprite.frame = int(_walk_t * 0.95) % _sprite.hframes
 		_stomp_t += delta
 		if _stomp_t >= 0.52:
 			_stomp_t = 0.0
 			var p := _nearest_player()
 			if p != null and global_position.distance_to(p.global_position) < 340.0 and p.has_method("shake_camera"):
 				p.shake_camera(1.6, 0.09)
-	elif _sprite and _sprite.hframes > 1:
-		_sprite.frame = 0
+	_tick_enemy_limbs(delta, velocity, _dash_t > 0.0 or _telegraph_t > 0.0)
 	_tick_enemy_voice(delta, target != null, 0.86, 1.02)
 
 

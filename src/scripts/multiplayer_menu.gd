@@ -158,6 +158,8 @@ func _build_ui() -> void:
 	sub.custom_minimum_size = Vector2(1040, 0)
 	col.add_child(sub)
 
+	col.add_child(_build_character_bar())
+
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 20)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -174,6 +176,49 @@ func _build_ui() -> void:
 	_back_btn = _button("Quay lại", 220, 46, 20)
 	_back_btn.pressed.connect(_on_back_pressed)
 	col.add_child(_center(_back_btn))
+
+
+## Thanh chọn nhân vật: xem trước nhân vật sẽ xuất hiện trên đảo + nút Đổi.
+func _build_character_bar() -> Control:
+	var bar := HBoxContainer.new()
+	bar.name = "CharacterBar"
+	bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	bar.add_theme_constant_override("separation", 10)
+
+	var atlas := AtlasTexture.new()
+	atlas.atlas = GameState.get_character_texture()
+	atlas.region = Rect2(0, 0, 64, 64)
+
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://shaders/player_recolor.gdshader")
+	mat.set_shader_parameter("enable_rim", 0.0)
+	mat.set_shader_parameter("hair_color", GameState.hair_color)
+	mat.set_shader_parameter("shirt_color", GameState.shirt_color)
+	mat.set_shader_parameter("pants_color", GameState.pants_color)
+
+	var icon := TextureRect.new()
+	icon.name = "CharacterIcon"
+	icon.texture = atlas
+	icon.custom_minimum_size = Vector2(44, 44)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.material = mat
+	bar.add_child(icon)
+
+	var info := _label("Nhân vật: %s  ·  %s" % [GameState.get_character_name(), GameState.player_name], 15, C_TEXT)
+	info.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	info.autowrap_mode = TextServer.AUTOWRAP_OFF
+	info.custom_minimum_size = Vector2(280, 0)
+	bar.add_child(info)
+
+	var change := _button("Đổi nhân vật", 150, 36, 15)
+	change.name = "ChangeCharacterButton"
+	change.pressed.connect(func() -> void:
+		EventBus.request_open_character_select.emit("pick", "multi")
+	)
+	bar.add_child(change)
+	return bar
 
 
 func _build_host_panel() -> PanelContainer:

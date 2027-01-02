@@ -165,6 +165,22 @@ func _ready() -> void:
 	_call_timer = randf_range(4.0, 12.0)
 
 
+func _orbit_pos(t: float) -> Vector2:
+	var hx := fmod(absf(sin(tile_pos.x * 12.9898 + tile_pos.y * 78.233) * 43758.5453), 1.0)
+	var hy := fmod(absf(sin(tile_pos.x * 39.346 + tile_pos.y * 11.135) * 24634.6345), 1.0)
+	var o := Vector2(95.0 + hx * 55.0, 80.0 + hy * 55.0)
+	var w := Vector2(0.30 + hx * 0.16, 0.24 + hy * 0.16)
+	var off := Vector2(o.x * sin(w.x * t + hx * TAU), o.y * sin(w.y * t + hy * TAU))
+	var wg := get_tree().get_first_node_in_group("world_generation")
+	if wg == null or not wg.has_method("is_water_tile") or wg.tilemap_layer == null:
+		return _home_pos + off
+	for k: float in [1.0, 0.7, 0.45, 0.2]:
+		var cand := _home_pos + off * k
+		if wg.is_water_tile(wg.tilemap_layer.local_to_map(cand)):
+			return cand
+	return _home_pos
+
+
 func _on_low_spec_changed(enabled: bool) -> void:
 	if _sprite:
 		_sprite.material = null if enabled else VFX.get_entity_lit_material()
@@ -187,29 +203,14 @@ func _process(delta: float) -> void:
 				return
 
 	_swim_t += delta * 4.0
-	_turn_t -= delta
-	if _turn_t <= 0.0:
-		_turn_t = randf_range(2.2, 4.6)
-		var ang := _dir.angle() + randf_range(-1.7, 1.7)
-		_target_dir = Vector2(cos(ang), sin(ang))
-
-	_dir = _dir.lerp(_target_dir, clampf(delta * 2.4, 0.0, 1.0))
-	if _dir.length_squared() < 0.001:
-		_dir = Vector2.LEFT
-	else:
-		_dir = _dir.normalized()
-
-	var next_pos := global_position + _dir * _speed * delta
-	var wg := get_tree().get_first_node_in_group("world_generation")
-	if wg and wg.has_method("is_water_tile") and wg.tilemap_layer:
-		var ntile: Vector2i = wg.tilemap_layer.local_to_map(next_pos)
-		if wg.is_water_tile(ntile) and next_pos.distance_to(_home_pos) <= 180.0:
-			global_position = next_pos
-		else:
-			var back_dir := (_home_pos - global_position).normalized() if global_position.distance_to(_home_pos) > 30.0 else -_dir
-			_target_dir = back_dir.rotated(randf_range(-0.45, 0.45))
-			_dir = _dir.lerp(_target_dir, 0.45).normalized()
-			_turn_t = 1.6
+	# Bơi theo quỹ đạo tất định (hàm của đồng hồ chung + ô gốc) -> mọi máy LAN thấy cùng vị trí & hướng
+	var now_t := Time.get_unix_time_from_system()
+	var p_now := _orbit_pos(now_t)
+	var p_next := _orbit_pos(now_t + 0.2)
+	global_position = p_now
+	var mv := p_next - p_now
+	if mv.length_squared() > 0.0001:
+		_dir = mv.normalized()
 
 	if _sprite:
 		if absf(_dir.x) > 0.12:

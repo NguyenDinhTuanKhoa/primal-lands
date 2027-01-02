@@ -155,6 +155,36 @@ const ITEMS := {
 		"icon": "res://assets/item_warm_meal.png",
 		"color": Color("f2a65a"),
 	},
+	"bread": {
+		"name": "Bánh mì nóng",
+		"icon": "res://assets/item_bread.png",
+		"color": Color("f5ba51"),
+	},
+	"banh_mi": {
+		"name": "Bánh mì thịt nướng",
+		"icon": "res://assets/item_banh_mi.png",
+		"color": Color("e8a13f"),
+	},
+	"pho_bowl": {
+		"name": "Phở bò nóng hổi",
+		"icon": "res://assets/item_pho_bowl.png",
+		"color": Color("ffd166"),
+	},
+	"honey_cake": {
+		"name": "Bánh mật ong vàng",
+		"icon": "res://assets/item_honey_cake.png",
+		"color": Color("ffc833"),
+	},
+	"grilled_platter": {
+		"name": "Đĩa thịt nướng thảo mộc",
+		"icon": "res://assets/item_grilled_platter.png",
+		"color": Color("d96b27"),
+	},
+	"royal_feast": {
+		"name": "Tiệc Hoàng Gia Rạng Đông",
+		"icon": "res://assets/item_royal_feast.png",
+		"color": Color("ffd966"),
+	},
 	"fishing_rod": {
 		"name": "Cần câu",
 		"icon": "res://assets/item_fishing_rod.png",
@@ -244,6 +274,11 @@ const ITEMS := {
 		"name": "Kiếm sắt",
 		"icon": "res://assets/item_iron_sword.png",
 		"color": Color("e8eefc"),
+	},
+	"war_hammer": {
+		"name": "Búa chiến sắt",
+		"icon": "res://assets/item_war_hammer.png",
+		"color": Color("cfd8e8"),
 	},
 	"iron_armor": {
 		"name": "Giáp sắt",
@@ -353,12 +388,12 @@ const ITEMS := {
 }
 
 ## Thứ tự hiển thị trên hotbar (tài nguyên · công cụ/vũ khí · khối xây dựng như Minecraft)
-const HOTBAR := ["wood", "stone", "berry", "cooked_fish", "axe", "pickaxe", "spear", "iron_sword", "bow", "fishing_rod", "gun", "torch", "wood_floor", "house_wall", "door", "wall", "fence_gate", "farm", "campfire"]
+const HOTBAR := ["wood", "stone", "berry", "cooked_fish", "axe", "pickaxe", "spear", "iron_sword", "war_hammer", "bow", "fishing_rod", "gun", "torch", "wood_floor", "house_wall", "door", "wall", "fence_gate", "farm", "campfire"]
 
 ## Thứ tự hiển thị trong bảng chế tạo
 const RECIPE_ORDER := [
 	"axe", "pickaxe", "spear", "dino_spear", "fishing_rod", "bow", "arrow", "wool_coat", "saddle",
-	"furnace", "iron_bar", "iron_axe", "iron_sword",
+	"furnace", "iron_bar", "iron_axe", "iron_sword", "war_hammer",
 	"cooked_fish", "cooked_meat", "mushroom_soup", "warm_meal",
 	"campfire", "torch", "torch_post",
 	"wood_floor", "house_wall", "door", "bed", "chest", "wall", "fence_gate",
@@ -405,6 +440,11 @@ const RECIPES := {
 	"iron_axe": {
 		"cost": {"iron_bar": 2, "wood": 2},
 		"desc": "Rìu sắt sắc bén: chặt cây chỉ 1-2 nhát!",
+		"unique": true,
+	},
+	"war_hammer": {
+		"cost": {"iron_bar": 3, "wood": 2},
+		"desc": "Búa chiến hạng nặng: đập văng đối thủ & gây sát thương cận chiến cực lớn!",
 		"unique": true,
 	},
 	"iron_sword": {
@@ -660,8 +700,28 @@ static func item_color(id: String) -> Color:
 	return ITEMS.get(id, {}).get("color", Color.WHITE)
 
 
+## Hàng bán trong Quán Ăn Làng Bồ Câu (tất cả đều kích hoạt hiệu ứng "No lâu" giảm 68% tốc độ tụt đói)
+const FOOD_SHOP_STOCK: Array[String] = [
+	"bread", "banh_mi", "pho_bowl", "honey_cake", "grilled_platter", "royal_feast",
+]
+
+const FOOD_SHOP_PRICE := {
+	"bread": 12,
+	"banh_mi": 20,
+	"pho_bowl": 24,
+	"honey_cake": 28,
+	"grilled_platter": 32,
+	"royal_feast": 55,
+}
+
 ## Các món ăn được, xếp từ no nhất tới ít nhất. Dùng cho phím Q.
 const FOODS := [
+	{"id": "royal_feast", "hunger": 100.0, "health": 60.0, "warmth": 50.0, "satiety_sec": 360.0, "name": "Tiệc Hoàng Gia Rạng Đông"},
+	{"id": "grilled_platter", "hunger": 80.0, "health": 35.0, "warmth": 20.0, "satiety_sec": 240.0, "name": "Đĩa thịt nướng thảo mộc"},
+	{"id": "pho_bowl", "hunger": 60.0, "health": 25.0, "warmth": 30.0, "satiety_sec": 180.0, "name": "Phở bò nóng hổi"},
+	{"id": "banh_mi", "hunger": 55.0, "health": 20.0, "warmth": 8.0, "satiety_sec": 150.0, "name": "Bánh mì thịt nướng"},
+	{"id": "honey_cake", "hunger": 50.0, "health": 40.0, "warmth": 12.0, "satiety_sec": 210.0, "name": "Bánh mật ong vàng"},
+	{"id": "bread", "hunger": 35.0, "health": 10.0, "warmth": 5.0, "satiety_sec": 90.0, "name": "Bánh mì nóng"},
 	{"id": "warm_meal", "hunger": 55.0, "health": 22.0, "warmth": 22.0, "name": "Súp nóng"},
 	{"id": "cooked_meat", "hunger": 50.0, "health": 20.0, "warmth": 16.0, "name": "Thịt nướng"},
 	{"id": "cooked_fish", "hunger": 46.0, "health": 18.0, "warmth": 15.0, "name": "Cá nướng"},

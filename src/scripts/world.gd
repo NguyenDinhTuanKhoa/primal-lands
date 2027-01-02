@@ -27,6 +27,7 @@ const CROCODILE_SCRIPT := preload("res://scripts/crocodile.gd")
 const POLAR_BEAR_SCRIPT := preload("res://scripts/polar_bear.gd")
 const BOSS_REX_SCRIPT := preload("res://scripts/boss_rex.gd")
 const GRASS_FIELD_SCRIPT := preload("res://scripts/grass_field.gd")
+const SOLO_ARENA_SCRIPT := preload("res://scripts/solo_arena.gd")
 const CINEMATIC_POST_SHADER := preload("res://shaders/cinematic_post.gdshader")
 
 ## Năm loài thú hoang dã sinh sống theo vùng (kết hợp Ong mật ở Tổ ong -> 6 loài):
@@ -216,6 +217,51 @@ const ANIMAL_SPECIES := {
 		"product": "raw_meat",
 		"produce_time": 56.0,
 	},
+	"lion": {
+		"name": "Sư tử bờm vàng",
+		"product": "raw_meat",
+		"produce_time": 56.0,
+	},
+	"wolf": {
+		"name": "Sói xám rừng sâu",
+		"product": "wool",
+		"produce_time": 50.0,
+	},
+	"giraffe": {
+		"name": "Hươu cao cổ",
+		"product": "apple",
+		"produce_time": 50.0,
+	},
+	"zebra": {
+		"name": "Ngựa vằn thảo nguyên",
+		"product": "carrot_seed",
+		"produce_time": 52.0,
+	},
+	"rhino": {
+		"name": "Tê giác một sừng",
+		"product": "iron_ore",
+		"produce_time": 64.0,
+	},
+	"hippo": {
+		"name": "Hà mã đầm lầy",
+		"product": "veg",
+		"produce_time": 56.0,
+	},
+	"camel": {
+		"name": "Lạc đà hai bướu",
+		"product": "wool",
+		"produce_time": 52.0,
+	},
+	"kangaroo": {
+		"name": "Chuột túi Kangaroo",
+		"product": "berry",
+		"produce_time": 48.0,
+	},
+	"owl": {
+		"name": "Cú mèo mắt vàng",
+		"product": "seed",
+		"produce_time": 46.0,
+	},
 }
 
 @export var player_scene: PackedScene
@@ -255,9 +301,10 @@ var _raptor_timer := 26.0
 var _boss_spawned := false
 var _occupied := {}          # Vector2i (ô tile) -> công trình đang chiếm chỗ
 var _floor_occupied := {}    # Vector2i (ô tile) -> sàn gỗ (cho phép đặt tường/cửa lên trên)
-var _peer_appearances := {}  # peer_id (int) -> [hair_hex, shirt_hex, pants_hex, name]
+var _peer_appearances := {}  # peer_id (int) -> [hair_hex, shirt_hex, pants_hex, name, character_id]
 var _peer_held := {}         # peer_id (int) -> khoá hiển thị vũ khí/dụng cụ ("gun:pistol", "tool:res://...")
 var _peer_aim := {}          # peer_id (int) -> góc ngắm (radian)
+var _peer_downed := {}       # peer_id (int) -> bool (trạng thái bị gục chờ đồng đội cứu)
 var _pickups_by_id := {}     # pickup_id (String) -> Pickup node
 var _pickup_seq := 0
 var _client_world_synced := false
@@ -265,6 +312,15 @@ var _ready_peers := {}       # peer_id (int) -> true (các Client đã load xong
 var _build_ghost: Node2D
 var _ghost_rect: ColorRect
 var _ghost_icon: Sprite2D
+
+# --- Phòng Đấu Solo 1v1 (5 Mạng, Súng, Búa Chiến & Chỗ Núp) ---
+var _solo_arena: SoloArena = null
+var _pre_solo_backup: Dictionary = {}
+var _solo_lives: Dictionary = {}        # peer_id (int) -> số mạng còn lại (0..5)
+var _solo_names: Dictionary = {}        # peer_id (int) -> tên hiển thị
+var _solo_winner := ""
+var _solo_last_attacker := ""
+var _solo_last_weapon := "Súng"
 
 const AUTOSAVE_INTERVAL := 30.0
 const ENEMY_MAX := 4
@@ -285,12 +341,14 @@ func _ready() -> void:
 	_setup_environment()
 	_setup_structures()
 	_setup_ambience()
+	_setup_solo_arena()
 
 	GameState.crafted.connect(_on_crafted)
 	TimeManager.new_day_started.connect(_on_new_day)
 	TimeManager.phase_changed.connect(_on_phase_changed)
 	GameState.player_died.connect(_on_run_ended)
 	GameState.game_won.connect(_on_run_ended)
+	GameState.solo_ko_triggered.connect(_on_local_solo_ko)
 
 	_spawn_initial_players()
 
@@ -682,26 +740,28 @@ func _pick_random_player() -> Node2D:
 func _species_pool_for_zone(zid: String) -> Array[String]:
 	match zid:
 		"pigeon_village":
-			return ["pigeon", "pigeon", "dog", "cat", "buffalo", "duck", "fowl", "rabbit", "sheep", "cow", "horse", "peacock"]
+			return ["pigeon", "pigeon", "dog", "cat", "buffalo", "duck", "fowl", "rabbit", "sheep", "cow", "horse", "zebra", "kangaroo", "peacock"]
 		"forest_map":
-			return ["deer", "elephant", "tiger", "bear", "eagle", "fox", "panda", "horse", "cow", "boar", "goat", "sheep", "rabbit", "fowl"]
+			return ["deer", "elephant", "tiger", "lion", "wolf", "giraffe", "kangaroo", "owl", "bear", "eagle", "fox", "panda", "horse", "cow", "boar", "goat", "sheep", "rabbit", "fowl"]
 		"mine_map":
-			return ["mole", "mole", "bear", "eagle"]
+			return ["mole", "mole", "camel", "owl", "bear", "eagle"]
 		"dino_map":
-			return ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "pterosaur", "brachiosaurus", "ostrich"]
+			return ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "pterosaur", "brachiosaurus", "rhino", "ostrich"]
 		"ruins_map":
-			return ["tortoise", "elephant", "ostrich", "eagle", "peacock", "panda", "flamingo", "boar", "fowl"]
+			return ["lion", "giraffe", "zebra", "rhino", "camel", "tortoise", "elephant", "ostrich", "eagle", "peacock", "panda", "flamingo", "boar", "fowl"]
 		"mangrove_map":
-			return ["heron", "buffalo", "tiger", "flamingo", "monkey", "duck", "boar"]
+			return ["hippo", "heron", "buffalo", "tiger", "flamingo", "monkey", "duck", "boar"]
 		"ice_age_map":
-			return ["mammoth", "snow_leopard", "reindeer", "penguin", "arctic_fox"]
+			return ["mammoth", "snow_leopard", "wolf", "reindeer", "penguin", "arctic_fox"]
 		_:
-			return ["fowl", "dog", "cat", "buffalo", "goat", "sheep", "cow", "horse", "boar", "rabbit", "deer"]
+			return ["fowl", "dog", "cat", "buffalo", "goat", "sheep", "cow", "horse", "zebra", "kangaroo", "boar", "rabbit", "deer"]
 
 
 func _try_spawn_animal() -> void:
 	var anchor := _pick_random_player()
 	if not is_instance_valid(anchor):
+		return
+	if is_pos_in_solo_arena(anchor.global_position):
 		return
 	if get_tree().get_nodes_in_group("animal").size() >= ANIMAL_MAX:
 		return
@@ -742,6 +802,8 @@ func _try_spawn_raptor() -> void:
 		return
 	var anchor := _pick_random_player()
 	if not is_instance_valid(anchor):
+		return
+	if is_pos_in_solo_arena(anchor.global_position):
 		return
 	var zid := ZoneDB.zone_at_world_pos(anchor.global_position)
 	# Làng Bồ Câu (Map Chính) an toàn vào ban ngày, không sinh Raptor
@@ -810,6 +872,8 @@ func _try_spawn_enemy() -> void:
 		return
 	var anchor := _pick_random_player()
 	if not is_instance_valid(anchor):
+		return
+	if is_pos_in_solo_arena(anchor.global_position):
 		return
 
 	var alive := get_tree().get_nodes_in_group("enemy").size() - get_tree().get_nodes_in_group("raptor").size()
@@ -902,11 +966,355 @@ func spawn_boss_rex() -> Node2D:
 	if local_player.has_method("shake_camera"):
 		local_player.shake_camera(5.0, 0.35)
 	GameState.message_requested.emit("MẶT ĐẤT RUNG CHUYỂN — CHÚA TỂ T-REX ĐÃ XUẤT HIỆN!", Color("ff4d4d"))
+	if _is_online() and multiplayer.is_server():
+		_rpc_to_ready_peers("_rpc_boss_spawned_fx", [])
 	GameState.unlock_lore(
 		"CHƯƠNG CUỐI — CHÚA TỂ T-REX",
 		"\"Ánh lửa trại đã đánh thức kẻ săn mồi tối cao của hòn đảo! Hạ gục Bạo Chúa T-Rex để đoạt Bùa Cổ Đại và mở khoá Kết thúc Huyền Thoại!\""
 	)
 	return boss
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_boss_spawned_fx() -> void:
+	if is_instance_valid(local_player) and local_player.has_method("shake_camera"):
+		local_player.shake_camera(5.0, 0.35)
+	GameState.message_requested.emit("MẶT ĐẤT RUNG CHUYỂN — CHÚA TỂ T-REX ĐÃ XUẤT HIỆN!", Color("ff4d4d"))
+
+
+# --- PHÒNG ĐẤU SOLO 1v1 (5 MẠNG, SÚNG, BÚA CHIẾN & CHỖ NÚP) -----------------
+
+func _setup_solo_arena() -> void:
+	if _solo_arena != null and is_instance_valid(_solo_arena):
+		return
+	_solo_arena = SOLO_ARENA_SCRIPT.new()
+	add_child(_solo_arena)
+	if entity_container:
+		move_child(_solo_arena, entity_container.get_index())
+	if world_generation and world_generation.tilemap_layer:
+		_solo_arena.global_position = world_generation.tilemap_layer.map_to_local(SoloArena.CENTER_TILE)
+	else:
+		_solo_arena.global_position = Vector2(32.0, 38432.0)
+
+
+func is_pos_in_solo_arena(world_pos: Vector2) -> bool:
+	return is_instance_valid(_solo_arena) and _solo_arena.is_pos_in_arena(world_pos)
+
+
+func get_solo_scoreboard() -> Dictionary:
+	var bot_on := is_instance_valid(_solo_arena) and _solo_arena.has_practice_bot()
+	return {
+		"lives": _solo_lives.duplicate(),
+		"names": _solo_names.duplicate(),
+		"winner": _solo_winner,
+		"bot_active": bot_on,
+		"bot_lives": _solo_arena.get_bot_lives() if bot_on else 0,
+	}
+
+
+func _set_solo_winner(wname: String) -> void:
+	_solo_winner = wname
+	GameState.solo_state_changed.emit()
+
+
+func _grant_solo_loadout() -> void:
+	# Lưu bản sao sạch toàn bộ túi đồ & chỉ số sinh tồn trước khi phát kho vũ khí Solo!
+	if _pre_solo_backup.is_empty():
+		_pre_solo_backup = {
+			"inventory": GameState.inventory.duplicate(true),
+			"equipped_gun": GameState.equipped_gun,
+			"gun_mags": GameState.gun_mags.duplicate(true),
+			"selected_slot": GameState.selected_slot,
+			"health": GameState.health,
+			"hunger": GameState.hunger,
+			"warmth": GameState.warmth,
+		}
+	GameState.inventory.clear()
+	GameState.gun_mags.clear()
+	# Trang bị đầy đủ Súng + Đạn + Búa Chiến + Kiếm + Giáo + Cung cho cả 2 đấu thủ!
+	for gid: String in ["pistol", "smg", "shotgun", "rifle", "sniper"]:
+		GameState.inventory[gid] = 1
+		GameState.gun_mags[gid] = int(GunDB.GUNS[gid]["mag"])
+	GameState.inventory["ammo_pistol"] = 240
+	GameState.inventory["ammo_shell"] = 96
+	GameState.inventory["ammo_rifle"] = 270
+	GameState.inventory["war_hammer"] = 1
+	GameState.inventory["iron_sword"] = 1
+	GameState.inventory["dino_spear"] = 1
+	GameState.inventory["spear"] = 1
+	GameState.inventory["bow"] = 1
+	GameState.inventory["arrow"] = 60
+	GameState.equipped_gun = "rifle"
+	var wh_slot := ItemDB.HOTBAR.find("war_hammer")
+	if wh_slot >= 0:
+		GameState.selected_slot = wh_slot
+	GameState.health = GameState.MAX_HEALTH
+	GameState.hunger = GameState.MAX_HUNGER
+	GameState.warmth = GameState.MAX_WARMTH
+	GameState.is_downed = false
+	GameState.is_dead = false
+	GameState.spawn_protect_timer = 2.0
+	GameState.inventory_changed.emit()
+	GameState.gun_changed.emit()
+	GameState.hotbar_changed.emit(GameState.selected_slot)
+	GameState.stats_changed.emit()
+
+
+func _restore_survival_loadout() -> void:
+	if _pre_solo_backup.is_empty():
+		return
+	GameState.inventory = (_pre_solo_backup["inventory"] as Dictionary).duplicate(true)
+	GameState.equipped_gun = String(_pre_solo_backup["equipped_gun"])
+	GameState.gun_mags = (_pre_solo_backup["gun_mags"] as Dictionary).duplicate(true)
+	GameState.selected_slot = int(_pre_solo_backup["selected_slot"])
+	GameState.health = maxf(25.0, float(_pre_solo_backup["health"]))
+	GameState.hunger = float(_pre_solo_backup["hunger"])
+	GameState.warmth = float(_pre_solo_backup["warmth"])
+	_pre_solo_backup.clear()
+	GameState.inventory_changed.emit()
+	GameState.gun_changed.emit()
+	GameState.hotbar_changed.emit(GameState.selected_slot)
+	GameState.stats_changed.emit()
+
+
+func enter_solo_arena() -> void:
+	if not is_instance_valid(local_player) or not is_instance_valid(_solo_arena):
+		return
+	if local_player.has_method("dismount"):
+		local_player.dismount()
+	_grant_solo_loadout()
+	GameState.in_solo_arena = true
+
+	var my_id := multiplayer.get_unique_id() if _is_online() else 1
+	var slot_idx := 0 if my_id == 1 else 1
+	local_player.global_position = _solo_arena.get_spawn_point(slot_idx)
+	if "velocity" in local_player:
+		local_player.velocity = Vector2.ZERO
+	if world_generation and world_generation.has_method("force_refresh_chunks"):
+		world_generation.force_refresh_chunks()
+
+	_solo_lives[my_id] = SoloArena.MAX_LIVES
+	_solo_names[my_id] = GameState.player_name
+	_solo_winner = ""
+	_solo_last_attacker = ""
+	_solo_arena.reset_covers()
+
+	if _is_online():
+		if _solo_arena.has_practice_bot():
+			_solo_arena.dismiss_practice_bot()
+		_rpc_to_ready_peers("_rpc_solo_join", [my_id, GameState.player_name])
+
+	EventBus.play_sfx.emit(ProceduralAudio.sfx_arena_horn(), 1.0, -4.0)
+	GameState.message_requested.emit("⚔ Đã vào Phòng Đấu Solo 1v1 (5 Mạng)! Dùng Súng (phím V đổi súng), Búa Chiến & núp sau Bao Cát / Trụ Đá!", Color("ffd166"))
+	GameState.solo_state_changed.emit()
+
+
+func exit_solo_arena() -> void:
+	if not GameState.in_solo_arena:
+		return
+	var my_id := multiplayer.get_unique_id() if _is_online() else 1
+	GameState.in_solo_arena = false
+	_solo_lives.erase(my_id)
+	_solo_names.erase(my_id)
+	_solo_winner = ""
+	if is_instance_valid(_solo_arena):
+		_solo_arena.dismiss_practice_bot()
+	_restore_survival_loadout()
+
+	if is_instance_valid(local_player) and world_generation and world_generation.tilemap_layer:
+		local_player.global_position = world_generation.tilemap_layer.map_to_local(Vector2i(0, 7))
+		if "velocity" in local_player:
+			local_player.velocity = Vector2.ZERO
+		if world_generation.has_method("force_refresh_chunks"):
+			world_generation.force_refresh_chunks()
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_solo_leave", [my_id])
+	GameState.message_requested.emit("⛩ Đã rời Phòng Đấu Solo về Làng Bồ Câu (túi đồ sinh tồn đã được giữ nguyên!).", Color("8ee88e"))
+	GameState.solo_state_changed.emit()
+
+
+func interact_solo_pedestal() -> void:
+	if not is_instance_valid(_solo_arena):
+		return
+	if _solo_lives.size() >= 2:
+		request_solo_rematch()
+	else:
+		_solo_arena.toggle_practice_bot()
+		if _solo_arena.has_practice_bot():
+			var my_id := multiplayer.get_unique_id() if _is_online() else 1
+			_solo_lives[my_id] = SoloArena.MAX_LIVES
+			_solo_winner = ""
+			_solo_arena.reset_covers()
+		GameState.solo_state_changed.emit()
+
+
+func request_solo_rematch() -> void:
+	if not is_instance_valid(_solo_arena):
+		return
+	_apply_solo_rematch()
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_solo_rematch", [])
+
+
+func _apply_solo_rematch() -> void:
+	_solo_winner = ""
+	_solo_last_attacker = ""
+	for pid in _solo_lives.keys():
+		_solo_lives[pid] = SoloArena.MAX_LIVES
+	if is_instance_valid(_solo_arena):
+		_solo_arena.reset_covers()
+		if _solo_arena.has_practice_bot():
+			_solo_arena.spawn_practice_bot()
+	if GameState.in_solo_arena and is_instance_valid(local_player):
+		var my_id := multiplayer.get_unique_id() if _is_online() else 1
+		_solo_lives[my_id] = SoloArena.MAX_LIVES
+		_solo_names[my_id] = GameState.player_name
+		local_player.global_position = _solo_arena.get_spawn_point(0 if my_id == 1 else 1)
+		GameState.health = GameState.MAX_HEALTH
+		GameState.spawn_protect_timer = 2.0
+		for gid: String in GunDB.GUNS.keys():
+			if GameState.count(gid) > 0:
+				GameState.gun_mags[gid] = int(GunDB.GUNS[gid]["mag"])
+		GameState.gun_changed.emit()
+		GameState.stats_changed.emit()
+		EventBus.play_sfx.emit(ProceduralAudio.sfx_arena_horn(), 1.0, -4.0)
+		GameState.message_requested.emit("⚔ BẮT ĐẦU VÁN SOLO MỚI — MỖI NGƯỜI 5 MẠNG (♥♥♥♥♥)!", Color("ffd166"))
+	GameState.solo_state_changed.emit()
+
+
+func pvp_damage_player(target: Node2D, dmg: float, weapon_label: String, from_pos: Vector2, knock_force: float = 120.0) -> void:
+	if not is_instance_valid(target) or not is_pos_in_solo_arena(target.global_position):
+		return
+	var away := (target.global_position - from_pos).normalized() if target.global_position.distance_to(from_pos) > 1.0 else Vector2.RIGHT
+	var impulse := away * knock_force
+	if not _is_online() or target.is_multiplayer_authority():
+		_apply_local_pvp_hit(dmg, GameState.player_name, weapon_label, impulse)
+		return
+	var peer_id := target.name.to_int()
+	if peer_id > 0:
+		if multiplayer.is_server():
+			rpc_id(peer_id, "_rpc_pvp_hit_player", dmg, GameState.player_name, weapon_label, impulse.x, impulse.y)
+		else:
+			rpc_id(1, "_rpc_relay_pvp_hit", peer_id, dmg, GameState.player_name, weapon_label, impulse.x, impulse.y)
+
+
+func _apply_local_pvp_hit(dmg: float, attacker_name: String, weapon_label: String, impulse: Vector2) -> void:
+	if not GameState.in_solo_arena or GameState.spawn_protect_timer > 0.0:
+		return
+	_solo_last_attacker = attacker_name
+	_solo_last_weapon = weapon_label
+	if is_instance_valid(local_player) and local_player.has_method("apply_pvp_knockback"):
+		local_player.apply_pvp_knockback(impulse)
+	GameState.hurt(dmg, "Trúng %s của %s!" % [weapon_label, attacker_name])
+
+
+func _on_local_solo_ko() -> void:
+	if not GameState.in_solo_arena or not is_instance_valid(_solo_arena):
+		return
+	if not is_instance_valid(local_player) or not is_pos_in_solo_arena(local_player.global_position):
+		return
+	var my_id := multiplayer.get_unique_id() if _is_online() else 1
+	var left := maxi(0, int(_solo_lives.get(my_id, SoloArena.MAX_LIVES)) - 1)
+	_solo_lives[my_id] = left
+	var killer := _solo_last_attacker if _solo_last_attacker != "" else "Đối thủ"
+	var wlbl := _solo_last_weapon if _solo_last_weapon != "" else "Vũ khí"
+
+	# Hồi sinh ở góc xa đối thủ nhất (sau bao cát an toàn!)
+	var enemy_pos := _solo_arena.global_position
+	for p in get_tree().get_nodes_in_group("player"):
+		if p != local_player and is_instance_valid(p) and is_pos_in_solo_arena(p.global_position):
+			enemy_pos = p.global_position
+			break
+	if is_instance_valid(local_player):
+		local_player.global_position = _solo_arena.pick_respawn_corner(enemy_pos)
+		if "velocity" in local_player:
+			local_player.velocity = Vector2.ZERO
+	for gid: String in GunDB.GUNS.keys():
+		if GameState.count(gid) > 0:
+			GameState.gun_mags[gid] = int(GunDB.GUNS[gid]["mag"])
+	GameState.gun_changed.emit()
+
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_solo_ko", [my_id, left, killer, wlbl])
+	_handle_solo_ko_ui(my_id, left, killer, wlbl)
+
+
+func _handle_solo_ko_ui(victim_id: int, lives_left: int, killer_name: String, weapon_label: String) -> void:
+	_solo_lives[victim_id] = lives_left
+	var vname := String(_solo_names.get(victim_id, "Đấu thủ"))
+	EventBus.play_sfx.emit(ProceduralAudio.sfx_arena_horn(), 1.12 if lives_left > 0 else 0.92, -3.5)
+	if lives_left <= 0:
+		_solo_winner = killer_name
+		GameState.message_requested.emit("🏆 %s CHIẾN THẮNG SOLO 1v1! (%s đã hết 5 mạng) — Bấm F5 hoặc Đấu lại!" % [killer_name, vname], Color("ffd166"))
+	else:
+		GameState.message_requested.emit("⚔ %s hạ gục %s bằng %s! (%s còn %d ♥)" % [killer_name, vname, weapon_label, vname, lives_left], Color("ff8c42"))
+	GameState.solo_state_changed.emit()
+
+
+func broadcast_solo_cover_damage(cover_id: int, dmg: float) -> void:
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_solo_cover_damage", [cover_id, dmg])
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_solo_join(peer_id: int, p_name: String) -> void:
+	_solo_lives[peer_id] = SoloArena.MAX_LIVES
+	_solo_names[peer_id] = p_name
+	_solo_winner = ""
+	if is_instance_valid(_solo_arena) and _solo_arena.has_practice_bot():
+		_solo_arena.dismiss_practice_bot()
+	if not GameState.in_solo_arena:
+		GameState.message_requested.emit("⚔ %s đang chờ bạn ở Phòng Đấu Solo 1v1 (5 Mạng)! Bấm G hoặc tới Cổng Solo ở Làng Bồ Câu!" % p_name, Color("ffd166"))
+	else:
+		var my_id := multiplayer.get_unique_id() if _is_online() else 1
+		_solo_lives[my_id] = SoloArena.MAX_LIVES
+		_solo_names[my_id] = GameState.player_name
+		GameState.message_requested.emit("⚔ %s đã vào Phòng Solo! Trận 1v1 (5 Mạng ♥♥♥♥♥) bắt đầu!" % p_name, Color("ffd166"))
+		EventBus.play_sfx.emit(ProceduralAudio.sfx_arena_horn(), 1.0, -4.0)
+	_relay_to_other_peers("_rpc_solo_join", [peer_id, p_name])
+	GameState.solo_state_changed.emit()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_solo_leave(peer_id: int) -> void:
+	_solo_lives.erase(peer_id)
+	_solo_names.erase(peer_id)
+	_relay_to_other_peers("_rpc_solo_leave", [peer_id])
+	GameState.solo_state_changed.emit()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_relay_pvp_hit(target_peer: int, dmg: float, attacker_name: String, weapon_label: String, ix: float, iy: float) -> void:
+	if not _is_online() or not multiplayer.is_server():
+		return
+	if target_peer == 1:
+		_apply_local_pvp_hit(dmg, attacker_name, weapon_label, Vector2(ix, iy))
+	elif target_peer > 1:
+		rpc_id(target_peer, "_rpc_pvp_hit_player", dmg, attacker_name, weapon_label, ix, iy)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_pvp_hit_player(dmg: float, attacker_name: String, weapon_label: String, ix: float, iy: float) -> void:
+	_apply_local_pvp_hit(dmg, attacker_name, weapon_label, Vector2(ix, iy))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_solo_ko(victim_id: int, lives_left: int, killer_name: String, weapon_label: String) -> void:
+	_handle_solo_ko_ui(victim_id, lives_left, killer_name, weapon_label)
+	_relay_to_other_peers("_rpc_solo_ko", [victim_id, lives_left, killer_name, weapon_label])
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_solo_rematch() -> void:
+	_apply_solo_rematch()
+	_relay_to_other_peers("_rpc_solo_rematch", [])
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_solo_cover_damage(cover_id: int, dmg: float) -> void:
+	if is_instance_valid(_solo_arena):
+		_solo_arena.damage_cover(cover_id, dmg, false)
+	_relay_to_other_peers("_rpc_solo_cover_damage", [cover_id, dmg])
 
 
 func _on_phase_changed(is_night: bool) -> void:
@@ -919,16 +1327,18 @@ func _on_phase_changed(is_night: bool) -> void:
 				spawn_boss_rex()
 	else:
 		EventBus.play_music.emit(ProceduralAudio.music_day(), 1.8)
-		for e in get_tree().get_nodes_in_group("enemy"):
-			if is_instance_valid(e):
-				e.despawn_at_dawn()
+		# LAN: chỉ Host quyết định lúc quái tan; Client theo snapshot của Host (tránh đồng hồ lệch làm quái biến mất sớm)
+		if (not _is_online()) or multiplayer.is_server():
+			for e in get_tree().get_nodes_in_group("enemy"):
+				if is_instance_valid(e):
+					e.despawn_at_dawn()
 		GameState.message_requested.emit("Bình minh ngày %d. Bóng đêm tan biến." % TimeManager.day, Color("ffd166"))
 
 
 # --- Lưu / nạp ---------------------------------------------------------------
 
 func save_game() -> bool:
-	if not GameState.active or GameState.is_dead or GameState.has_won:
+	if not GameState.active or GameState.is_dead or GameState.has_won or GameState.in_solo_arena:
 		return false
 	if not is_instance_valid(local_player):
 		return false
@@ -1013,6 +1423,7 @@ func save_game() -> bool:
 		"health": GameState.health,
 		"hunger": GameState.hunger,
 		"warmth": GameState.warmth,
+		"well_fed_timer": GameState.well_fed_timer,
 		"inventory": GameState.inventory,
 		"equipped_gun": GameState.equipped_gun,
 		"gun_mags": GameState.gun_mags,
@@ -1055,6 +1466,7 @@ func _load_from_disk() -> void:
 	GameState.health = float(data.get("health", GameState.MAX_HEALTH))
 	GameState.hunger = float(data.get("hunger", 80.0))
 	GameState.warmth = float(data.get("warmth", GameState.MAX_WARMTH))
+	GameState.well_fed_timer = float(data.get("well_fed_timer", 0.0))
 	GameState.nights_survived = int(data.get("nights_survived", 0))
 	GameState.bosses_slain = int(data.get("bosses_slain", 0))
 	GameState.ruins_opened = int(data.get("ruins_opened", 0))
@@ -1226,6 +1638,12 @@ func _spawn_initial_players() -> void:
 	GameState.start_new_run()
 	GameState.active = false          # chờ người chơi bấm "Bắt đầu" ở màn mở đầu
 	TimeManager.active = false
+	# LAN: Host không chờ màn mở đầu nữa -> 2 máy cùng chạy đồng hồ/ngày đêm ngay từ khung hình đầu
+	if _has_net_peer() and multiplayer.is_server():
+		if _hud and _hud.has_method("skip_intro"):
+			_hud.call("skip_intro")
+		GameState.active = true
+		TimeManager.active = true
 
 
 ## Host đóng phòng: MultiplayerSpawner giải phóng luôn node người chơi của client,
@@ -1300,6 +1718,7 @@ func _spawn_player(peer_id: int) -> void:
 			GameState.shirt_color.to_html(false),
 			GameState.pants_color.to_html(false),
 			GameState.player_name,
+			GameState.character_id,
 		]
 	# Lưu ý: không bắn snapshot ngay tại peer_connected vì Client lúc đó thường chưa load xong World.tscn;
 	# snapshot sẽ được gửi ngay khi Client báo _rpc_client_world_ready().
@@ -1350,11 +1769,18 @@ func _send_world_snapshot_to_peer(peer_id: int) -> void:
 		var arr: Array = _peer_appearances[pid]
 		if arr.size() >= 3:
 			var pname := String(arr[3]) if arr.size() >= 4 else "Người chơi"
-			rpc_id(peer_id, "_rpc_set_player_appearance", int(pid), String(arr[0]), String(arr[1]), String(arr[2]), pname)
+			var pcid := String(arr[4]) if arr.size() >= 5 else ""
+			rpc_id(peer_id, "_rpc_set_player_appearance", int(pid), String(arr[0]), String(arr[1]), String(arr[2]), pname, pcid)
 	for pid in _peer_held.keys():
 		rpc_id(peer_id, "_rpc_set_player_held", int(pid), String(_peer_held[pid]))
 	for pid in _peer_aim.keys():
 		rpc_id(peer_id, "_rpc_set_player_aim", int(pid), float(_peer_aim[pid]))
+	for pid in _peer_riding.keys():
+		if bool(_peer_riding[pid]):
+			rpc_id(peer_id, "_rpc_player_fx", int(pid), "ride", [true])
+	for pid in _peer_downed.keys():
+		if bool(_peer_downed[pid]):
+			rpc_id(peer_id, "_rpc_set_player_downed", int(pid), true)
 	for node in _structures:
 		if not is_instance_valid(node):
 			continue
@@ -1422,11 +1848,14 @@ func _rpc_ensure_player(peer_id: int, wx: float, wy: float) -> void:
 		var arr: Array = _peer_appearances[peer_id]
 		if arr.size() >= 3:
 			var pname := String(arr[3]) if arr.size() >= 4 else ""
-			existing.apply_appearance(Color(String(arr[0])), Color(String(arr[1])), Color(String(arr[2])), pname)
+			var pcid := String(arr[4]) if arr.size() >= 5 else ""
+			existing.apply_appearance(Color(String(arr[0])), Color(String(arr[1])), Color(String(arr[2])), pname, pcid)
 	if _peer_held.has(peer_id) and existing.has_method("set_remote_held"):
 		existing.set_remote_held(String(_peer_held[peer_id]))
 	if _peer_aim.has(peer_id) and existing.has_method("set_remote_aim"):
 		existing.set_remote_aim(float(_peer_aim[peer_id]))
+	if _peer_downed.has(peer_id) and bool(_peer_downed[peer_id]) and existing.has_method("set_downed"):
+		existing.set_downed(true)
 
 
 func _despawn_player(peer_id: int) -> void:
@@ -1435,6 +1864,7 @@ func _despawn_player(peer_id: int) -> void:
 	_ready_peers.erase(peer_id)
 	_peer_held.erase(peer_id)
 	_peer_aim.erase(peer_id)
+	_peer_downed.erase(peer_id)
 	if is_instance_valid(local_player):
 		var hsync := local_player.get_node_or_null("MultiplayerSynchronizer") as MultiplayerSynchronizer
 		if hsync:
@@ -1475,7 +1905,7 @@ func spawn_pickup(item_id: String, amount: int, world_pos: Vector2, net_id: Stri
 			_pickups_by_id.erase(pid)
 	)
 	if broadcast and _is_online():
-		_rpc_to_ready_peers("_rpc_spawn_pickup", [pid, item_id, amount, world_pos.x, world_pos.y])
+		_rpc_to_ready_peers("_rpc_spawn_pickup", [pid, item_id, amount, world_pos.x, world_pos.y, drop_delay, toss_vec.x, toss_vec.y])
 	return p
 
 
@@ -1499,11 +1929,11 @@ func drop_player_item(item_id: String, qty: int = 1) -> bool:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_spawn_pickup(pid: String, item_id: String, amount: int, wx: float, wy: float) -> void:
+func _rpc_spawn_pickup(pid: String, item_id: String, amount: int, wx: float, wy: float, drop_delay: float = 0.0, tvx: float = 0.0, tvy: float = 0.0) -> void:
 	if _pickups_by_id.has(pid) and is_instance_valid(_pickups_by_id[pid]):
 		return
-	spawn_pickup(item_id, amount, Vector2(wx, wy), pid, false)
-	_relay_to_other_peers("_rpc_spawn_pickup", [pid, item_id, amount, wx, wy])
+	spawn_pickup(item_id, amount, Vector2(wx, wy), pid, false, drop_delay, Vector2(tvx, tvy))
+	_relay_to_other_peers("_rpc_spawn_pickup", [pid, item_id, amount, wx, wy, drop_delay, tvx, tvy])
 
 
 func notify_pickup_collected(pid: String) -> void:
@@ -1653,6 +2083,16 @@ func _update_shelter() -> void:
 func try_interact_at_mouse(player: Node2D) -> bool:
 	if not is_instance_valid(player):
 		return false
+	# Bấm chuột phải lên đồng đội đang gục -> cứu dậy ngay!
+	var mpos := get_global_mouse_position()
+	for p_node in get_tree().get_nodes_in_group("player"):
+		if p_node == player or not is_instance_valid(p_node) or not (p_node is Node2D):
+			continue
+		if bool(p_node.get("is_downed")):
+			var pn := p_node as Node2D
+			if pn.global_position.distance_to(mpos) <= 52.0 and pn.global_position.distance_to(player.global_position) <= 96.0:
+				request_revive_player(pn)
+				return true
 	var tilemap: TileMapLayer = world_generation.tilemap_layer
 	var target: Vector2i = tilemap.local_to_map(get_global_mouse_position())
 	var player_tile: Vector2i = tilemap.local_to_map(player.global_position)
@@ -2038,6 +2478,20 @@ func _apply_remote_weather(p_rain: bool) -> void:
 		GameState.message_requested.emit("Cơn mưa đã tạnh.", Color("ffd166"))
 
 
+func notify_resource_hit(tile: Vector2i, hits: int, from_pos: Vector2) -> void:
+	if not _is_online():
+		return
+	_rpc_to_ready_peers("_rpc_resource_hit", [tile.x, tile.y, hits, from_pos.x, from_pos.y])
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _rpc_resource_hit(tx: int, ty: int, hits: int, fx: float, fy: float) -> void:
+	var n = world_generation.tile_nodes.get(Vector2i(tx, ty))
+	if is_instance_valid(n) and n.has_method("apply_hit_remote"):
+		n.apply_hit_remote(hits, Vector2(fx, fy))
+	_relay_to_other_peers("_rpc_resource_hit", [tx, ty, hits, fx, fy])
+
+
 @rpc("authority", "call_remote", "reliable")
 func _apply_depletion(tile: Vector2i) -> void:
 	world_generation.mark_depleted(tile, true)
@@ -2291,6 +2745,9 @@ func _rpc_sync_mobs(enemies_arr: Array) -> void:
 			continue
 		seen_e[ename] = true
 		var node := _enemies.get_node_or_null(ename)
+		if node != null and node.has_method("is_dead") and node.is_dead():
+			node.name = ename + "_fading"
+			node = null
 		if node == null:
 			var kind := String(row[1])
 			if kind == "boss":
@@ -2422,19 +2879,20 @@ func broadcast_my_appearance() -> void:
 	var s := GameState.shirt_color.to_html(false)
 	var p := GameState.pants_color.to_html(false)
 	var pn := GameState.player_name
+	var cid := GameState.character_id
 	var my_id := multiplayer.get_unique_id() if _is_online() else 1
-	_peer_appearances[my_id] = [h, s, p, pn]
+	_peer_appearances[my_id] = [h, s, p, pn, cid]
 	if _is_online():
-		_rpc_to_ready_peers("_rpc_set_player_appearance", [my_id, h, s, p, pn])
+		_rpc_to_ready_peers("_rpc_set_player_appearance", [my_id, h, s, p, pn, cid])
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_set_player_appearance(peer_id: int, hair_hex: String, shirt_hex: String, pants_hex: String, p_name: String = "") -> void:
-	_peer_appearances[peer_id] = [hair_hex, shirt_hex, pants_hex, p_name]
+func _rpc_set_player_appearance(peer_id: int, hair_hex: String, shirt_hex: String, pants_hex: String, p_name: String = "", char_id: String = "") -> void:
+	_peer_appearances[peer_id] = [hair_hex, shirt_hex, pants_hex, p_name, char_id]
 	var p_node := entity_container.get_node_or_null(str(peer_id))
 	if is_instance_valid(p_node) and p_node.has_method("apply_appearance"):
-		p_node.apply_appearance(Color(hair_hex), Color(shirt_hex), Color(pants_hex), p_name)
-	_relay_to_other_peers("_rpc_set_player_appearance", [peer_id, hair_hex, shirt_hex, pants_hex, p_name])
+		p_node.apply_appearance(Color(hair_hex), Color(shirt_hex), Color(pants_hex), p_name, char_id)
+	_relay_to_other_peers("_rpc_set_player_appearance", [peer_id, hair_hex, shirt_hex, pants_hex, p_name, char_id])
 
 
 ## Người chơi báo món đang cầm trên tay (súng / rìu / kiếm / cung / đuốc...)
@@ -2475,41 +2933,190 @@ func _rpc_set_player_aim(peer_id: int, ang: float) -> void:
 	_relay_to_other_peers("_rpc_set_player_aim", [peer_id, ang])
 
 
+var _peer_riding := {}
+
+
+func broadcast_player_fx(kind: String, data: Array) -> void:
+	if not _is_online():
+		return
+	var my_id := multiplayer.get_unique_id()
+	if kind == "ride":
+		_peer_riding[my_id] = bool(data[0])
+	_rpc_to_ready_peers("_rpc_player_fx", [my_id, kind, data])
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_player_fx(peer_id: int, kind: String, data: Array) -> void:
+	if kind == "ride":
+		_peer_riding[peer_id] = bool(data[0])
+	var p_node := entity_container.get_node_or_null(str(peer_id))
+	if is_instance_valid(p_node) and p_node.has_method("play_remote_fx"):
+		p_node.play_remote_fx(kind, data)
+	_relay_to_other_peers("_rpc_player_fx", [peer_id, kind, data])
+
+
 func broadcast_downed_state(down: bool) -> void:
 	if not _is_online():
 		return
-	_rpc_to_ready_peers("_rpc_set_player_downed", [multiplayer.get_unique_id(), down])
+	var my_id := multiplayer.get_unique_id()
+	_peer_downed[my_id] = down
+	_rpc_to_ready_peers("_rpc_set_player_downed", [my_id, down])
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_set_player_downed(peer_id: int, down: bool) -> void:
+	_peer_downed[peer_id] = down
 	var p_node := entity_container.get_node_or_null(str(peer_id))
 	if is_instance_valid(p_node) and p_node.has_method("set_downed"):
 		p_node.set_downed(down)
 	if down:
 		var pname := String(p_node.get("display_name")) if is_instance_valid(p_node) else "Đồng đội"
-		GameState.message_requested.emit("%s đã gục! Chạy lại chấm đỏ trên bản đồ bấm E để cứu!" % pname, Color("ff6b6b"))
+		GameState.message_requested.emit("🆘 %s đã gục! Chạy lại chấm đỏ trên bản đồ bấm E để cứu!" % pname, Color("ff6b6b"))
+		EventBus.play_sfx.emit(ProceduralAudio.sfx_sos_ping(), 1.0, -4.0)
 	_relay_to_other_peers("_rpc_set_player_downed", [peer_id, down])
 
 
 func request_revive_player(target: Node2D) -> void:
 	if not is_instance_valid(target):
 		return
-	if target.has_method("set_downed"):
-		target.set_downed(false)
 	var rescuer := GameState.player_name
 	if target == local_player:
-		GameState.revive_self(45.0, rescuer)
+		if target.has_method("on_respawned"):
+			target.call("on_respawned")
+		else:
+			target.set_downed(false)
+		GameState.revive_self(55.0, rescuer)
+		VFX.spawn_revive_fx(entity_container, target.global_position)
+		EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_revive(), target.global_position, 1.0, -2.0)
 		return
 	var peer_id := target.name.to_int()
+	_peer_downed[peer_id] = false
+	if target.has_method("on_respawned"):
+		target.call("on_respawned")
+	elif target.has_method("set_downed"):
+		target.set_downed(false)
+	VFX.spawn_revive_fx(entity_container, target.global_position)
+	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_revive(), target.global_position, 1.0, -2.0)
+	GameState.message_requested.emit("✚ Bạn đã cứu %s dậy!" % String(target.get("display_name")), Color("8ee88e"))
 	if _is_online() and peer_id > 0:
-		rpc_id(peer_id, "_rpc_revive_self", rescuer)
-	GameState.message_requested.emit("Bạn đã cứu %s dậy!" % String(target.get("display_name")), Color("8ee88e"))
+		_rpc_to_ready_peers("_rpc_revive_peer", [peer_id, rescuer])
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_revive_peer(target_peer_id: int, rescuer_name: String) -> void:
+	_peer_downed[target_peer_id] = false
+	var p_node := entity_container.get_node_or_null(str(target_peer_id)) as Node2D
+	if is_instance_valid(p_node):
+		if p_node.has_method("on_respawned"):
+			p_node.call("on_respawned")
+		elif p_node.has_method("set_downed"):
+			p_node.set_downed(false)
+		VFX.spawn_revive_fx(entity_container, p_node.global_position)
+		EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_revive(), p_node.global_position, 1.0, -2.0)
+	if multiplayer.is_server():
+		_relay_to_other_peers("_rpc_revive_peer", [target_peer_id, rescuer_name])
+	if _is_online() and target_peer_id == multiplayer.get_unique_id():
+		GameState.revive_self(55.0, rescuer_name)
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_revive_self(rescuer_name: String) -> void:
-	GameState.revive_self(45.0, rescuer_name)
+	GameState.revive_self(55.0, rescuer_name)
+
+
+## Gửi tín hiệu cầu cứu SOS kèm tên vùng đất cho mọi đồng đội trong phòng LAN
+func broadcast_sos_ping() -> void:
+	if not is_instance_valid(local_player):
+		return
+	var zid := ZoneDB.zone_at_world_pos(local_player.global_position)
+	var zname := ZoneDB.zone_name(zid)
+	var sender := GameState.player_name
+	var msg := "🆘 Đang gục tại %s! Chạy tới hoặc bấm G dịch chuyển cứu với!" % zname
+	GameState.chat_received.emit(sender, msg)
+	VFX.spawn_hit_ring(entity_container, local_player.global_position + Vector2(0, -6), Color("ff6b6b"), 46.0)
+	EventBus.play_sfx.emit(ProceduralAudio.sfx_sos_ping(), 1.0, -2.0)
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_sos_ping", [multiplayer.get_unique_id(), sender, zname])
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_sos_ping(peer_id: int, sender_name: String, zone_title: String) -> void:
+	var msg := "🆘 Đang gục tại %s! Chạy tới hoặc bấm G dịch chuyển cứu với!" % zone_title
+	GameState.chat_received.emit(sender_name, msg)
+	GameState.message_requested.emit("🆘 %s gọi cứu trợ tại %s!" % [sender_name, zone_title], Color("ff6b6b"))
+	EventBus.play_sfx.emit(ProceduralAudio.sfx_sos_ping(), 1.0, -2.0)
+	var p_node := entity_container.get_node_or_null(str(peer_id)) as Node2D
+	if is_instance_valid(p_node):
+		VFX.spawn_hit_ring(entity_container, p_node.global_position + Vector2(0, -6), Color("ff6b6b"), 48.0)
+	_relay_to_other_peers("_rpc_sos_ping", [peer_id, sender_name, zone_title])
+
+
+## Tự hồi sinh tại Giường ngủ (nếu đã dựng) hoặc Đài Phun Nước Làng Bồ Câu khi không ai cứu
+func respawn_local_player() -> void:
+	if not is_instance_valid(local_player):
+		return
+	var dest := Vector2.ZERO
+	var spawned_at_bed := false
+	var beds := get_tree().get_nodes_in_group("bed")
+	if not beds.is_empty():
+		var best_bed: Node2D = null
+		var best_d := INF
+		for b in beds:
+			if is_instance_valid(b) and b is Node2D:
+				var d := (b as Node2D).global_position.distance_squared_to(local_player.global_position)
+				if d < best_d:
+					best_d = d
+					best_bed = b as Node2D
+		if best_bed != null:
+			dest = best_bed.global_position + Vector2(0, 20)
+			spawned_at_bed = true
+	if not spawned_at_bed:
+		var sp_tile := ZoneDB.spawn_tile_for("pigeon_village")
+		dest = Vector2(sp_tile.x * 64.0 + 32.0, sp_tile.y * 64.0 + 32.0)
+		if world_generation and world_generation.tilemap_layer:
+			dest = world_generation.tilemap_layer.map_to_local(sp_tile)
+		var pid_off := multiplayer.get_unique_id() if _is_online() else 1
+		if pid_off != 1:
+			dest += Vector2(36.0 * float((pid_off % 3) - 1), 14.0)
+
+	local_player.global_position = dest
+	GameState.in_cold_biome = (ZoneDB.zone_at_world_pos(dest) == "ice_age_map")
+	if _snow:
+		_snow.emitting = GameState.in_cold_biome and GameState.active
+	if world_generation and world_generation.has_method("force_refresh_chunks"):
+		world_generation.force_refresh_chunks()
+	var cam := local_player.get_node_or_null("Camera2D") as Camera2D
+	if cam:
+		cam.reset_smoothing()
+
+	GameState.respawn_at_safe_point()
+	if local_player.has_method("on_respawned"):
+		local_player.call("on_respawned")
+	VFX.spawn_revive_fx(entity_container, dest)
+	EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_revive(), dest, 1.0, -2.0)
+	var where_txt := "Giường ngủ" if spawned_at_bed else "Làng Bồ Câu"
+	GameState.message_requested.emit("✚ Đã hồi sinh tại %s! (+75 máu · 3s bảo vệ)" % where_txt, Color("8ee88e"))
+
+	var my_id := multiplayer.get_unique_id() if _is_online() else 1
+	_peer_downed[my_id] = false
+	if _is_online():
+		_rpc_to_ready_peers("_rpc_player_respawned", [my_id, dest.x, dest.y])
+	else:
+		save_game()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_player_respawned(peer_id: int, wx: float, wy: float) -> void:
+	_peer_downed[peer_id] = false
+	var p_node := entity_container.get_node_or_null(str(peer_id)) as Node2D
+	if is_instance_valid(p_node):
+		p_node.global_position = Vector2(wx, wy)
+		if p_node.has_method("on_respawned"):
+			p_node.call("on_respawned")
+		elif p_node.has_method("set_downed"):
+			p_node.set_downed(false)
+		VFX.spawn_revive_fx(entity_container, Vector2(wx, wy))
+	_relay_to_other_peers("_rpc_player_respawned", [peer_id, wx, wy])
 
 
 func send_chat_message(text: String) -> void:
@@ -2540,6 +3147,9 @@ func sync_world_to_client(p_seed: int) -> void:
 		world_generation.setup_world_data(p_seed, my_player)
 		if not GameState.active and _hud and _hud.has_method("skip_intro"):
 			_hud.call("skip_intro")
+		if is_instance_valid(local_player) and local_player.has_method("_refresh_tool_visibility"):
+			local_player.set("_last_held_sent", "__resync__")
+			local_player.call("_refresh_tool_visibility")
 		GameState.active = true
 		TimeManager.active = true
 		broadcast_my_appearance()
@@ -2548,7 +3158,8 @@ func sync_world_to_client(p_seed: int) -> void:
 			var pn := entity_container.get_node_or_null(str(pid))
 			if is_instance_valid(pn) and pn.has_method("apply_appearance") and arr.size() >= 3:
 				var pname := String(arr[3]) if arr.size() >= 4 else ""
-				pn.apply_appearance(Color(String(arr[0])), Color(String(arr[1])), Color(String(arr[2])), pname)
+				var pcid := String(arr[4]) if arr.size() >= 5 else ""
+				pn.apply_appearance(Color(String(arr[0])), Color(String(arr[1])), Color(String(arr[2])), pname, pcid)
 	else:
 		await get_tree().create_timer(0.1).timeout
 		if is_inside_tree():

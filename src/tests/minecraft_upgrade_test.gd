@@ -30,6 +30,14 @@ func _ready() -> void:
 	get_tree().quit(0 if _failed == 0 else 1)
 
 
+var _sync_seq := 0
+func _sync_mobs_rpc(enemies: Array, animals: Array) -> void:
+	# API mới: ma/quái đi riêng _rpc_sync_mobs, thú rừng chia lô qua _rpc_sync_animals.
+	_world._rpc_sync_mobs(enemies)
+	_sync_seq += 1
+	_world._rpc_sync_animals(_sync_seq, 0, 1, animals)
+
+
 func _check(cond: bool, label: String, detail: String = "") -> void:
 	if cond:
 		_passed += 1
@@ -324,11 +332,11 @@ func _test_mounts_boss_and_ruins() -> void:
 	_check(net_chest != null and int(net_chest.get("items").get("iron_bar", 0)) == 5, "LAN RPC đồng bộ vật phẩm trong Rương chung thành công")
 	_world._rpc_break_structure(chest_net_tile.x, chest_net_tile.y)
 
-	_world._rpc_sync_mobs([["NetRexTest", "boss", 140.0, -140.0, 120.0, true]], [["NetDinoTest", "parasaur", 160.0, -140.0, 1, false, false]])
+	_sync_mobs_rpc([["NetRexTest", "boss", 140.0, -140.0, 120.0, true]], [["NetDinoTest", "parasaur", 160.0, -140.0, 1, false, false]])
 	var synced_rex: Node = _world._enemies.get_node_or_null("NetRexTest")
 	var synced_dino: Node = _world.entity_container.get_node_or_null("NetDinoTest")
 	_check(synced_rex != null and synced_dino != null, "LAN RPC đồng bộ Boss T-Rex & Khủng long từ Host sang Client")
-	_world._rpc_sync_mobs([], [])
+	_sync_mobs_rpc([], [])
 
 	var mp_menu := (load("res://scenes/MultiplayerMenu.tscn") as PackedScene).instantiate()
 	add_child(mp_menu)
@@ -379,6 +387,7 @@ func _test_mounts_boss_and_ruins() -> void:
 	GameState.add_item("wool", 2)
 	GameState.add_item("wood", 3)
 	_check(GameState.craft("iron_armor"), "Chế tạo được Giáp Sắt")
+	GameState.spawn_protect_timer = 0.0
 	GameState.health = 100.0
 	GameState.hurt(20.0, "test_armor")
 	_check(absf(GameState.health - 88.0) < 0.2, "Giáp Sắt giảm đúng 40% sát thương (20 -> 12)", "hp=%.1f" % GameState.health)
@@ -479,10 +488,10 @@ func _test_mounts_boss_and_ruins() -> void:
 	_check(GameState.count("fish") == fish0 + 1, "Bắt Cá Chép Koi dưới hồ nhận +1 Cá tươi")
 
 	# Dơi Hang Đá Map Mỏ & đồng bộ LAN
-	_world._rpc_sync_mobs([["NetBatTest", "cave_bat", 100.0, -100.0, 14.0, false]], [])
+	_sync_mobs_rpc([["NetBatTest", "cave_bat", 100.0, -100.0, 14.0, false]], [])
 	var synced_bat: Node = _world._enemies.get_node_or_null("NetBatTest")
 	_check(synced_bat != null and synced_bat.is_in_group("cave_bat"), "Sinh & đồng bộ LAN quái Dơi Hang Đá (CaveBat) thành công")
-	_world._rpc_sync_mobs([], [])
+	_sync_mobs_rpc([], [])
 
 	# 12. Đủ 14 bức tượng kỷ niệm tại Làng Bồ Câu (gồm 2 tượng mới: Bộ Ba Xe Wave Đỏ & Ngồi Ghế Nhựa Đỏ)
 	var statues := get_tree().get_nodes_in_group("statue")
@@ -525,7 +534,7 @@ func _test_mounts_boss_and_ruins() -> void:
 	mam.queue_free()
 
 	# Quái thú 2 Map mới (Cá Sấu & Gấu Bắc Cực) + đồng bộ LAN
-	_world._rpc_sync_mobs([
+	_sync_mobs_rpc([
 		["NetCrocTest", "crocodile", -19200.0, 19200.0, 40.0, false],
 		["NetBearTest", "polar_bear", 19200.0, 19200.0, 54.0, true],
 	], [])
@@ -533,7 +542,7 @@ func _test_mounts_boss_and_ruins() -> void:
 	var synced_bear: Node = _world._enemies.get_node_or_null("NetBearTest")
 	_check(synced_croc != null and synced_croc.is_in_group("crocodile") and ProceduralAudio.sfx_animal("crocodile").data.size() > 500, "Sinh & đồng bộ LAN Cá Sấu Đầm Lầy (Crocodile) thành công")
 	_check(synced_bear != null and synced_bear.is_in_group("polar_bear") and ProceduralAudio.sfx_animal("polar_bear").data.size() > 500, "Sinh & đồng bộ LAN Gấu Bắc Cực (PolarBear) thành công")
-	_world._rpc_sync_mobs([], [])
+	_sync_mobs_rpc([], [])
 
 	# Sinh vật nước mới: Cá Thòi Lòi, Hải Cẩu & Cá Voi Kỳ Lân Narwhal
 	var mskip := AquaticCreature.new()

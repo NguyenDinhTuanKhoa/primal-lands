@@ -122,6 +122,9 @@ func damage(amount: float) -> void:
 		return
 	hp = maxf(0.0, hp - amount)
 	_flash()
+	var _w := get_tree().get_first_node_in_group("world")
+	if _w and _w.has_method("sync_structure_state") and hp > 0.0:
+		_w.sync_structure_state(tile_pos, {"hp": hp})
 	if hp <= 0.0:
 		_break()
 

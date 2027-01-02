@@ -33,6 +33,7 @@ func _ready() -> void:
 	await _test_enemy_attacks_animal()
 	await _test_can_catch_wild()
 	await _test_save_load()
+	await _test_articulated_limbs_and_new_species()
 
 	print("\n--- ANIMAL: %d PASS / %d FAIL ---" % [_pass, _fail])
 	get_tree().quit(1 if _fail > 0 else 0)
@@ -435,6 +436,53 @@ func _test_save_load() -> void:
 			"%.1f" % r.produce_timer)
 
 	SaveGame.erase()
+	await _clear_animals()
+
+
+# --- 11. Khớp 2 xương (CreatureLimbs), 9 loài mới & âm thanh riêng từng loài ---
+
+func _test_articulated_limbs_and_new_species() -> void:
+	print("\n[11] Khớp 2 xương (CreatureLimbs), 9 loài mới & âm thanh riêng từng loài")
+	await _clear_animals()
+	GameState.low_spec = false
+
+	var new_species := ["lion", "wolf", "giraffe", "zebra", "rhino", "hippo", "camel", "kangaroo", "owl"]
+	var all_ok := true
+	var audio_ok := true
+	for sp: String in new_species:
+		var a := _spawn(Vector2(60, 0), sp)
+		await get_tree().process_frame
+		if not is_instance_valid(a) or a.get_node_or_null("LimbsBack") == null or a.get_node_or_null("LimbsFront") == null or a._sprite == null or a._sprite.texture == null:
+			all_ok = false
+		var wav := ProceduralAudio.sfx_animal(sp)
+		if wav == null or wav.data.size() < 2000:
+			audio_ok = false
+		a.queue_free()
+	await get_tree().process_frame
+	_check(all_ok, "Cả 9 loài mới (Sư tử, Sói, Hươu cao cổ, Ngựa vằn, Tê giác, Hà mã, Lạc đà, Kangaroo, Cú mèo) đều sinh đúng texture + LimbsBack/LimbsFront")
+	_check(audio_ok, "Cả 9 loài mới đều có âm thanh riêng (ProceduralAudio.sfx_animal) không rỗng")
+
+	var lion := _spawn(Vector2(80, 0), "lion")
+	await get_tree().process_frame
+	var lf := lion.get_node_or_null("LimbsFront") as CreatureLimbs
+	var lb := lion.get_node_or_null("LimbsBack") as CreatureLimbs
+	_check(lf != null and lb != null and lf.visible and lb.visible, "Sư tử bật hệ thống khớp 2 xương khi ở chế độ đầy đủ")
+	var ft0: Vector2 = lf._f_ft_n
+	lf.update_kinematics(0.25, Vector2(-60.0, 0.0), false, true)
+	_check(lf._f_ft_n.distance_to(ft0) > 1.0, "Khớp chân 2 xương cử động thật khi thú di chuyển", "d=%.1f" % lf._f_ft_n.distance_to(ft0))
+
+	GameState.set_low_spec(true)
+	await get_tree().process_frame
+	_check(not lf.visible and not lb.visible, "Chế độ máy yếu (F3) ẩn khớp 2 xương và dùng sheet nhẹ")
+	GameState.set_low_spec(false)
+	await get_tree().process_frame
+
+	var step_ok := true
+	for sk: String in ["hoof", "heavy", "paw", "hop", "wing"]:
+		var sw := ProceduralAudio.sfx_creature_step(sk)
+		if sw == null or sw.data.size() < 800:
+			step_ok = false
+	_check(step_ok, "Âm thanh bước chân / vó ngựa / vỗ cánh (sfx_creature_step) hoạt động đủ 5 loại")
 	await _clear_animals()
 
 

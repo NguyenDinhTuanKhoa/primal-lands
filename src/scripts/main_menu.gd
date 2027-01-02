@@ -2,6 +2,7 @@
 extends Control
 
 const RECOLOR_SHADER := preload("res://shaders/player_recolor.gdshader")
+const MENU_VISTA_SHADER := preload("res://shaders/menu_vista.gdshader")
 
 @onready var old_vbox: VBoxContainer = $VBoxContainer
 @onready var title_lbl: Label = $VBoxContainer/Title
@@ -20,7 +21,7 @@ var _vol_label: Label
 var _preview_mat: ShaderMaterial
 var _preview_atlas: AtlasTexture
 var _char_label: Label
-var _swatch_btns := {"hair": [], "shirt": [], "pants": []}
+var _name_label: Label
 
 
 func _ready() -> void:
@@ -35,109 +36,65 @@ func _ready() -> void:
 	_style_footer()
 
 
-func _card_style(border_col: Color = Color(1.0, 0.82, 0.40, 0.35), bg_col: Color = Color(0.06, 0.09, 0.13, 0.90)) -> StyleBoxFlat:
+func _card_style(border_col: Color = Color(1.0, 0.84, 0.45, 0.42), bg_col: Color = Color(0.05, 0.07, 0.11, 0.82)) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg_col
-	sb.set_corner_radius_all(12)
+	sb.set_corner_radius_all(14)
 	sb.set_border_width_all(2)
 	sb.border_color = border_col
 	sb.content_margin_left = 18
 	sb.content_margin_right = 18
 	sb.content_margin_top = 16
 	sb.content_margin_bottom = 16
-	sb.shadow_color = Color(0, 0, 0, 0.45)
-	sb.shadow_size = 10
-	sb.shadow_offset = Vector2(0, 4)
+	sb.shadow_color = Color(0, 0, 0, 0.58)
+	sb.shadow_size = 16
+	sb.shadow_offset = Vector2(0, 6)
 	return sb
 
 
 func _build_backdrop() -> void:
-	# Bầu trời rừng đêm hoàng hôn có chiều sâu (không còn đen sì trơn)
-	var grad := Gradient.new()
-	grad.colors = PackedColorArray([
-		Color(0.05, 0.09, 0.16, 1.0),
-		Color(0.09, 0.17, 0.22, 1.0),
-		Color(0.14, 0.26, 0.23, 1.0),
-		Color(0.19, 0.29, 0.18, 1.0),
-	])
-	grad.offsets = PackedFloat32Array([0.0, 0.42, 0.78, 1.0])
-	var gtex := GradientTexture2D.new()
-	gtex.gradient = grad
-	gtex.width = 64
-	gtex.height = 256
-	gtex.fill_from = Vector2(0.5, 0.0)
-	gtex.fill_to = Vector2(0.5, 1.0)
+	# Bức tranh cảnh đảo hoàng hôn HD-2D có shader sống động (mặt biển lấp lánh, tia nắng, lửa trại)
+	var vista := TextureRect.new()
+	vista.name = "VistaBackdrop"
+	if ResourceLoader.exists("res://assets/ui_menu_bg.png"):
+		vista.texture = load("res://assets/ui_menu_bg.png") as Texture2D
+	vista.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	vista.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	vista.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vista.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vmat := ShaderMaterial.new()
+	vmat.shader = MENU_VISTA_SHADER
+	vmat.set_shader_parameter("low_spec_mode", 1.0 if GameState.low_spec else 0.0)
+	vista.material = vmat
+	add_child(vista)
+	move_child(vista, 1)
 
-	var sky := TextureRect.new()
-	sky.name = "JungleSky"
-	sky.texture = gtex
-	sky.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	sky.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	sky.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(sky)
-	move_child(sky, 1)
+	# Dải mờ nhẹ ở đáy màn hình giúp dòng phím tắt luôn sắc nét
+	var footer_scrim := ColorRect.new()
+	footer_scrim.name = "FooterScrim"
+	footer_scrim.color = Color(0.03, 0.04, 0.06, 0.52)
+	footer_scrim.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	footer_scrim.offset_top = -38
+	footer_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vista.add_child(footer_scrim)
 
-	# Dải nền cỏ tối ở đáy màn hình (luôn neo chặt đáy ở mọi độ phân giải)
-	var ground_band := ColorRect.new()
-	ground_band.name = "GroundBand"
-	ground_band.color = Color(0.08, 0.15, 0.11, 0.92)
-	ground_band.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	ground_band.offset_top = -92
-	ground_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sky.add_child(ground_band)
-
-	var grass_line := ColorRect.new()
-	grass_line.color = Color(0.24, 0.44, 0.26, 0.85)
-	grass_line.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	grass_line.offset_bottom = 4
-	grass_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ground_band.add_child(grass_line)
-
-	# Cụm rừng & khủng long neo góc dưới TRÁI
-	var left_scene := HBoxContainer.new()
-	left_scene.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	left_scene.offset_left = 20
-	left_scene.offset_top = -175
-	left_scene.offset_right = 340
-	left_scene.offset_bottom = -28
-	left_scene.alignment = BoxContainer.ALIGNMENT_BEGIN
-	left_scene.add_theme_constant_override("separation", 6)
-	left_scene.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sky.add_child(left_scene)
-	_add_prop_rect(left_scene, "res://assets/giant_fern.png", Vector2(106, 132), false)
-	_add_prop_rect(left_scene, "res://assets/triceratops.png", Vector2(118, 96), true)
-
-	# Cụm tàn tích & T-Rex neo góc dưới PHẢI
-	var right_scene := HBoxContainer.new()
-	right_scene.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	right_scene.offset_left = -340
-	right_scene.offset_top = -182
-	right_scene.offset_right = -20
-	right_scene.offset_bottom = -28
-	right_scene.alignment = BoxContainer.ALIGNMENT_END
-	right_scene.add_theme_constant_override("separation", 8)
-	right_scene.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sky.add_child(right_scene)
-	_add_prop_rect(right_scene, "res://assets/ancient_chest.png", Vector2(82, 76), false)
-	_add_prop_rect(right_scene, "res://assets/boss_rex.png", Vector2(150, 128), false)
-
-	# Đom đóm bay nhẹ
+	# Đom đóm ánh vàng bay nhẹ trong chiều hoàng hôn
 	if not GameState.low_spec:
 		var flies := CPUParticles2D.new()
 		flies.name = "MenuFireflies"
-		flies.position = Vector2(640, 360)
-		flies.amount = 28
-		flies.lifetime = 4.5
+		flies.position = Vector2(640, 380)
+		flies.amount = 34
+		flies.lifetime = 5.0
 		flies.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
 		flies.emission_rect_extents = Vector2(640, 340)
-		flies.gravity = Vector2(0, -6)
+		flies.gravity = Vector2(4, -7)
 		flies.initial_velocity_min = 6.0
 		flies.initial_velocity_max = 18.0
 		flies.spread = 180.0
 		flies.scale_amount_min = 2.0
-		flies.scale_amount_max = 3.6
-		flies.color = Color(1.0, 0.90, 0.45, 0.62)
-		sky.add_child(flies)
+		flies.scale_amount_max = 3.8
+		flies.color = Color(1.0, 0.88, 0.45, 0.72)
+		vista.add_child(flies)
 
 
 func _add_prop_rect(parent: Control, path: String, min_sz: Vector2, flip_h: bool) -> void:
@@ -210,7 +167,7 @@ func _make_menu_card() -> PanelContainer:
 	card.name = "MenuCard"
 	card.custom_minimum_size = Vector2(360, 0)
 	card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	card.add_theme_stylebox_override("panel", _card_style(Color(1.0, 0.82, 0.40, 0.50), Color(0.06, 0.09, 0.13, 0.92)))
+	card.add_theme_stylebox_override("panel", _card_style(Color(1.0, 0.84, 0.45, 0.62), Color(0.05, 0.08, 0.12, 0.86)))
 
 	var box := VBoxContainer.new()
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -226,14 +183,17 @@ func _make_menu_card() -> PanelContainer:
 
 
 func _make_character_card() -> PanelContainer:
+	# Thẻ gọn: chỉ xem lại nhân vật đang chọn + nút mở màn hình chọn nhân vật.
+	# Việc chọn nhân vật diễn ra ở màn hình CHỌN NHÂN VẬT khi bắt đầu vào đảo.
 	var panel := PanelContainer.new()
 	panel.name = "CharacterPanel"
-	panel.custom_minimum_size = Vector2(320, 0)
+	panel.custom_minimum_size = Vector2(300, 0)
 	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	panel.add_theme_stylebox_override("panel", _card_style())
 
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 8)
+	box.add_theme_constant_override("separation", 10)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	panel.add_child(box)
 
 	var header := Label.new()
@@ -243,55 +203,9 @@ func _make_character_card() -> PanelContainer:
 	header.add_theme_color_override("font_color", Color("ffd166"))
 	box.add_child(header)
 
-	var name_input := LineEdit.new()
-	name_input.name = "PlayerNameEdit"
-	name_input.placeholder_text = "Nhập tên nhân vật..."
-	name_input.text = GameState.player_name
-	name_input.max_length = 16
-	name_input.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name_input.custom_minimum_size = Vector2(0, 32)
-	name_input.add_theme_font_size_override("font_size", 14)
-	name_input.text_changed.connect(func(txt: String) -> void:
-		GameState.set_player_name(txt)
-	)
-	box.add_child(name_input)
-
-	# Hàng chọn 5 lớp nhân vật chơi mới (◀ Nhân vật ▶)
-	var char_row := HBoxContainer.new()
-	char_row.add_theme_constant_override("separation", 6)
-	box.add_child(char_row)
-
-	var prev_char_btn := Button.new()
-	prev_char_btn.name = "PrevCharButton"
-	prev_char_btn.text = "◀"
-	prev_char_btn.custom_minimum_size = Vector2(32, 30)
-	prev_char_btn.pressed.connect(func() -> void:
-		GameState.cycle_character(-1)
-		_refresh_character_preview()
-	)
-	char_row.add_child(prev_char_btn)
-
-	_char_label = Label.new()
-	_char_label.name = "CharacterNameLabel"
-	_char_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_char_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_char_label.add_theme_font_size_override("font_size", 14)
-	_char_label.add_theme_color_override("font_color", Color("ffd166"))
-	char_row.add_child(_char_label)
-
-	var next_char_btn := Button.new()
-	next_char_btn.name = "NextCharButton"
-	next_char_btn.text = "▶"
-	next_char_btn.custom_minimum_size = Vector2(32, 30)
-	next_char_btn.pressed.connect(func() -> void:
-		GameState.cycle_character(1)
-		_refresh_character_preview()
-	)
-	char_row.add_child(next_char_btn)
-
 	# Khung xem trước nhân vật phóng to sắc nét
 	var prev_wrap := PanelContainer.new()
-	prev_wrap.custom_minimum_size = Vector2(0, 96)
+	prev_wrap.custom_minimum_size = Vector2(0, 108)
 	var p_sb := StyleBoxFlat.new()
 	p_sb.bg_color = Color(0.11, 0.17, 0.19, 0.95)
 	p_sb.set_corner_radius_all(8)
@@ -314,78 +228,47 @@ func _make_character_card() -> PanelContainer:
 	var preview := TextureRect.new()
 	preview.name = "CharacterPreview"
 	preview.texture = _preview_atlas
-	preview.custom_minimum_size = Vector2(92, 92)
+	preview.custom_minimum_size = Vector2(100, 100)
 	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	preview.material = _preview_mat
 	prev_center.add_child(preview)
 
-	_add_color_row(box, "Màu tóc", "hair", GameState.HAIR_PALETTE)
-	_add_color_row(box, "Màu áo", "shirt", GameState.SHIRT_PALETTE)
-	_add_color_row(box, "Màu quần", "pants", GameState.PANTS_PALETTE)
+	_char_label = Label.new()
+	_char_label.name = "CharacterNameLabel"
+	_char_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_char_label.add_theme_font_size_override("font_size", 17)
+	_char_label.add_theme_color_override("font_color", Color("ffd166"))
+	box.add_child(_char_label)
 
-	var btn_row := HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 10)
-	box.add_child(btn_row)
+	_name_label = Label.new()
+	_name_label.name = "PlayerNameLabel"
+	_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_name_label.add_theme_font_size_override("font_size", 14)
+	_name_label.add_theme_color_override("font_color", Color("efe8d8"))
+	box.add_child(_name_label)
 
-	var rand_btn := Button.new()
-	rand_btn.text = "Ngẫu nhiên"
-	rand_btn.custom_minimum_size = Vector2(0, 34)
-	rand_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rand_btn.add_theme_font_size_override("font_size", 14)
-	rand_btn.pressed.connect(func() -> void:
-		GameState.set_character_id(GameState.CHARACTER_ORDER.pick_random())
-		var h := Color(GameState.HAIR_PALETTE.pick_random())
-		var s := Color(GameState.SHIRT_PALETTE.pick_random())
-		var p := Color(GameState.PANTS_PALETTE.pick_random())
-		GameState.set_appearance(h, s, p)
-		_refresh_character_preview()
+	var change_btn := Button.new()
+	change_btn.name = "ChangeCharacterButton"
+	change_btn.text = "Đổi nhân vật"
+	change_btn.custom_minimum_size = Vector2(0, 40)
+	change_btn.add_theme_font_size_override("font_size", 16)
+	change_btn.pressed.connect(func() -> void:
+		EventBus.request_open_character_select.emit("pick", "main")
 	)
-	btn_row.add_child(rand_btn)
+	box.add_child(change_btn)
 
-	var reset_btn := Button.new()
-	reset_btn.text = "Mặc định"
-	reset_btn.custom_minimum_size = Vector2(0, 34)
-	reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	reset_btn.add_theme_font_size_override("font_size", 14)
-	reset_btn.pressed.connect(func() -> void:
-		GameState.set_character_id("explorer")
-		GameState.set_appearance(Color("0047aa"), Color("1c75fd"), Color("4d2689"))
-		_refresh_character_preview()
-	)
-	btn_row.add_child(reset_btn)
+	var hint := Label.new()
+	hint.text = "Chọn nhân vật mỗi khi bắt đầu vào đảo."
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", Color("9aa5b1"))
+	box.add_child(hint)
 
 	_refresh_character_preview()
 	return panel
-
-
-func _add_color_row(parent: VBoxContainer, title_text: String, part: String, palette: Array[String]) -> void:
-	var lbl := Label.new()
-	lbl.text = title_text
-	lbl.add_theme_font_size_override("font_size", 14)
-	lbl.add_theme_color_override("font_color", Color("efe8d8"))
-	parent.add_child(lbl)
-
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 5)
-	parent.add_child(row)
-
-	for hex in palette:
-		var col := Color(hex)
-		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(28, 26)
-		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.set_meta("hex", hex)
-		btn.pressed.connect(func() -> void:
-			var h := col if part == "hair" else GameState.hair_color
-			var s := col if part == "shirt" else GameState.shirt_color
-			var p := col if part == "pants" else GameState.pants_color
-			GameState.set_appearance(h, s, p)
-			_refresh_character_preview()
-		)
-		row.add_child(btn)
-		_swatch_btns[part].append(btn)
 
 
 func _refresh_character_preview() -> void:
@@ -393,29 +276,12 @@ func _refresh_character_preview() -> void:
 		_preview_atlas.atlas = GameState.get_character_texture()
 	if _char_label:
 		_char_label.text = GameState.get_character_name()
+	if _name_label:
+		_name_label.text = GameState.player_name
 	if _preview_mat:
 		_preview_mat.set_shader_parameter("hair_color", GameState.hair_color)
 		_preview_mat.set_shader_parameter("shirt_color", GameState.shirt_color)
 		_preview_mat.set_shader_parameter("pants_color", GameState.pants_color)
-
-	var cur := {
-		"hair": GameState.hair_color.to_html(false).to_lower(),
-		"shirt": GameState.shirt_color.to_html(false).to_lower(),
-		"pants": GameState.pants_color.to_html(false).to_lower(),
-	}
-	for part in ["hair", "shirt", "pants"]:
-		for b in _swatch_btns[part]:
-			var btn := b as Button
-			var hex := String(btn.get_meta("hex")).to_lower()
-			var active := (hex == String(cur[part]))
-			var sb := StyleBoxFlat.new()
-			sb.bg_color = Color(hex)
-			sb.set_corner_radius_all(5)
-			sb.set_border_width_all(3 if active else 1)
-			sb.border_color = Color("ffd166") if active else Color(0, 0, 0, 0.75)
-			btn.add_theme_stylebox_override("normal", sb)
-			btn.add_theme_stylebox_override("hover", sb)
-			btn.add_theme_stylebox_override("pressed", sb)
 
 
 func _make_settings_card() -> PanelContainer:
@@ -564,8 +430,8 @@ func _on_continue_pressed() -> void:
 
 
 func _on_start_pressed() -> void:
-	SaveGame.erase()
-	EventBus.request_start_singleplayer.emit()
+	# Chọn nhân vật ngay khi bắt đầu vào đảo (màn hình CHỌN NHÂN VẬT).
+	EventBus.request_open_character_select.emit("start", "main")
 
 
 func _on_quit_pressed() -> void:

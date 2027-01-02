@@ -424,17 +424,55 @@ func _ready() -> void:
 	_check(flora_ok and ban_ic != null and ban_ic.get_width() == 64 and ban_ic.get_height() == 64,
 		"đủ 7 scene cây cối mới & icon Chuối rừng 64x64 nạp hợp lệ")
 
-	# --- 12) Nghiệm thu 5 nhân vật chơi NHƯ THẬT, 5 NPC & 12 loài động vật mới ---
-	var chars_ok := GameState.CHARACTER_ORDER.size() == 5
+	# --- 12) Nghiệm thu 8 nhân vật chơi, xoá NPC trong game, Quán Ăn No Lâu & 12 loài động vật mới ---
+	var chars_ok := GameState.CHARACTER_ORDER.size() == 8
 	for cid: String in GameState.CHARACTER_ORDER:
 		var ctex := GameState.get_character_texture(cid)
 		if ctex == null or ctex.get_width() != 384 or ctex.get_height() != 384:
 			chars_ok = false
 			break
-	_check(chars_ok, "đủ 5 sprite sheet nhân vật chơi 384x384 (explorer/ranger/hunter/scholar/glacier)")
+	_check(chars_ok, "đủ 8 sprite sheet nhân vật chơi 384x384 (gồm Trưởng Làng, Thiện Xạ, Thợ Mỏ)")
 
 	var npcs_found := get_tree().get_nodes_in_group("village_npc").size()
-	_check(npcs_found >= 2, "sinh được nhân vật NPC sống động tại Làng Bồ Câu (thực tế %d)" % npcs_found)
+	_check(npcs_found == 0, "đã xoá toàn bộ NPC trong game để chuyển sang màn chọn nhân vật (thực tế %d)" % npcs_found)
+
+	var food_shop_node := get_tree().get_first_node_in_group("food_shop")
+	_check(food_shop_node != null, "Làng Bồ Câu có địa danh Quán Ăn No Lâu (food_shop)")
+
+	var menu_bg_tex := load("res://assets/ui_menu_bg.png") as Texture2D
+	var food_shop_tex := load("res://assets/food_shop.png") as Texture2D
+	_check(menu_bg_tex != null and menu_bg_tex.get_width() == 1280 and menu_bg_tex.get_height() == 720 and food_shop_tex != null,
+		"nạp hợp lệ nền Menu chính HD-2D 1280x720 & sprite Quán Ăn")
+
+	EventBus.request_open_food_shop.emit(food_shop_node)
+	await get_tree().process_frame
+	var fshop_panel := _hud.get("_food_shop_panel") as Control
+	var fspr_rect := fshop_panel.get_global_rect() if fshop_panel else Rect2()
+	_check(fshop_panel != null and fshop_panel.visible and fspr_rect.position.x >= 0.0 and fspr_rect.end.x <= vp.x and fspr_rect.end.y <= vp.y,
+		"bảng Quán Ăn No Lâu mở và nằm gọn trong khung hình")
+
+	_hud.call("_handle_pause_key")
+	await get_tree().process_frame
+	_check(not fshop_panel.visible and not get_tree().paused,
+		"phím ESC đóng Quán Ăn trước mà không tạm dừng game")
+
+	GameState.add_item("coin", 60)
+	var bought_pho := GameState.food_shop_buy("pho_bowl")
+	GameState.hunger = 40.0
+	GameState.well_fed_timer = 0.0
+	GameState.eat_food()
+	_check(bought_pho and GameState.hunger > 40.0 and GameState.well_fed_timer >= 170.0,
+		"mua & ăn Phở Bò Đặc Biệt kích hoạt hiệu ứng No lâu (%.0fs)" % GameState.well_fed_timer)
+
+	var h_before_buff := GameState.hunger
+	GameState._process(10.0)
+	var drain_with_buff := h_before_buff - GameState.hunger
+	GameState.well_fed_timer = 0.0
+	var h_before_norm := GameState.hunger
+	GameState._process(10.0)
+	var drain_norm := h_before_norm - GameState.hunger
+	_check(drain_norm > 0.0 and drain_with_buff < drain_norm * 0.45,
+		"hiệu ứng No lâu làm giảm rõ rệt tốc độ tụt đói (%.2f vs %.2f)" % [drain_with_buff, drain_norm])
 
 	var new_creatures_ok := true
 	for nsp: String in ["dog", "cat", "buffalo", "elephant", "tiger", "bear", "ostrich", "eagle", "snow_leopard", "swan", "manta_ray", "frog"]:
@@ -444,6 +482,75 @@ func _ready() -> void:
 			new_creatures_ok = false
 			break
 	_check(new_creatures_ok, "đủ 12 loài động vật mới có sheet 4-frame & âm thanh tiếng kêu riêng")
+
+	# --- 13) Nghiệm thu tay chân 2 khớp mượt, đấm liên hoàn & hiệu ứng từng vũ khí ---
+	var body_only_ok := true
+	for cid: String in GameState.CHARACTER_ORDER:
+		var ctex := GameState.get_character_texture(cid)
+		var cimg := ctex.get_image() if ctex else null
+		# Frame 1 (64..127, 0..63) là thân+đầu (không tay chân): ở vùng đầu (64+32, 18) có pixel, vùng chân (64+32, 44) trong suốt
+		if cimg == null or cimg.get_pixel(96, 18).a < 0.5 or cimg.get_pixel(96, 44).a > 0.05:
+			body_only_ok = false
+			break
+	_check(body_only_ok, "cả 8 nhân vật đều có khung thân+đầu tách tay chân (Col 1) để vẽ tay chân 2 khớp")
+
+	var lb := lp.get_node_or_null("LimbsBack")
+	var lf := lp.get_node_or_null("LimbsFront")
+	_check(lb != null and lf != null and lb.visible and lf.visible,
+		"Player khởi tạo đầy đủ LimbsBack & LimbsFront vẽ tay chân 2 khớp")
+
+	var fist_tex := VFX.get_punch_fist_texture()
+	var punch_wav := ProceduralAudio.sfx_punch_barrage()
+	var swing_wav := ProceduralAudio.sfx_weapon_swing("iron_sword")
+	_check(fist_tex != null and fist_tex.get_width() == 48 and fist_tex.get_height() == 40 and punch_wav != null and punch_wav.data.size() > 1000 and swing_wav != null and swing_wav.data.size() > 1000,
+		"nạp hợp lệ sprite nắm đấm 3D 48x40 & âm thanh đấm liên hoàn / vung vũ khí")
+
+	# Chuyển sang ô tay không (slot 0 wood) và tung cú đấm liên hoàn
+	GameState.select_slot(0)
+	await get_tree().process_frame
+	_check(String(lp.call("active_weapon_kind")) == "fist",
+		"chọn ô tài nguyên (slot 1) chuyển về chế độ tay không đấm liên hoàn")
+	lp.call("_play_swing", Vector2.RIGHT)
+	await get_tree().process_frame
+	var barrage_found := false
+	for ch in lp.get_parent().get_children():
+		if String(ch.name).begins_with("PunchFistBarrage_"):
+			barrage_found = true
+			break
+	_check(barrage_found, "đấm tay không sinh ra hiệu ứng liên hoàn nắm đấm (PunchFistBarrage)")
+
+	# Kiểm tra vung vũ khí khác (Rìu sắt & Kiếm sắt)
+	GameState.add_item("iron_sword", 1)
+	GameState.select_slot(ItemDB.HOTBAR.find("iron_sword"))
+	await get_tree().process_frame
+	_check(String(lp.call("active_weapon_kind")) == "iron_sword",
+		"chọn ô Kiếm sắt kích hoạt đúng trạng thái vũ khí iron_sword")
+	lp.call("_play_swing", Vector2.RIGHT)
+	await get_tree().process_frame
+
+	# --- 14) Nghiệm thu giao diện Gục chờ cứu, Gọi cứu trợ & Nút Hồi sinh ---
+	var downed_panel := _hud.get("_downed_panel") as Control
+	var sos_btn := _hud.get("_sos_btn") as Button
+	var downed_respawn := _hud.get("_downed_respawn_btn") as Button
+	var respawn_btn := _hud.get("_respawn_btn") as Button
+	var rescue_banner := _hud.get("_teammate_down_banner") as Control
+	_check(downed_panel != null and sos_btn != null and downed_respawn != null and respawn_btn != null and rescue_banner != null,
+		"HUD có đủ bảng Chờ cứu, nút Gọi cứu trợ, banner chỉ hướng & nút Hồi sinh")
+
+	GameState._enter_downed()
+	await get_tree().process_frame
+	var dp_rect := downed_panel.get_global_rect() if downed_panel else Rect2()
+	_check(downed_panel.visible and dp_rect.position.x >= 0.0 and dp_rect.end.x <= vp.x and dp_rect.end.y <= vp.y,
+		"bảng Chờ đồng đội cứu hiện đúng vị trí gọn trong khung hình")
+
+	GameState.force_die_from_bleedout()
+	await get_tree().process_frame
+	_check(GameState.is_dead and _hud.get("_death_panel").visible,
+		"hết thời gian chờ cứu chuyển sang màn Hồi sinh / Gục ngã")
+	_hud.call("_on_respawn_pressed")
+	await get_tree().process_frame
+	_check(not GameState.is_dead and not GameState.is_downed and GameState.health >= 70.0 and not _hud.get("_death_panel").visible,
+		"bấm nút Hồi sinh khi không ai cứu đưa nhân vật sống lại an toàn (+75 máu)")
 
 	print("=== QA UI: %d PASS / %d FAIL ===" % [_pass, _fail])
 	get_tree().quit(1 if _fail > 0 else 0)

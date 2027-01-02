@@ -6,6 +6,7 @@ extends Node
 @export var main_menu_scene: PackedScene
 @export var world_scene: PackedScene
 @export var multiplayer_menu_scene: PackedScene
+@export var character_select_scene: PackedScene
 
 @onready var scene_container: Node = $CurrentSceneNode
 
@@ -19,6 +20,7 @@ func _ready() -> void:
 	EventBus.request_start_multiplayer.connect(_load_multiplayer_game)
 	EventBus.request_back_to_menu.connect(_load_main_menu)
 	EventBus.request_restart_game.connect(_restart_game)
+	EventBus.request_open_character_select.connect(_load_character_select)
 
 	_load_main_menu()
 
@@ -94,6 +96,41 @@ func _load_multiplayer_menu() -> void:
 	GameState.reset_to_menu()
 	TimeManager.reset()
 	current_scene = multiplayer_menu_scene.instantiate()
+	scene_container.add_child(current_scene)
+
+
+## Màn hình chọn nhân vật trước khi vào đảo (mode "start") hoặc đổi nhân vật
+## từ menu (mode "pick", return_to "main"/"multi").
+func _load_character_select(mode: String = "start", return_to: String = "main") -> void:
+	_clear_current_scene()
+	NetworkManager.close_connection()
+	GameState.reset_to_menu()
+	TimeManager.reset()
+	get_tree().paused = false
+
+	var sc: PackedScene = character_select_scene
+	if sc == null and ResourceLoader.exists("res://scenes/CharacterSelect.tscn"):
+		sc = load("res://scenes/CharacterSelect.tscn") as PackedScene
+	if sc == null:
+		# Không có màn chọn nhân vật -> vào thẳng ván mới để không kẹt người chơi.
+		if mode == "start":
+			_load_singleplayer_game(false)
+		else:
+			_load_main_menu()
+		return
+
+	current_scene = sc.instantiate()
+	# Script của màn chọn nhân vật nằm ở node Control con (root scene là CanvasLayer).
+	var cs_target: Node = current_scene
+	if not ("mode" in cs_target):
+		for c in current_scene.get_children():
+			if "mode" in c:
+				cs_target = c
+				break
+	if "mode" in cs_target:
+		cs_target.set("mode", mode)
+	if "return_to" in cs_target:
+		cs_target.set("return_to", return_to)
 	scene_container.add_child(current_scene)
 
 

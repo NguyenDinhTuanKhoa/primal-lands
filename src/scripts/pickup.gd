@@ -53,8 +53,11 @@ func _ready() -> void:
 	if _has_custom_toss:
 		_spawn_offset = _custom_toss
 	else:
-		var dir := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, -0.4)).normalized()
-		_spawn_offset = dir * randf_range(14.0, 26.0)
+		var ph := float(pickup_id.hash() % 100000) / 100000.0
+		var ph2 := fmod(ph * 7.31, 1.0)
+		var ph3 := fmod(ph * 13.77, 1.0)
+		var dir := Vector2(lerpf(-1.0, 1.0, ph2), lerpf(-1.0, -0.4, ph3)).normalized()
+		_spawn_offset = dir * lerpf(14.0, 26.0, ph)
 
 	var tw := create_tween()
 	tw.set_parallel(true)

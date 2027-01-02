@@ -185,6 +185,9 @@ func damage(amount: float) -> void:
 	if _broken:
 		return
 	hp = maxf(0.0, hp - amount)
+	var _w := get_tree().get_first_node_in_group("world")
+	if _w and _w.has_method("sync_structure_state") and hp > 0.0:
+		_w.sync_structure_state(tile_pos, {"hp": hp})
 	if _sprite:
 		if _shake and _shake.is_valid():
 			_shake.kill()

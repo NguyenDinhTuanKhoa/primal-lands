@@ -35,16 +35,13 @@ const PORTAL_SCRIPT := preload("res://scripts/map_portal.gd")
 const FOUNTAIN_SCRIPT := preload("res://scripts/village_fountain.gd")
 const GUN_SHOP_SCRIPT := preload("res://scripts/gun_shop.gd")
 const GUN_SHOP_TILE := Vector2i(-5, 8) # Góc Tây-Nam quảng trường Làng Bồ Câu (hiện ngay trên Minimap, không đụng 14 tượng)
+const FOOD_SHOP_SCRIPT := preload("res://scripts/food_shop.gd")
+const FOOD_SHOP_TILE := Vector2i(5, 8) # Góc Đông-Nam quảng trường Làng Bồ Câu đối xứng tiệm súng (không đụng 14 tượng)
+const SOLO_PORTAL_SCRIPT := preload("res://scripts/solo_portal.gd")
+const SOLO_PORTAL_TILE := Vector2i(0, 9) # Chính giữa phía Nam quảng trường (giữa Tiệm Súng & Quán Ăn, không đụng 14 tượng)
+const SOLO_ARENA_CENTER := Vector2i(0, 600) # Vùng đặt Phòng Đấu Solo 1v1 biệt lập (0 đụng 7 Map sinh tồn)
 const STATUE_SCRIPT := preload("res://scripts/memorial_statue.gd")
 const AQUATIC_SCRIPT := preload("res://scripts/aquatic_creature.gd")
-const VILLAGE_NPC_SCRIPT := preload("res://scripts/village_npc.gd")
-const NPC_SPAWNS := {
-	Vector2i(-4, 8): "gunsmith",
-	Vector2i(-3, 2): "elder",
-	Vector2i(7, 1): "ranger_npc",
-	Vector2i(2, -299): "miner",
-	Vector2i(302, 301): "arctic_guide",
-}
 const SHIPWRECK_TILE := Vector2i(6, 3) # Xác tàu đắm Rạng Đông nằm sát bờ hồ khởi đầu
 const SAFE_SPAWN_TILES := 6.0 # bán kính ô quanh (0,0) luôn là đất liền để test/spawn an toàn
 
@@ -512,7 +509,7 @@ func update_chunks(center: Vector2i) -> void:
 	is_updating = true
 	var my_ver := _gen_version
 	var op_count := 0
-	var r_dist := 1 if GameState.low_spec else RENDER_DIST
+	var r_dist := 1 if (GameState.low_spec and not GameState.is_lan_session()) else RENDER_DIST
 
 	# Unload các Chunk ở quá xa (Rút gọn logic lọc bằng phép trừ Vector)
 	for chunk in loaded_chunks.keys():
@@ -597,7 +594,10 @@ func process_chunk_tiles(chunk_pos: Vector2i, source_id: int) -> void:
 				var is_water := false
 				var is_grass := true
 
-				if zid != "":
+				if absi(global_tile.x - SOLO_ARENA_CENTER.x) <= 13 and absi(global_tile.y - SOLO_ARENA_CENTER.y) <= 10:
+					is_water = false
+					is_grass = false
+				elif zid != "":
 					var zcfg: Dictionary = ZoneDB.ZONES[zid]
 					var zcenter: Vector2i = zcfg["center"]
 					var zrad := float(zcfg["radius"])
@@ -721,10 +721,10 @@ func _is_village_road_tile(tile: Vector2i) -> bool:
 		return true
 	if Vector2(tile - Vector2i(-11, 10)).length() <= 1.3 or Vector2(tile - Vector2i(11, 10)).length() <= 1.3:
 		return true
-	# Lối lát đá nối trục đường chính Nam vào sân trước Cửa Hàng Súng Đạn (-5, 8)
-	if tile.y == 9 and tile.x >= -6 and tile.x <= 0:
+	# Lối lát đá nối trục đường chính Nam vào sân trước Cửa Hàng Súng Đạn (-5, 8) & Quán Ăn (5, 8)
+	if tile.y == 9 and tile.x >= -6 and tile.x <= 6:
 		return true
-	if tile.y == 8 and tile.x >= -6 and tile.x <= -4:
+	if tile.y == 8 and ((tile.x >= -6 and tile.x <= -4) or (tile.x >= 4 and tile.x <= 6)):
 		return true
 	return false
 
@@ -744,6 +744,12 @@ func _is_reserved_landmark_tile(tile: Vector2i) -> bool:
 	if Vector2(tile - ZoneDB.FOUNTAIN_TILE).length() <= 1.6:
 		return true
 	if Vector2(tile - GUN_SHOP_TILE).length() <= 2.2:
+		return true
+	if Vector2(tile - FOOD_SHOP_TILE).length() <= 2.2:
+		return true
+	if Vector2(tile - SOLO_PORTAL_TILE).length() <= 1.8:
+		return true
+	if absi(tile.x - SOLO_ARENA_CENTER.x) <= 13 and absi(tile.y - SOLO_ARENA_CENTER.y) <= 10:
 		return true
 	if tile == SHIPWRECK_TILE or tile == SHIPWRECK_TILE + Vector2i(-1, 0):
 		return true
@@ -834,15 +840,21 @@ func generate_chunk_entities(chunk_pos: Vector2i) -> void:
 		shop.global_position = tilemap_layer.map_to_local(GUN_SHOP_TILE)
 		tile_nodes[GUN_SHOP_TILE] = shop
 
-	for npc_t_var in NPC_SPAWNS.keys():
-		var npc_tile: Vector2i = npc_t_var
-		if npc_tile.x >= cmin.x and npc_tile.x < cmax.x and npc_tile.y >= cmin.y and npc_tile.y < cmax.y:
-			var nid := String(NPC_SPAWNS[npc_t_var])
-			var npc := VILLAGE_NPC_SCRIPT.new()
-			npc.name = "NPC_%s" % nid
-			npc.setup(nid, npc_tile)
-			container.add_child(npc)
-			npc.global_position = tilemap_layer.map_to_local(npc_tile)
+	if FOOD_SHOP_TILE.x >= cmin.x and FOOD_SHOP_TILE.x < cmax.x and FOOD_SHOP_TILE.y >= cmin.y and FOOD_SHOP_TILE.y < cmax.y:
+		var fshop := FOOD_SHOP_SCRIPT.new()
+		fshop.name = "FoodShop"
+		fshop.tile_pos = FOOD_SHOP_TILE
+		container.add_child(fshop)
+		fshop.global_position = tilemap_layer.map_to_local(FOOD_SHOP_TILE)
+		tile_nodes[FOOD_SHOP_TILE] = fshop
+
+	if SOLO_PORTAL_TILE.x >= cmin.x and SOLO_PORTAL_TILE.x < cmax.x and SOLO_PORTAL_TILE.y >= cmin.y and SOLO_PORTAL_TILE.y < cmax.y:
+		var sportal := SOLO_PORTAL_SCRIPT.new()
+		sportal.name = "SoloPortal"
+		sportal.tile_pos = SOLO_PORTAL_TILE
+		container.add_child(sportal)
+		sportal.global_position = tilemap_layer.map_to_local(SOLO_PORTAL_TILE)
+		tile_nodes[SOLO_PORTAL_TILE] = sportal
 
 	for st_var in ZoneDB.STATUE_TILES.keys():
 		var st_tile: Vector2i = st_var
@@ -1092,7 +1104,10 @@ func mark_depleted(tile: Vector2i, remove_node: bool = false) -> void:
 	if remove_node and tile_nodes.has(tile):
 		var n = tile_nodes[tile]
 		if is_instance_valid(n):
-			n.queue_free()
+			if n.has_method("apply_depleted_remote"):
+				n.apply_depleted_remote()
+			else:
+				n.queue_free()
 	tile_nodes.erase(tile)
 
 

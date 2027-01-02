@@ -29,6 +29,8 @@ func _init() -> void:
 	_bake_extra_biodiversity()
 	_bake_nhu_that_new_creatures()
 	_bake_nhu_that_terrain_and_lighting()
+	_bake_food_shop_and_meals()
+	_bake_menu_vista_bg()
 	# Lưu ý: 14 tượng kỷ niệm (statue_*.png) là đặc trưng nhận diện của game,
 	# TUYỆT ĐỐI không chạy _bake_memorial_statues() để giữ nguyên byte-for-byte.
 	print("=== DONE BAKING HD ASSETS ===")
@@ -2851,7 +2853,7 @@ func _bake_campfire_hd() -> void:
 
 # --- 12. Nhân vật Nhà Thám Hiểm Sinh Tồn Đa Sắc Độ (player.png 384x384) ------
 
-func _draw_player_frame(facing: String, step_idx: int, char_id: String = "explorer") -> Image:
+func _draw_player_frame(facing: String, step_idx: int, char_id: String = "explorer", body_only: bool = false) -> Image:
 	# Mỗi ô 64x64: tâm ngang x=32, đế giày chạm y=46..47 (khớp offset=(0,-14)), tay phải quanh (40,32)
 	var f := _new_img(64, 64)
 	# Bảng màu khóa cho player_recolor.gdshader (4 tông tóc, 4 tông áo, 3 tông quần)
@@ -2906,30 +2908,33 @@ func _draw_player_frame(facing: String, step_idx: int, char_id: String = "explor
 	var oy := bob
 
 	if facing == "down":
-		# --- CHÂN & GIÀY BỐT DA 3D ---
-		var ly_l := 35 + oy + mini(0, leg_l)
-		var ly_r := 35 + oy + mini(0, leg_r)
-		# Quần có nếp đầu gối & bóng trong đùi
-		_rect(f, 27, ly_l, 5, 8, p_md)
-		_rect(f, 27, ly_l + 1, 2, 6, p_lt)
-		_rect(f, 31, ly_l, 1, 8, p_sh)
-		_rect(f, 28, ly_l + 4, 2, 1, p_sh)
-		# Giày bốt cổ cao (glacier có viền lông tuyết)
-		_rect(f, 26, ly_l + 7, 6, 5, lt_m)
-		_rect(f, 27, ly_l + 8, 3, 2, lt_l)
-		_rect(f, 26, ly_l + 11, 6, 1, lt_d)
-		if char_id == "glacier":
-			_rect(f, 26, ly_l + 7, 6, 2, fur_l)
+		# --- CHÂN & GIÀY BỐT DA 3D (bỏ qua khi body_only để PlayerLimbs vẽ 60-FPS mượt) ---
+		if not body_only:
+			var ly_l := 35 + oy + mini(0, leg_l)
+			var ly_r := 35 + oy + mini(0, leg_r)
+			var lx_shift := 1 if (step_idx >= 0 and leg_l < 0) else 0
+			var rx_shift := -1 if (step_idx >= 0 and leg_r < 0) else 0
+			# Quần có nếp đầu gối & bóng trong đùi
+			_rect(f, 27 + lx_shift, ly_l, 5, 8, p_md)
+			_rect(f, 27 + lx_shift, ly_l + 1, 2, 6, p_lt)
+			_rect(f, 31 + lx_shift, ly_l, 1, 8, p_sh)
+			_rect(f, 28 + lx_shift, ly_l + 4, 2, 1, p_sh)
+			# Giày bốt cổ cao (glacier có viền lông tuyết)
+			_rect(f, 26 + lx_shift, ly_l + 7, 6, 5, lt_m)
+			_rect(f, 27 + lx_shift, ly_l + 8, 3, 2, lt_l)
+			_rect(f, 26 + lx_shift, ly_l + 11, 6, 1, lt_d)
+			if char_id == "glacier":
+				_rect(f, 26 + lx_shift, ly_l + 7, 6, 2, fur_l)
 
-		_rect(f, 32, ly_r, 5, 8, p_md)
-		_rect(f, 33, ly_r + 1, 2, 6, p_lt)
-		_rect(f, 36, ly_r, 1, 8, p_sh)
-		_rect(f, 34, ly_r + 4, 2, 1, p_sh)
-		_rect(f, 32, ly_r + 7, 6, 5, lt_m)
-		_rect(f, 33, ly_r + 8, 3, 2, lt_l)
-		_rect(f, 32, ly_r + 11, 6, 1, lt_d)
-		if char_id == "glacier":
-			_rect(f, 32, ly_r + 7, 6, 2, fur_l)
+			_rect(f, 32 + rx_shift, ly_r, 5, 8, p_md)
+			_rect(f, 33 + rx_shift, ly_r + 1, 2, 6, p_lt)
+			_rect(f, 36 + rx_shift, ly_r, 1, 8, p_sh)
+			_rect(f, 34 + rx_shift, ly_r + 4, 2, 1, p_sh)
+			_rect(f, 32 + rx_shift, ly_r + 7, 6, 5, lt_m)
+			_rect(f, 33 + rx_shift, ly_r + 8, 3, 2, lt_l)
+			_rect(f, 32 + rx_shift, ly_r + 11, 6, 1, lt_d)
+			if char_id == "glacier":
+				_rect(f, 32 + rx_shift, ly_r + 7, 6, 2, fur_l)
 
 		# --- THÂN ÁO PHÂN TẦNG THEO TỪNG LỚP NHÂN VẬT ---
 		# Vai bo tròn tự nhiên (không vuông gạch)
@@ -2971,25 +2976,44 @@ func _draw_player_frame(facing: String, step_idx: int, char_id: String = "explor
 			# Cổ áo lông tuyết trắng dày ấm ôm vai
 			_ellipse(f, 32, 24 + oy, 7.2, 2.5, fur_d)
 			_ellipse(f, 32, 23 + oy, 6.4, 2.0, fur_l)
+		elif char_id == "elder":
+			# Áo choàng dài cổ truyền & dây đai vàng + gậy trúc bên phải
+			_rect(f, 26, 35 + oy, 4, 4, s_md)
+			_rect(f, 34, 35 + oy, 4, 4, s_sh)
+			if not body_only:
+				_line(f, 43, 12 + oy, 43, 46, lt_m, 2)
+				_line(f, 43, 12 + oy, 43, 45, lt_l, 1)
+				_rect(f, 41, 10 + oy, 4, 2, lt_d)
+		elif char_id == "gunsmith":
+			# Dây đeo đạn đồng chéo ngực đầy khí chất cao bồi
+			_line(f, 27, 24 + oy, 36, 33 + oy, lt_d, 2)
+			for bi: int in range(4):
+				_pset(f, 28 + bi * 2, 25 + bi * 2 + oy, brass)
+		elif char_id == "miner":
+			# Áo gi-lê phản quang & móc đèn thợ mỏ
+			_rect(f, 27, 25 + oy, 2, 8, brass)
+			_rect(f, 35, 25 + oy, 2, 8, brass)
+			_rect(f, 26, 29 + oy, 12, 1, fur_l)
 		# Thắt lưng da + khóa đồng/bạc
 		_rect(f, 26, 33 + oy, 12, 2, lt_d)
 		_rect(f, 27, 33 + oy, 10, 1, lt_m)
 		_rect(f, 30, 33 + oy, 4, 2, silver if char_id == "glacier" else brass)
 
-		# --- HAI TAY VUNG TỰ NHIÊN ---
-		var ay_l := 24 + oy + arm_l
-		var ay_r := 24 + oy + arm_r
-		_rect(f, 23, ay_l, 3, 6, s_lt)
-		_rect(f, 25, ay_l + 1, 1, 5, s_sh)
-		_rect(f, 23, ay_l + 6, 3, 4, sk_md)
-		_rect(f, 23, ay_l + 6, 1, 3, sk_lt)
-		_rect(f, 38, ay_r, 3, 6, s_md)
-		_rect(f, 40, ay_r + 1, 1, 5, s_sh)
-		_rect(f, 38, ay_r + 6, 3, 4, sk_md)
-		_rect(f, 39, ay_r + 6, 1, 3, sk_lt)
-		if char_id == "hunter":
-			_rect(f, 23, ay_l + 5, 3, 2, lt_m)
-			_rect(f, 38, ay_r + 5, 3, 2, lt_m)
+		# --- HAI TAY VUNG TỰ NHIÊN (bỏ qua khi body_only để PlayerLimbs vẽ 2-khớp thật) ---
+		if not body_only:
+			var ay_l := 24 + oy + arm_l
+			var ay_r := 24 + oy + arm_r
+			_rect(f, 23, ay_l, 3, 6, s_lt)
+			_rect(f, 25, ay_l + 1, 1, 5, s_sh)
+			_rect(f, 23, ay_l + 6, 3, 4, sk_md)
+			_rect(f, 23, ay_l + 6, 1, 3, sk_lt)
+			_rect(f, 38, ay_r, 3, 6, s_md)
+			_rect(f, 40, ay_r + 1, 1, 5, s_sh)
+			_rect(f, 38, ay_r + 6, 3, 4, sk_md)
+			_rect(f, 39, ay_r + 6, 1, 3, sk_lt)
+			if char_id == "hunter":
+				_rect(f, 23, ay_l + 5, 3, 2, lt_m)
+				_rect(f, 38, ay_r + 5, 3, 2, lt_m)
 
 		# --- ĐẦU, KHUÔN MẶT CÓ HỒN & MÁI TÓC 4 SẮC ĐỘ ---
 		_rect(f, 24, 17 + oy, 2, 4, sk_sh)
@@ -3044,23 +3068,45 @@ func _draw_player_frame(facing: String, step_idx: int, char_id: String = "explor
 			_rect(f, 37, 16 + oy, 2, 7, h_sh)
 			_pset(f, 25, 22 + oy, silver)
 			_pset(f, 37, 22 + oy, silver)
+		elif char_id == "elder":
+			# Râu dài trắng bạc phủ ngực đầy uy nghiêm
+			_ellipse(f, 32, 23 + oy, 4.8, 3.6, fur_l)
+			_ellipse(f, 32, 25 + oy, 3.2, 2.8, fur_d)
+			_ellipse(f, 32, 22 + oy, 3.8, 2.2, Color.WHITE)
+		elif char_id == "gunsmith":
+			# Mũ cao bồi vành rộng có dây đai đồng + râu mép bạc
+			_rect(f, 27, 5 + oy, 10, 5, lt_m)
+			_rect(f, 28, 6 + oy, 7, 3, lt_l)
+			_rect(f, 27, 9 + oy, 10, 1, brass)
+			_rect(f, 21, 10 + oy, 22, 2, lt_m)
+			_rect(f, 22, 10 + oy, 20, 1, lt_l)
+			_rect(f, 29, 20 + oy, 6, 1, fur_l)
+		elif char_id == "miner":
+			# Mũ bảo hộ thợ mỏ vàng bóng có đèn pin xanh ngọc phát sáng
+			_ellipse(f, 32, 10 + oy, 7.6, 4.5, Color("d99a16"))
+			_ellipse(f, 31, 9 + oy, 6.2, 3.2, Color("ffd166"))
+			_rect(f, 23, 12 + oy, 18, 2, Color("b0730e"))
+			_rect(f, 30, 8 + oy, 4, 3, Color("434b5c"))
+			_rect(f, 31, 8 + oy, 2, 3, Color("80ffdb"))
+			_pset(f, 31, 8 + oy, Color.WHITE)
 
 	elif facing == "side":
 		var stride_a := leg_r * 2
 		var stride_b := leg_l * 2
-		# Chân xa & tay xa tối hơn tạo chiều sâu 3D
-		_rect(f, 30 + stride_b, 35 + oy, 4, 8, p_sh)
-		_rect(f, 30 + stride_b, 43 + oy, 6, 4, lt_d)
-		_rect(f, 31 + arm_l * 2, 24 + oy, 3, 6, s_sh)
-		_rect(f, 32 + arm_l * 2, 30 + oy, 3, 3, sk_sh)
-		# Chân gần
-		_rect(f, 30 + stride_a, 35 + oy, 5, 8, p_md)
-		_rect(f, 31 + stride_a, 36 + oy, 2, 6, p_lt)
-		_rect(f, 30 + stride_a, 42 + oy, 7, 5, lt_m)
-		_rect(f, 32 + stride_a, 43 + oy, 4, 2, lt_l)
-		_rect(f, 30 + stride_a, 46 + oy, 7, 1, lt_d)
-		if char_id == "glacier":
-			_rect(f, 30 + stride_a, 42 + oy, 6, 2, fur_l)
+		# Chân xa & tay xa tối hơn tạo chiều sâu 3D (bỏ qua khi body_only)
+		if not body_only:
+			_rect(f, 30 + stride_b, 35 + oy, 4, 8, p_sh)
+			_rect(f, 30 + stride_b, 43 + oy, 6, 4, lt_d)
+			_rect(f, 31 + arm_l * 2, 24 + oy, 3, 6, s_sh)
+			_rect(f, 32 + arm_l * 2, 30 + oy, 3, 3, sk_sh)
+			# Chân gần
+			_rect(f, 30 + stride_a, 35 + oy, 5, 8, p_md)
+			_rect(f, 31 + stride_a, 36 + oy, 2, 6, p_lt)
+			_rect(f, 30 + stride_a, 42 + oy, 7, 5, lt_m)
+			_rect(f, 32 + stride_a, 43 + oy, 4, 2, lt_l)
+			_rect(f, 30 + stride_a, 46 + oy, 7, 1, lt_d)
+			if char_id == "glacier":
+				_rect(f, 30 + stride_a, 42 + oy, 6, 2, fur_l)
 
 		# Phụ kiện sau lưng (ba lô / ống tên / cuộn sách)
 		if char_id == "ranger":
@@ -3086,11 +3132,12 @@ func _draw_player_frame(facing: String, step_idx: int, char_id: String = "explor
 		_rect(f, 28, 33 + oy, 9, 2, lt_d)
 		_rect(f, 33, 33 + oy, 3, 2, silver if char_id == "glacier" else brass)
 
-		var ax := 31 + arm_r * 2
-		_rect(f, ax, 24 + oy, 4, 6, s_lt)
-		_rect(f, ax, 24 + oy, 1, 6, s_sh)
-		_rect(f, ax + 1, 30 + oy, 3, 4, sk_md)
-		_rect(f, ax + 2, 30 + oy, 1, 3, sk_lt)
+		if not body_only:
+			var ax := 31 + arm_r * 2
+			_rect(f, ax, 24 + oy, 4, 6, s_lt)
+			_rect(f, ax, 24 + oy, 1, 6, s_sh)
+			_rect(f, ax + 1, 30 + oy, 3, 4, sk_md)
+			_rect(f, ax + 2, 30 + oy, 1, 3, sk_lt)
 
 		# Đầu nghiêng sang phải
 		_ellipse(f, 33, 18 + oy, 5.8, 5.5, sk_md)
@@ -3115,19 +3162,35 @@ func _draw_player_frame(facing: String, step_idx: int, char_id: String = "explor
 		elif char_id == "hunter":
 			_rect(f, 25, 13 + oy, 13, 2, lt_m)
 			_line(f, 25, 14 + oy, 21, 17 + oy, lt_d, 2)
+		elif char_id == "elder":
+			_ellipse(f, 37, 23 + oy, 3.6, 4.0, fur_l)
+			if not body_only:
+				_line(f, 44, 12 + oy, 44, 46, lt_m, 2)
+				_rect(f, 42, 10 + oy, 4, 2, lt_d)
+		elif char_id == "gunsmith":
+			_rect(f, 27, 5 + oy, 10, 5, lt_m)
+			_rect(f, 27, 9 + oy, 10, 1, brass)
+			_rect(f, 22, 10 + oy, 21, 2, lt_m)
+			_rect(f, 35, 20 + oy, 4, 1, fur_l)
+		elif char_id == "miner":
+			_ellipse(f, 32, 10 + oy, 7.2, 4.4, Color("d99a16"))
+			_ellipse(f, 33, 9 + oy, 5.6, 3.0, Color("ffd166"))
+			_rect(f, 24, 12 + oy, 17, 2, Color("b0730e"))
+			_rect(f, 37, 8 + oy, 3, 3, Color("80ffdb"))
 
 	else:
 		# Quay lưng (facing == "up")
-		var ly_l := 35 + oy + mini(0, leg_l)
-		var ly_r := 35 + oy + mini(0, leg_r)
-		_rect(f, 27, ly_l, 5, 8, p_sh)
-		_rect(f, 28, ly_l + 1, 3, 6, p_md)
-		_rect(f, 26, ly_l + 8, 6, 4, lt_d)
-		_rect(f, 27, ly_l + 8, 4, 2, lt_m)
-		_rect(f, 32, ly_r, 5, 8, p_sh)
-		_rect(f, 33, ly_r + 1, 3, 6, p_md)
-		_rect(f, 32, ly_r + 8, 6, 4, lt_d)
-		_rect(f, 33, ly_r + 8, 4, 2, lt_m)
+		if not body_only:
+			var ly_l := 35 + oy + mini(0, leg_l)
+			var ly_r := 35 + oy + mini(0, leg_r)
+			_rect(f, 27, ly_l, 5, 8, p_sh)
+			_rect(f, 28, ly_l + 1, 3, 6, p_md)
+			_rect(f, 26, ly_l + 8, 6, 4, lt_d)
+			_rect(f, 27, ly_l + 8, 4, 2, lt_m)
+			_rect(f, 32, ly_r, 5, 8, p_sh)
+			_rect(f, 33, ly_r + 1, 3, 6, p_md)
+			_rect(f, 32, ly_r + 8, 6, 4, lt_d)
+			_rect(f, 33, ly_r + 8, 4, 2, lt_m)
 
 		_rect(f, 26, 23 + oy, 12, 12, s_md)
 		_rect(f, 27, 23 + oy, 10, 3, s_lt)
@@ -3149,12 +3212,13 @@ func _draw_player_frame(facing: String, step_idx: int, char_id: String = "explor
 			if char_id == "scholar":
 				_rect(f, 27, 23 + oy, 10, 2, bone)
 
-		var ay_l := 24 + oy + arm_l
-		var ay_r := 24 + oy + arm_r
-		_rect(f, 23, ay_l, 3, 6, s_md)
-		_rect(f, 23, ay_l + 6, 3, 4, sk_sh)
-		_rect(f, 38, ay_r, 3, 6, s_sh)
-		_rect(f, 38, ay_r + 6, 3, 4, sk_sh)
+		if not body_only:
+			var ay_l := 24 + oy + arm_l
+			var ay_r := 24 + oy + arm_r
+			_rect(f, 23, ay_l, 3, 6, s_md)
+			_rect(f, 23, ay_l + 6, 3, 4, sk_sh)
+			_rect(f, 38, ay_r, 3, 6, s_sh)
+			_rect(f, 38, ay_r + 6, 3, 4, sk_sh)
 
 		_rect(f, 24, 17 + oy, 2, 4, sk_sh)
 		_rect(f, 38, 17 + oy, 2, 4, sk_sh)
@@ -3166,28 +3230,48 @@ func _draw_player_frame(facing: String, step_idx: int, char_id: String = "explor
 		if char_id == "ranger":
 			_ellipse(f, 32, 21 + oy, 2.5, 4.0, h_md)
 			_pset(f, 32, 18 + oy, brass)
+		elif char_id == "elder":
+			if not body_only:
+				_line(f, 43, 12 + oy, 43, 46, lt_m, 2)
+				_rect(f, 41, 10 + oy, 4, 2, lt_d)
+		elif char_id == "gunsmith":
+			_rect(f, 27, 5 + oy, 10, 5, lt_m)
+			_rect(f, 27, 9 + oy, 10, 1, brass)
+			_rect(f, 21, 10 + oy, 22, 2, lt_m)
+		elif char_id == "miner":
+			_ellipse(f, 32, 10 + oy, 7.6, 4.5, Color("d99a16"))
+			_ellipse(f, 31, 9 + oy, 6.2, 3.2, Color("ffd166"))
+			_rect(f, 23, 12 + oy, 18, 2, Color("b0730e"))
 
 	return _outline(f, OUT_LINE)
 
 
 func _bake_player_sheet() -> void:
-	print("  -- Baking 5 NHU THAT playable character sheets (384x384 each) --")
+	print("  -- Baking 8 NHU THAT playable character sheets (384x384 each) --")
 	var char_files := {
 		"explorer": "player.png",
 		"ranger": "player_ranger.png",
 		"hunter": "player_hunter.png",
 		"scholar": "player_scholar.png",
 		"glacier": "player_glacier.png",
+		"elder": "player_elder.png",
+		"gunsmith": "player_gunsmith.png",
+		"miner": "player_miner.png",
 	}
 	for cid: String in char_files.keys():
 		var sheet := _new_img(384, 384)
-		sheet.blit_rect(_draw_player_frame("down", -1, cid), Rect2i(0, 0, 64, 64), Vector2i(0, 0))
-		sheet.blit_rect(_draw_player_frame("side", -1, cid), Rect2i(0, 0, 64, 64), Vector2i(0, 64))
-		sheet.blit_rect(_draw_player_frame("up", -1, cid), Rect2i(0, 0, 64, 64), Vector2i(0, 128))
+		# Col 0: idle đủ tay chân (dùng cho Menu chính, Chọn nhân vật & SunShadow)
+		sheet.blit_rect(_draw_player_frame("down", -1, cid, false), Rect2i(0, 0, 64, 64), Vector2i(0, 0))
+		sheet.blit_rect(_draw_player_frame("side", -1, cid, false), Rect2i(0, 0, 64, 64), Vector2i(0, 64))
+		sheet.blit_rect(_draw_player_frame("up", -1, cid, false), Rect2i(0, 0, 64, 64), Vector2i(0, 128))
+		# Col 1 (frames 1, 7, 13): thân + đầu + mũ/râu/ba lô (không tay chân) để PlayerLimbs vẽ tay chân 2 khớp mượt 60-FPS!
+		sheet.blit_rect(_draw_player_frame("down", -1, cid, true), Rect2i(0, 0, 64, 64), Vector2i(64, 0))
+		sheet.blit_rect(_draw_player_frame("side", -1, cid, true), Rect2i(0, 0, 64, 64), Vector2i(64, 64))
+		sheet.blit_rect(_draw_player_frame("up", -1, cid, true), Rect2i(0, 0, 64, 64), Vector2i(64, 128))
 		for c: int in range(6):
-			sheet.blit_rect(_draw_player_frame("down", c, cid), Rect2i(0, 0, 64, 64), Vector2i(c * 64, 192))
-			sheet.blit_rect(_draw_player_frame("side", c, cid), Rect2i(0, 0, 64, 64), Vector2i(c * 64, 256))
-			sheet.blit_rect(_draw_player_frame("up", c, cid), Rect2i(0, 0, 64, 64), Vector2i(c * 64, 320))
+			sheet.blit_rect(_draw_player_frame("down", c, cid, false), Rect2i(0, 0, 64, 64), Vector2i(c * 64, 192))
+			sheet.blit_rect(_draw_player_frame("side", c, cid, false), Rect2i(0, 0, 64, 64), Vector2i(c * 64, 256))
+			sheet.blit_rect(_draw_player_frame("up", c, cid, false), Rect2i(0, 0, 64, 64), Vector2i(c * 64, 320))
 		_save_asset(sheet, String(char_files[cid]))
 
 
@@ -5846,3 +5930,462 @@ func _bake_nhu_that_new_creatures() -> void:
 	_rect(fg, 13, 8, 2, 2, Color("ffd166"))
 	_pset(fg, 13, 8, OUT_LINE)
 	_save_creature_with_sheet(fg, "frog", "swimmer")
+
+
+# --- 18. Cửa Hàng Đồ Ăn "No Lâu" & 6 Icon Đặc Sản 64x64 -----------------------
+
+func _bake_food_shop_and_meals() -> void:
+	print("  -- Baking FoodShop (116x104) and 6 gourmet 64x64 meal icons --")
+	var wd_dk := Color("3b2313")
+	var wd_md := Color("6e4324")
+	var wd_lt := Color("9e663b")
+	var wd_hi := Color("c48b58")
+	var roof_dk := Color("7d2b1d")
+	var roof_md := Color("b0412c")
+	var roof_lt := Color("d66245")
+	var st_dk := Color("565b66")
+	var st_md := Color("848a96")
+	var st_lt := Color("b8bec9")
+	var cream := Color("f7ecd6")
+
+	# 1) Quán Ăn Làng Bồ Câu (food_shop.png 116x104)
+	var fs := _new_img(116, 104)
+	# Nền đá hiên quán
+	_rect(fs, 12, 82, 92, 16, st_dk)
+	_rect(fs, 14, 83, 88, 12, st_md)
+	_rect(fs, 14, 83, 88, 3, st_lt)
+	# Tường quán gỗ ấm + cửa sổ kính vàng ấm áp
+	_rect(fs, 16, 42, 84, 42, wd_dk)
+	_rect(fs, 18, 44, 80, 38, Color("e6d4b3"))
+	for vx: int in [18, 22, 94, 96]:
+		_rect(fs, vx, 44, 3, 38, wd_md)
+	_rect(fs, 18, 74, 80, 8, wd_md)
+	# Quầy bán đồ ăn lớn bên trái bày bánh mì vàng & nồi phở bốc khói
+	_rect(fs, 24, 52, 46, 26, wd_dk)
+	_rect(fs, 26, 54, 42, 14, Color("472b19"))
+	_rect(fs, 24, 67, 46, 5, wd_hi)
+	_rect(fs, 24, 71, 46, 8, wd_lt)
+	# Ổ bánh mì vàng trên quầy
+	for bx: int in [31, 39, 47]:
+		_ellipse(fs, bx, 64, 3.8, 2.4, Color("c47a24"))
+		_ellipse(fs, bx, 63, 2.8, 1.5, Color("f5ba51"))
+	# Nồi súp / phở nóng bốc khói
+	_ellipse(fs, 59, 64, 5.5, 4.2, Color("3c424d"))
+	_ellipse(fs, 59, 61, 4.8, 2.0, Color("f09c3e"))
+	_line(fs, 57, 58, 56, 53, Color(1, 1, 1, 0.72), 1)
+	_line(fs, 60, 58, 61, 52, Color(1, 1, 1, 0.72), 1)
+	# Cửa gỗ vòm bên phải + đèn lồng vàng ấm
+	_rect(fs, 76, 52, 16, 30, wd_dk)
+	_rect(fs, 78, 54, 12, 27, wd_md)
+	_rect(fs, 80, 57, 8, 8, Color("ffd97d"))
+	_pset(fs, 87, 69, Color("ffd166"))
+	_rect(fs, 19, 54, 5, 7, Color("2e2826"))
+	_rect(fs, 20, 55, 3, 5, Color("ffe27a"))
+	# Ống khói đá trên mái phải
+	_rect(fs, 80, 14, 12, 24, st_dk)
+	_rect(fs, 82, 16, 8, 20, st_md)
+	_rect(fs, 78, 12, 16, 4, st_lt)
+	# Mái ngói đất nung ấm áp hình thang
+	_poly_tri(fs, Vector2(8, 44), Vector2(58, 18), Vector2(108, 44), roof_dk)
+	_poly_tri(fs, Vector2(11, 43), Vector2(58, 20), Vector2(105, 43), roof_md)
+	for ry: int in range(25, 43, 4):
+		var span := int(float(ry - 18) * 1.85)
+		_line(fs, 58 - span, ry, 58 + span, ry, roof_lt, 1)
+	# Mái hiên sọc đỏ-kem che nắng trước quầy ăn
+	for ax: int in range(22, 72, 6):
+		var acol := Color("d63838") if ((ax / 6) % 2 == 0) else cream
+		_rect(fs, ax, 45, 6, 7, acol)
+		_rect(fs, ax, 51, 6, 2, acol.darkened(0.25))
+	# Biển hiệu gỗ trên mái có hình bát phở/bánh mì nóng vàng rực
+	_rect(fs, 34, 11, 48, 17, wd_dk)
+	_rect(fs, 36, 13, 44, 13, Color("2b1d14"))
+	_rect(fs, 36, 13, 44, 2, Color("ffd166"))
+	_rect(fs, 36, 24, 44, 2, Color("ffd166"))
+	_ellipse(fs, 58, 20, 9.0, 4.0, cream)
+	_ellipse(fs, 58, 18, 7.5, 2.2, Color("f59e0b"))
+	_line(fs, 55, 16, 54, 13, Color.WHITE, 1)
+	_line(fs, 60, 16, 61, 13, Color.WHITE, 1)
+	# Bàn gỗ nhỏ & ghế đẩu bên ngoài quán
+	_rect(fs, 97, 74, 12, 6, wd_lt)
+	_rect(fs, 98, 80, 3, 7, wd_dk)
+	_rect(fs, 105, 80, 3, 7, wd_dk)
+	_ellipse(fs, 103, 72, 3.2, 2.0, cream)
+	_save_asset(_outline(fs), "food_shop.png")
+
+	# 2) 6 Icon Món Ăn Đặc Sản "No Lâu" chuẩn 64x64
+	# bread — Bánh Mì Nóng
+	var ic := _new_img(64, 64)
+	_ellipse(ic, 32, 36, 23, 13, Color("9e5816"))
+	_ellipse(ic, 32, 33, 21, 11, Color("db8b2e"))
+	_ellipse(ic, 30, 29, 16, 6.5, Color("f7be59"))
+	_ellipse(ic, 28, 27, 9, 3.0, Color("ffe59e"))
+	for sx: int in [20, 29, 38]:
+		_line(ic, sx, 25, sx + 5, 36, Color("8a480f"), 3)
+		_line(ic, sx + 1, 25, sx + 6, 35, Color("ffe59e"), 1)
+	_save_icon64(ic, "item_bread.png")
+
+	# banh_mi — Bánh Mì Thịt Nướng Việt Nam
+	ic = _new_img(64, 64)
+	_ellipse(ic, 32, 39, 23, 11, Color("a6601a"))
+	_ellipse(ic, 32, 36, 22, 9, Color("e39838"))
+	# Nhân rau xanh, thịt nướng & đồ chua đỏ cam kẹp ở giữa
+	_ellipse(ic, 32, 31, 19, 6, Color("43a854"))
+	for mx: int in [21, 30, 39]:
+		_ellipse(ic, mx, 30, 5.5, 3.5, Color("8f3d18"))
+		_ellipse(ic, mx, 29, 3.8, 2.0, Color("c45e28"))
+	_ellipse(ic, 26, 28, 3.0, 2.0, Color("e63946"))
+	_ellipse(ic, 37, 29, 3.0, 2.0, Color("ff9f1c"))
+	_ellipse(ic, 32, 24, 21, 7.5, Color("e8a13f"))
+	_ellipse(ic, 30, 22, 15, 4.0, Color("ffd478"))
+	_save_icon64(ic, "item_banh_mi.png")
+
+	# pho_bowl — Phở Bò Nóng Hổi
+	ic = _new_img(64, 64)
+	_line(ic, 22, 20, 20, 9, Color("eef4fa"), 3)
+	_line(ic, 32, 18, 34, 7, Color("ffffff"), 3)
+	_line(ic, 42, 20, 44, 10, Color("eef4fa"), 3)
+	# Đũa gác ngang miệng bát
+	_line(ic, 12, 27, 54, 18, Color("7d4e24"), 3)
+	_line(ic, 14, 30, 55, 22, Color("a86f3b"), 3)
+	# Bát sứ trắng viền xanh cổ điển
+	_ellipse(ic, 32, 44, 23, 12, Color("c4cdd9"))
+	_ellipse(ic, 32, 41, 22, 10, Color("f0f4f8"))
+	_ellipse(ic, 32, 33, 24, 10, Color("2b5c94"))
+	_ellipse(ic, 32, 33, 21, 8, Color("d99438"))  # nước dùng phở vàng trong
+	# Sợi phở trắng, lát thịt bò & hành lá xanh
+	for fy: int in [31, 34, 37]:
+		_line(ic, 17, fy, 45, fy + 1, Color("fffaf0"), 2)
+	_ellipse(ic, 24, 33, 6.0, 3.6, Color("8c3b20"))
+	_ellipse(ic, 39, 34, 5.5, 3.4, Color("a64b29"))
+	for hx: int in [20, 29, 35, 43]:
+		_rect(ic, hx, 30 + (hx % 4), 3, 3, Color("43b854"))
+	_save_icon64(ic, "item_pho_bowl.png")
+
+	# honey_cake — Bánh Mật Ong Vàng
+	ic = _new_img(64, 64)
+	_ellipse(ic, 32, 46, 22, 10, Color("9e5b1c"))
+	_rect(ic, 12, 28, 40, 18, Color("cf832d"))
+	_ellipse(ic, 32, 28, 20, 9, Color("f0a83e"))
+	# Lớp mật ong vàng óng chảy rủ xuống thành bánh
+	_ellipse(ic, 32, 26, 18, 7.5, Color("ffc833"))
+	_ellipse(ic, 30, 24, 11, 4.0, Color("fff099"))
+	for dx: int in [17, 26, 36, 44]:
+		_rect(ic, dx, 29, 4, 8 + (dx % 4), Color("ffb703"))
+	_ellipse(ic, 32, 21, 4.5, 4.0, Color("d93240")) # quả dâu đỏ trên đỉnh
+	_ellipse(ic, 31, 20, 2.0, 1.8, Color("ff858f"))
+	_save_icon64(ic, "item_honey_cake.png")
+
+	# grilled_platter — Đĩa Thịt Nướng Thảo Mộc
+	ic = _new_img(64, 64)
+	_ellipse(ic, 32, 38, 25, 16, wd_dk)
+	_ellipse(ic, 32, 36, 23, 14, wd_lt)
+	_ellipse(ic, 32, 35, 20, 11, wd_hi)
+	# Miếng sườn nướng lớn + xiên rau củ
+	_ellipse(ic, 28, 34, 12, 8, Color("7d2e14"))
+	_ellipse(ic, 27, 32, 10, 6.5, Color("b84c20"))
+	_ellipse(ic, 25, 30, 6, 3.5, Color("e37c3b"))
+	for gx: int in [21, 26, 31]:
+		_line(ic, gx, 27, gx + 3, 38, Color("471808"), 2)
+	_ellipse(ic, 43, 33, 6.5, 4.5, Color("43a854"))
+	_ellipse(ic, 45, 38, 5.0, 3.5, Color("f4a236"))
+	_ellipse(ic, 38, 41, 4.2, 3.0, Color("e63946"))
+	_save_icon64(ic, "item_grilled_platter.png")
+
+	# royal_feast — Tiệc Hoàng Gia Rạng Đông
+	ic = _new_img(64, 64)
+	# Mâm đồng vàng hoàng gia
+	_ellipse(ic, 32, 42, 26, 14, Color("a87419"))
+	_ellipse(ic, 32, 39, 25, 12, Color("e6b032"))
+	_ellipse(ic, 32, 38, 21, 9.5, Color("ffd966"))
+	# Gà quay nguyên con vàng bóng ở tâm
+	_ellipse(ic, 31, 32, 13, 9, Color("8f3a12"))
+	_ellipse(ic, 30, 30, 11, 7, Color("d46b24"))
+	_ellipse(ic, 28, 27, 7, 4, Color("f7a645"))
+	_line(ic, 41, 32, 47, 26, Color("f5efe0"), 4) # đùi gà
+	# Chén rượu vàng & trái cây xung quanh
+	_rect(ic, 14, 24, 7, 11, Color("ffd166"))
+	_ellipse(ic, 17, 24, 4.5, 2.5, Color("fff3b0"))
+	_ellipse(ic, 22, 40, 4.5, 3.5, Color("43a854"))
+	_ellipse(ic, 43, 40, 4.5, 3.5, Color("e63946"))
+	_ellipse(ic, 34, 42, 4.0, 3.0, Color("ffd166"))
+	_save_icon64(ic, "item_royal_feast.png")
+
+
+# --- 19. Tranh Phong Cảnh Menu Chính NHƯ THẬT (ui_menu_bg.png 1280x720) -------
+
+func _bake_menu_vista_bg() -> void:
+	print("  -- Baking crisp native 1280x720 FBM Golden-Hour Island Vista (ui_menu_bg.png) --")
+	var w := 1280
+	var h := 720
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+
+	var noise_clouds := FastNoiseLite.new()
+	noise_clouds.seed = 4217
+	noise_clouds.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise_clouds.fractal_type = FastNoiseLite.FRACTAL_FBM
+	noise_clouds.fractal_octaves = 5
+	noise_clouds.frequency = 0.0085
+
+	var noise_detail := FastNoiseLite.new()
+	noise_detail.seed = 9083
+	noise_detail.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise_detail.fractal_type = FastNoiseLite.FRACTAL_FBM
+	noise_detail.fractal_octaves = 5
+	noise_detail.frequency = 0.022
+
+	var sun_cx := 640.0
+	var sun_cy := 255.0
+	var horizon_y := 388
+	var shore_base_y := 562
+
+	# 1) Bầu trời hoàng hôn + mây FBM ráng chiều + Mặt biển vịnh FBM + Bờ cát & cỏ
+	for y: int in range(h):
+		var ty := float(y) / float(h)
+		for x: int in range(w):
+			var tx := float(x) / float(w)
+			var col: Color
+			if y < horizon_y:
+				var sky_t := float(y) / float(horizon_y)
+				var zenith := Color("0b162c")
+				var mid_sky := Color("244263")
+				var warm_low := Color("c86b48")
+				var horizon := Color("f6bd6a")
+				if sky_t < 0.42:
+					col = zenith.lerp(mid_sky, sky_t / 0.42)
+				elif sky_t < 0.78:
+					col = mid_sky.lerp(warm_low, (sky_t - 0.42) / 0.36)
+				else:
+					col = warm_low.lerp(horizon, (sky_t - 0.78) / 0.22)
+
+				# Quầng nắng mặt trời chiều
+				var ds := Vector2(float(x) - sun_cx, (float(y) - sun_cy) * 1.12).length()
+				var sun_glow := exp(-ds / 185.0) * 0.62 + exp(-ds / 54.0) * 0.48
+				col = col.lerp(Color("ffe8a8"), clampf(sun_glow, 0.0, 0.85))
+				if ds < 34.0:
+					col = col.lerp(Color("fffbe6"), clampf((34.0 - ds) / 14.0, 0.0, 1.0))
+
+				# Mây tích FBM đa tầng có bụng mây tím lam & viền sáng vàng cam hướng về mặt trời
+				var cloud_band := clampf(1.0 - absf(sky_t - 0.42) / 0.38, 0.0, 1.0)
+				if cloud_band > 0.02:
+					var cn := noise_clouds.get_noise_2d(float(x) * 0.45, float(y) * 1.15)
+					var cn2 := noise_clouds.get_noise_2d(float(x) * 0.45 + 16.0, float(y) * 1.15 + 12.0)
+					var density := (cn * 0.65 + 0.35) * cloud_band
+					if density > 0.38:
+						var ca := clampf((density - 0.38) * 2.1, 0.0, 0.78)
+						var lit := clampf((cn - cn2) * 3.2 + exp(-ds / 320.0) * 0.65, 0.0, 1.0)
+						var c_dark := Color("3b3654").lerp(Color("7d4a57"), sky_t)
+						var c_lit := Color("ffd494").lerp(Color("f08a60"), clampf(absf(tx - 0.5) * 1.7, 0.0, 1.0))
+						col = col.lerp(c_dark.lerp(c_lit, lit), ca)
+
+			elif y < shore_base_y:
+				# Mặt biển vịnh phối cảnh FBM phản chiếu bầu trời + vệt nắng vàng lấp lánh
+				var wt := float(y - horizon_y) / float(shore_base_y - horizon_y)
+				var sea_far := Color("244c6e").lerp(Color("5e5468"), exp(-absf(tx - 0.5) * 3.5) * 0.35)
+				var sea_near := Color("12445e")
+				col = sea_far.lerp(sea_near, pow(wt, 0.85))
+
+				var persp_x := (tx - 0.5) * 1100.0 / (0.25 + wt * 0.85)
+				var persp_y := wt * 720.0
+				var rip := noise_detail.get_noise_2d(persp_x * 0.55, persp_y * 2.6)
+				var rip2 := noise_detail.get_noise_2d(persp_x * 1.2 + 70.0, persp_y * 4.8)
+				var w_val := rip * 0.65 + rip2 * 0.35
+				col = col.lightened(w_val * 0.09)
+
+				# Vệt nắng vàng sắc nét đứt đoạn theo gợn sóng
+				var path_w := 0.032 + wt * 0.105
+				var sun_path := exp(-pow((tx - 0.50) / path_w, 2.0))
+				var glint := smoothstep(0.08, 0.58, sun_path * (0.62 + w_val * 1.15))
+				col = col.lerp(Color("ffd984"), glint * 0.82)
+				if glint > 0.72 and w_val > 0.16:
+					col = col.lerp(Color("fff6d1"), 0.55)
+
+				# Bọt sóng trắng vỗ bờ cát (đường cong tự nhiên theo FBM)
+				var foam_y := float(shore_base_y) - 8.0 + sin(tx * 11.0) * 6.0 + noise_detail.get_noise_2d(float(x) * 0.8, 12.0) * 8.0
+				var df := float(y) - foam_y
+				if df > -12.0:
+					var lace := noise_detail.get_noise_2d(float(x) * 1.9, float(y) * 2.8)
+					var foam_a := clampf((1.0 - absf(df) / 9.0) * (0.72 + lace * 0.55), 0.0, 0.90)
+					if df > 0.0:
+						# Nước nông phủ lên cát ướt
+						var wet_sand := Color("6e523a").lerp(Color("285466"), clampf(1.0 - df / 14.0, 0.0, 0.7))
+						col = wet_sand.lerp(Color("f5ebd6"), foam_a)
+					else:
+						col = col.lerp(Color("f5ebd6"), foam_a * 0.85)
+			else:
+				# Bờ cát ẩm chuyển dần sang thảm cỏ ven biển có hạt vi mô FBM
+				var gt := float(y - shore_base_y) / float(h - shore_base_y)
+				var grain := noise_detail.get_noise_2d(float(x) * 2.8, float(y) * 3.4)
+				var macro := noise_clouds.get_noise_2d(float(x) * 1.1, float(y) * 1.6)
+				var sand := Color("826245").lerp(Color("5e452f"), clampf(macro * 0.5 + 0.5, 0.0, 1.0))
+				var grass := Color("1f3822").lerp(Color("142618"), gt)
+				var grass_blend := smoothstep(0.22, 0.68, gt + macro * 0.14)
+				col = sand.lerp(grass, grass_blend)
+				col = col.lightened(grain * 0.08)
+				# Ánh cam ấm hắt từ lửa trại (1050, 596) xuống nền cát
+				var d_fire := Vector2(float(x) - 1050.0, (float(y) - 602.0) * 1.75).length()
+				if d_fire < 185.0:
+					var fg := pow(1.0 - d_fire / 185.0, 2.0) * 0.62
+					col = col.lerp(Color("ff8833"), fg)
+			img.set_pixel(x, y, col)
+
+	# 2) 3 lớp dãy núi đảo lởm chởm FBM có sương khí quyển & viền nắng hoàng hôn
+	var m_configs := [
+		{"base_y": 390, "col": Color("3f4a66"), "haze": Color("a6746b"), "rim": Color("f0a973"), "amp": 122.0, "seed_off": 0.0, "center_dip": 0.22},
+		{"base_y": 396, "col": Color("283e47"), "haze": Color("6b6268"), "rim": Color("d69367"), "amp": 92.0, "seed_off": 340.0, "center_dip": 0.12},
+		{"base_y": 402, "col": Color("1a332e"), "haze": Color("3d524c"), "rim": Color("86ab70"), "amp": 66.0, "seed_off": 790.0, "center_dip": 0.04},
+	]
+	for li: int in range(m_configs.size()):
+		var mc: Dictionary = m_configs[li]
+		var base_y: int = int(mc["base_y"])
+		var m_col: Color = mc["col"]
+		var haze_col: Color = mc["haze"]
+		var rim_col: Color = mc["rim"]
+		var amp: float = float(mc["amp"])
+		var soff: float = float(mc["seed_off"])
+		var cdip: float = float(mc["center_dip"])
+		for x: int in range(w):
+			var tx := float(x) / float(w)
+			# Hai cụm đỉnh đảo hai bên vịnh, giữa thoáng để mặt trời chiếu xuống biển
+			var env := exp(-pow((tx - 0.18) / 0.20, 2.0)) + exp(-pow((tx - 0.83) / 0.21, 2.0)) * 0.95 + cdip * (1.0 - absf(tx - 0.5) * 1.4)
+			var r1 := 1.0 - absf(noise_clouds.get_noise_2d(float(x) * 0.55 + soff, 30.0 + float(li) * 90.0))
+			var r2 := 1.0 - absf(noise_detail.get_noise_2d(float(x) * 0.9 + soff, 120.0 + float(li) * 40.0))
+			var ridge := maxf(0.0, env * (0.58 * r1 + 0.42 * r2) * amp)
+			var top_y := clampi(base_y - int(ridge), 120, base_y)
+			if top_y >= base_y - 1:
+				continue
+			for y: int in range(top_y, base_y + 2):
+				var t_m := float(y - top_y) / maxf(1.0, float(base_y - top_y))
+				var tex_n := noise_detail.get_noise_2d(float(x) * 1.6 + soff, float(y) * 1.6) * 0.08
+				var c := m_col.lerp(haze_col, pow(t_m, 1.35) * 0.55).lightened(tex_n)
+				if y - top_y <= 3:
+					c = rim_col.lerp(c, float(y - top_y) / 4.0)
+				img.set_pixel(x, y, c)
+
+	# 3) Đàn chim biển nhỏ bay ngang bầu trời chiều (5 cánh chim V sắc nét)
+	var birds := [Vector2(455, 168), Vector2(476, 178), Vector2(495, 163), Vector2(812, 152), Vector2(834, 164)]
+	for bp: Vector2 in birds:
+		var bx := int(bp.x)
+		var by := int(bp.y)
+		var bcol := Color("1c2333")
+		_line(img, bx - 7, by - 3, bx, by + 1, bcol, 1)
+		_line(img, bx, by + 1, bx + 7, by - 3, bcol, 1)
+
+	# 4) Lửa trại chi tiết bên bờ cát (1050, 596 — khớp với menu_vista.gdshader UV 0.82, 0.83)
+	var fcx := 1050.0
+	var fcy := 598.0
+	# Đá cuội xếp vòng quanh bếp lửa
+	var stones := [
+		Vector3(fcx - 22, fcy + 5, 6.5), Vector3(fcx - 13, fcy + 10, 6.8),
+		Vector3(fcx, fcy + 12, 7.2), Vector3(fcx + 13, fcy + 10, 6.8),
+		Vector3(fcx + 22, fcy + 5, 6.5), Vector3(fcx - 16, fcy - 1, 5.5),
+		Vector3(fcx + 16, fcy - 1, 5.5),
+	]
+	for st: Vector3 in stones:
+		_ellipse(img, st.x, st.y, st.z, st.z * 0.62, Color("3c3f4a"))
+		_ellipse(img, st.x - 1.5, st.y - 1.2, st.z * 0.55, st.z * 0.36, Color("7d6f6a"))
+	# Khúc củi cháy sém bắt chéo
+	_line(img, int(fcx - 15), int(fcy + 4), int(fcx + 14), int(fcy - 2), Color("361e12"), 4)
+	_line(img, int(fcx - 13), int(fcy - 3), int(fcx + 15), int(fcy + 5), Color("4f2d1b"), 4)
+	# Ngọn lửa 4 tầng sắc nét
+	for fy: int in range(int(fcy - 34), int(fcy + 3)):
+		var ft := float(int(fcy + 3) - fy) / 37.0
+		var sway := sin(float(fy) * 0.28) * 3.0 * ft
+		var hw1 := (1.0 - pow(ft, 1.3)) * 13.5
+		for fx: int in range(int(fcx + sway - hw1), int(fcx + sway + hw1) + 1):
+			_pset(img, fx, fy, Color("d9381e"))
+		if ft < 0.82:
+			var hw2 := (1.0 - pow(ft / 0.82, 1.2)) * 9.5
+			for fx: int in range(int(fcx + sway * 0.7 - hw2), int(fcx + sway * 0.7 + hw2) + 1):
+				_pset(img, fx, fy, Color("ff7b1c"))
+		if ft < 0.58:
+			var hw3 := (1.0 - pow(ft / 0.58, 1.15)) * 6.0
+			for fx: int in range(int(fcx + sway * 0.4 - hw3), int(fcx + sway * 0.4 + hw3) + 1):
+				_pset(img, fx, fy, Color("ffd152"))
+		if ft < 0.32:
+			var hw4 := (1.0 - ft / 0.32) * 3.2
+			for fx: int in range(int(fcx - hw4), int(fcx + hw4) + 1):
+				_pset(img, fx, fy, Color("fff8d6"))
+	# Tàn lửa nhỏ bay lên
+	for sp: Vector2i in [Vector2i(1042, 558), Vector2i(1056, 550), Vector2i(1049, 540), Vector2i(1062, 566), Vector2i(1038, 570)]:
+		_rect(img, sp.x, sp.y, 2, 2, Color("ffdd75"))
+
+	# 5) Rặng cây dừa nhiệt đới & tán dương xỉ sắc nét đóng khung hai bên (chừa thoáng x=180..1100 cho UI)
+	_draw_vista_palm(img, Vector2(68, 705), Vector2(142, 178), 1.0)
+	_draw_vista_palm(img, Vector2(148, 718), Vector2(198, 258), 0.78)
+	_draw_vista_palm(img, Vector2(1212, 705), Vector2(1134, 184), 1.0)
+	_draw_vista_palm(img, Vector2(1132, 718), Vector2(1078, 268), 0.76)
+
+	# Cụm dương xỉ & bụi cây có răng cưa lá FBM ở hai góc dưới (không dùng hình tròn trơn!)
+	var fern_anchors := [
+		Vector3(32, 706, 1.15), Vector3(95, 714, 0.95), Vector3(156, 718, 0.75),
+		Vector3(1248, 706, 1.15), Vector3(1184, 714, 0.95), Vector3(1122, 718, 0.72),
+	]
+	for fa: Vector3 in fern_anchors:
+		var is_left := fa.x < 640.0
+		for k: int in range(7):
+			var ang := (-2.35 + float(k) * 0.30) if is_left else (-0.79 - float(k) * 0.30)
+			var flen := (64.0 + float(k % 3) * 24.0) * fa.z
+			var col_f := Color("0d1f15") if k % 2 == 0 else Color("173322")
+			var rim_f := Color("577d46")
+			var steps := 24
+			for s: int in range(steps):
+				var t := float(s) / float(steps)
+				var fx := fa.x + cos(ang) * flen * t
+				var fy := fa.y + sin(ang) * flen * t + t * t * 18.0
+				var leaf_w := sin(t * PI) * 11.0 * fa.z
+				var perp := Vector2(-sin(ang), cos(ang))
+				_line(img, int(fx - perp.x * leaf_w), int(fy - perp.y * leaf_w), int(fx + perp.x * leaf_w), int(fy + perp.y * leaf_w), col_f, 2)
+				if s % 3 == 0 and t > 0.35:
+					_pset(img, int(fx + (perp.x if is_left else -perp.x) * leaf_w * 0.8), int(fy - 1.0), rim_f)
+
+	_save_asset(img, "ui_menu_bg.png")
+
+
+func _draw_vista_palm(img: Image, base: Vector2, crown: Vector2, scale_f: float) -> void:
+	# Thân dừa cong tự nhiên có đốt vỏ cây + viền sáng mặt trời chiều
+	var ctrl := (base + crown) * 0.5 + Vector2(-42.0 if base.x < 640.0 else 42.0, -24.0) * scale_f
+	var trunk_dk := Color("141b17")
+	var trunk_md := Color("242b22")
+	var trunk_rim := Color("8a6a43")
+	var segs := 44
+	for i: int in range(segs):
+		var t0 := float(i) / float(segs)
+		var t1 := float(i + 1) / float(segs)
+		var p0 := base.lerp(ctrl, t0).lerp(ctrl.lerp(crown, t0), t0)
+		var p1 := base.lerp(ctrl, t1).lerp(ctrl.lerp(crown, t1), t1)
+		var rad := int(maxf(3.0, lerpf(13.0, 5.0, t0) * scale_f))
+		_line(img, int(p0.x), int(p0.y), int(p1.x), int(p1.y), trunk_dk, rad * 2)
+		if i % 2 == 0:
+			_line(img, int(p0.x), int(p0.y), int(p1.x), int(p1.y), trunk_md, maxi(2, rad))
+		var rim_dx := int(float(rad) * (0.65 if base.x < 640.0 else -0.65))
+		_line(img, int(p0.x) + rim_dx, int(p0.y), int(p1.x) + rim_dx, int(p1.y), trunk_rim, 2)
+
+	# Chùm quả dừa dưới tán
+	for ci: int in [-1, 0, 1]:
+		_ellipse(img, crown.x + float(ci) * 6.0 * scale_f, crown.y + 8.0 * scale_f, 5.0 * scale_f, 5.5 * scale_f, Color("292116"))
+
+	# 8 tàu lá dừa uốn cong duyên dáng với từng lá chét rủ xuống
+	var angles := [-2.65, -2.25, -1.78, -1.25, -0.78, -0.35, 0.12, 0.55]
+	for ai: int in range(angles.size()):
+		var ang: float = angles[ai]
+		var flen := (118.0 + float(ai % 3) * 22.0) * scale_f
+		var droop := (48.0 + float(ai % 2) * 18.0) * scale_f
+		var fcol := Color("0f2217") if ai % 2 == 0 else Color("173322")
+		var frim := Color("69874a")
+		var steps := 28
+		var prev_p := crown
+		for s: int in range(1, steps + 1):
+			var t := float(s) / float(steps)
+			var px := crown.x + cos(ang) * flen * t
+			var py := crown.y + sin(ang) * flen * t + t * t * droop
+			var cur_p := Vector2(px, py)
+			_line(img, int(prev_p.x), int(prev_p.y), int(cur_p.x), int(cur_p.y), fcol, 3)
+			if t > 0.12:
+				var leaflet_len := sin(t * PI) * 28.0 * scale_f
+				var dir_x := 1.0 if cos(ang) >= 0.0 else -1.0
+				var lx := px + dir_x * leaflet_len * 0.25
+				var ly := py + leaflet_len
+				_line(img, int(px), int(py), int(lx), int(ly), fcol, 2)
+				if s % 2 == 0:
+					_pset(img, int(px), int(py) - 1, frim)
+			prev_p = cur_p

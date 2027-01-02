@@ -166,9 +166,10 @@ func update_lighting(wind_vec: Vector2, sun_warmth: float, wetness: float) -> vo
 func _process(delta: float) -> void:
 	if GameState.low_spec or _world == null or _wg == null:
 		return
-	var p: Node2D = _world.get("local_player")
-	if not is_instance_valid(p):
+	var p_raw = _world.get("local_player")
+	if not is_instance_valid(p_raw) or not (p_raw is Node2D):
 		return
+	var p: Node2D = p_raw
 
 	# Cập nhật vị trí người chơi & tối đa 3 con thú gần nhất để cỏ rạp theo bước chân
 	if _grass_mat:

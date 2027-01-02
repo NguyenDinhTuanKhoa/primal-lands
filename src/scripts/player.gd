@@ -11,7 +11,9 @@ extends CharacterBody2D
 @onready var camera: Camera2D = $Camera2D
 
 const INTERACT_RADIUS := 56.0
+const REVIVE_RADIUS := 78.0
 const RECOLOR_SHADER := preload("res://shaders/player_recolor.gdshader")
+const LIMBS_SCRIPT := preload("res://scripts/player_limbs.gd")
 const HIT_COOLDOWN := 0.42
 const FIRE_WARM_RADIUS := 165.0
 const MOVE_ACCEL := 980.0
@@ -23,6 +25,9 @@ var mounted_dino: Animal = null
 var display_name := "Người chơi"
 var is_downed := false
 var _bleedout_timer := 0.0
+var _downed_beacon: Node2D
+var _beacon_t := 0.0
+var _death_tween: Tween
 var _name_label: Label
 var _ram_timer := 0.0
 var _mount_walk_t := 0.0
@@ -54,6 +59,18 @@ var _last_build_tile := Vector2i(2147483647, 2147483647)
 
 var _tool_pivot: Node2D
 var _tool: Sprite2D
+var _limbs_back: PlayerLimbs
+var _limbs_front: PlayerLimbs
+var _cur_shirt_col := Color("1c75fd")
+var _cur_pants_col := Color("4d2689")
+var _cur_char_id := "explorer"
+var _attack_t := 0.0
+var _attack_dur := 0.28
+var _attack_aim := Vector2.DOWN
+var _combo_side := 1.0
+var _bow_draw_t := 0.0
+var _remote_last_pos := Vector2.ZERO
+var _remote_vel := Vector2.ZERO
 var _recolor_mat: ShaderMaterial
 var _char_tex: Texture2D
 var _audio_listener: AudioListener2D
@@ -74,6 +91,7 @@ var _remote_held := ""
 var _remote_aim := 0.0
 var _has_remote_aim := false
 var _last_held_sent := ""
+var _pvp_knockback := Vector2.ZERO
 var _aim_net_t := 0.0
 var _last_aim_sent := 999.0
 
@@ -87,6 +105,9 @@ func _ready() -> void:
 	collision_layer = 2   # tầng tương tác không cản đường (vẫn bấm E cứu đồng đội qua _interact_area mask 31)
 	_build_name_label()
 	_build_shadows()
+	_build_downed_beacon()
+	_build_limbs()
+	_remote_last_pos = global_position
 
 	if not is_multiplayer_authority():
 		collision_mask = 0
@@ -95,6 +116,7 @@ func _ready() -> void:
 		# Dựng sẵn tay cầm để vẽ vũ khí/dụng cụ mà người chơi kia đang cầm
 		_build_tool()
 		_tool_pivot.visible = false
+		_order_limb_layers()
 		set_physics_process(false)
 		set_process(true)
 		return
@@ -115,6 +137,7 @@ func _ready() -> void:
 	apply_appearance(GameState.hair_color, GameState.shirt_color, GameState.pants_color, GameState.player_name)
 	GameState.appearance_changed.connect(_on_appearance_changed)
 	GameState.player_downed_changed.connect(_on_local_downed_changed)
+	GameState.player_respawned.connect(on_respawned)
 	var world := get_tree().get_first_node_in_group("world")
 	if world and world.has_method("broadcast_my_appearance"):
 		world.broadcast_my_appearance()
@@ -122,6 +145,7 @@ func _ready() -> void:
 	_build_interact_area()
 	_build_torch_light()
 	_build_tool()
+	_order_limb_layers()
 	_build_vfx()
 
 	_last_health = GameState.health
@@ -171,29 +195,81 @@ func _on_local_downed_changed(down: bool) -> void:
 		world.broadcast_downed_state(down)
 
 
+func _build_downed_beacon() -> void:
+	_downed_beacon = Node2D.new()
+	_downed_beacon.name = "DownedBeacon"
+	_downed_beacon.z_index = -1
+	_downed_beacon.visible = false
+	_downed_beacon.draw.connect(_draw_downed_beacon)
+	add_child(_downed_beacon)
+
+
+func _draw_downed_beacon() -> void:
+	if not _downed_beacon or not _downed_beacon.visible:
+		return
+	var pulse := 0.5 + 0.5 * sin(_beacon_t * 5.2)
+	var rad := 23.0 + pulse * 3.5
+	_downed_beacon.draw_arc(Vector2(0, -2), rad, 0.0, TAU, 28, Color(1.0, 0.34, 0.34, 0.55 + pulse * 0.35), 2.6, true)
+	_downed_beacon.draw_arc(Vector2(0, -2), rad - 4.0, 0.0, TAU, 24, Color(1.0, 0.86, 0.38, 0.45 + pulse * 0.35), 1.6, true)
+	# Dấu thập y tế ✚ sáng rõ ở cạnh vòng cầu cứu
+	var cx := Vector2(0, -rad - 5.0)
+	_downed_beacon.draw_line(cx + Vector2(-4.0, 0), cx + Vector2(4.0, 0), Color("181425"), 4.2)
+	_downed_beacon.draw_line(cx + Vector2(0, -4.0), cx + Vector2(0, 4.0), Color("181425"), 4.2)
+	_downed_beacon.draw_line(cx + Vector2(-3.5, 0), cx + Vector2(3.5, 0), Color("52e57b"), 2.2)
+	_downed_beacon.draw_line(cx + Vector2(0, -3.5), cx + Vector2(0, 3.5), Color("52e57b"), 2.2)
+
+
 func set_downed(down: bool) -> void:
 	is_downed = down
 	if down:
 		dismount()
-		_bleedout_timer = 25.0
+		_bleedout_timer = GameState.DOWNED_DURATION
 		velocity = Vector2.ZERO
 		if _tool_pivot:
 			_tool_pivot.visible = false
+		if _gun_pivot:
+			_gun_pivot.visible = false
+		if _downed_beacon:
+			_downed_beacon.visible = true
+			_downed_beacon.queue_redraw()
 		if sprite:
 			sprite.rotation_degrees = 78.0
 			sprite.modulate = Color(0.95, 0.55, 0.55)
 	else:
 		_bleedout_timer = 0.0
-		if sprite:
+		if _downed_beacon:
+			_downed_beacon.visible = false
+		if sprite and not GameState.is_dead:
 			sprite.rotation_degrees = 0.0
 			sprite.modulate = Color.WHITE
+		if not GameState.is_dead:
+			_refresh_tool_visibility()
+	_refresh_name_label()
+
+
+## Đứng dậy hoàn toàn sau khi được đồng đội cứu hoặc tự bấm Hồi sinh
+func on_respawned() -> void:
+	if _death_tween and _death_tween.is_valid():
+		_death_tween.kill()
+	is_downed = false
+	_bleedout_timer = 0.0
+	velocity = Vector2.ZERO
+	if _downed_beacon:
+		_downed_beacon.visible = false
+	if sprite:
+		sprite.rotation_degrees = 0.0
+		sprite.modulate = Color.WHITE
+	if is_multiplayer_authority():
+		set_physics_process(true)
+		_last_health = GameState.health
+		update_animation()
 		_refresh_tool_visibility()
 	_refresh_name_label()
 
 
 func get_prompt() -> String:
 	if is_downed:
-		return "E — Cứu %s dậy!" % display_name
+		return "✚ E / Chuột phải — Cứu %s dậy! (%ds)" % [display_name, int(ceilf(maxf(0.0, _bleedout_timer)))]
 	return ""
 
 
@@ -218,9 +294,23 @@ func apply_appearance(hair: Color, shirt: Color, pants: Color, p_name: String = 
 	if not sprite:
 		return
 	var cid := char_id if char_id != "" else (GameState.character_id if is_multiplayer_authority() else "explorer")
+	_cur_shirt_col = shirt
+	_cur_pants_col = pants
+	_cur_char_id = cid
+	if _limbs_front:
+		_limbs_front.shirt_color = shirt
+		_limbs_front.pants_color = pants
+		_limbs_front.char_id = cid
+	if _limbs_back:
+		_limbs_back.shirt_color = shirt
+		_limbs_back.pants_color = pants
+		_limbs_back.char_id = cid
 	_char_tex = GameState.get_character_texture(cid)
 	if _char_tex:
 		sprite.texture = _char_tex
+		sprite.hframes = 6
+		sprite.vframes = 6
+		sprite.offset = Vector2(0, -14)
 	if _recolor_mat == null:
 		_recolor_mat = ShaderMaterial.new()
 		_recolor_mat.shader = RECOLOR_SHADER
@@ -228,6 +318,25 @@ func apply_appearance(hair: Color, shirt: Color, pants: Color, p_name: String = 
 	_recolor_mat.set_shader_parameter("shirt_color", shirt)
 	_recolor_mat.set_shader_parameter("pants_color", pants)
 	sprite.material = _recolor_mat
+
+
+func _build_limbs() -> void:
+	_limbs_back = LIMBS_SCRIPT.new()
+	_limbs_back.name = "LimbsBack"
+	_limbs_back.is_back_layer = true
+	add_child(_limbs_back)
+
+	_limbs_front = LIMBS_SCRIPT.new()
+	_limbs_front.name = "LimbsFront"
+	_limbs_front.is_back_layer = false
+	add_child(_limbs_front)
+
+
+func _order_limb_layers() -> void:
+	if sprite and _limbs_back:
+		move_child(_limbs_back, maxi(0, sprite.get_index()))
+	if _limbs_front:
+		move_child(_limbs_front, get_child_count() - 1)
 
 
 func _build_interact_area() -> void:
@@ -323,7 +432,7 @@ func _on_hotbar_changed(_idx: int) -> void:
 
 
 func _refresh_tool_visibility() -> void:
-	if not _tool_pivot:
+	if not _tool_pivot or not is_inside_tree():
 		return
 
 	var key := _held_visual_key()
@@ -350,6 +459,8 @@ func _held_visual_key() -> String:
 		return "tool:res://assets/item_bow.png"
 	if sel == "iron_sword" and GameState.count("iron_sword") > 0:
 		return "tool:res://assets/item_iron_sword.png"
+	if sel == "war_hammer" and GameState.count("war_hammer") > 0:
+		return "tool:res://assets/item_war_hammer.png"
 	if sel == "pickaxe" and GameState.count("pickaxe") > 0:
 		return "tool:res://assets/item_pickaxe.png"
 	if sel == "axe":
@@ -362,17 +473,35 @@ func _held_visual_key() -> String:
 			return "tool:res://assets/item_dino_spear.png"
 		if GameState.count("spear") > 0:
 			return "tool:res://assets/item_spear.png"
-	if GameState.count("iron_sword") > 0:
-		return "tool:res://assets/item_iron_sword.png"
-	if GameState.count("dino_spear") > 0:
-		return "tool:res://assets/item_dino_spear.png"
-	if GameState.count("spear") > 0:
-		return "tool:res://assets/item_spear.png"
-	if GameState.count("iron_axe") > 0:
-		return "tool:res://assets/item_iron_axe.png"
-	if GameState.has_axe():
-		return "tool:res://assets/item_axe.png"
+	# Ô 1..4 (tài nguyên/đồ ăn) hoặc ô vũ khí chưa sở hữu -> Tay không (Đấm liên hoàn!)
 	return ""
+
+
+func active_weapon_kind() -> String:
+	var key := _held_visual_key() if is_multiplayer_authority() else _remote_held
+	if key.begins_with("gun:"):
+		return "gun"
+	if key.ends_with("item_iron_axe.png"):
+		return "iron_axe"
+	if key.ends_with("item_axe.png"):
+		return "axe"
+	if key.ends_with("item_pickaxe.png"):
+		return "pickaxe"
+	if key.ends_with("item_dino_spear.png"):
+		return "dino_spear"
+	if key.ends_with("item_spear.png"):
+		return "spear"
+	if key.ends_with("item_iron_sword.png"):
+		return "iron_sword"
+	if key.ends_with("item_war_hammer.png"):
+		return "war_hammer"
+	if key.ends_with("item_bow.png"):
+		return "bow"
+	if key.ends_with("item_torch.png"):
+		return "torch"
+	if key.ends_with("item_fishing_rod.png"):
+		return "fishing_rod"
+	return "fist"
 
 
 ## Vẽ vũ khí/dụng cụ theo khoá hiển thị (dùng chung cho cả nhân vật của mình
@@ -440,67 +569,157 @@ func _update_remote_held_pose(delta: float) -> void:
 		_update_tool_pose()
 
 
-## Đặt rìu vào đúng tay theo hướng nhìn
+## Đặt rìu / vũ khí vào đúng bàn tay 2 khớp của PlayerLimbs
 func _update_tool_pose() -> void:
 	if not _tool_pivot or not _tool_pivot.visible:
 		return
-
-	var flip := 1.0
-	var base_pos := Vector2(8, -14)
-	var base_rot := 0.45
-
-	if last_direction.x != 0:
-		flip = -1.0 if last_direction.x < 0 else 1.0
-		base_pos = Vector2(8 * flip, -13)
-		base_rot = -0.55 * flip          # rìu chéo ra ngoài, tựa vai
-	elif last_direction.y < 0:
-		base_pos = Vector2(7, -18)
-		base_rot = -0.75
-	else:
-		base_pos = Vector2(7, -11)
-		base_rot = 0.55
-
-	if not _swinging:
-		_tool_pivot.position = base_pos
-		_tool_pivot.rotation = base_rot
-		_tool.scale = Vector2(_tool_base_scale * flip, _tool_base_scale)
-
-
-func _play_swing() -> void:
-	if not _tool_pivot or not _tool_pivot.visible:
+	if _limbs_front:
+		_tool_pivot.position = _limbs_front.tool_grip_pos
+		_tool_pivot.rotation = _limbs_front.tool_grip_rot
+		_tool_pivot.z_index = -1 if _limbs_front.facing == "up" else 0
+		_tool.scale = Vector2(_tool_base_scale * _limbs_front.tool_flip_x, _tool_base_scale)
 		return
-
-	if _swing_tween and _swing_tween.is_valid():
-		_swing_tween.kill()
-
 	var flip := -1.0 if last_direction.x < 0 else 1.0
-	var start_rot := _tool_pivot.rotation
-	var end_rot := start_rot + 1.15 * flip
+	_tool_pivot.position = Vector2(7.0 * flip, -12.0)
+	_tool_pivot.rotation = 0.45 * flip
+	_tool.scale = Vector2(_tool_base_scale * flip, _tool_base_scale)
 
+
+func _play_swing(aim_override: Vector2 = Vector2.ZERO) -> void:
+	var wkind := active_weapon_kind()
+	var strike_dir := aim_override.normalized() if aim_override.length() > 0.05 else last_direction
+	if strike_dir.length() < 0.05:
+		strike_dir = Vector2.DOWN
+
+	_attack_dur = 0.28 if wkind == "fist" else (0.36 if wkind == "war_hammer" else (0.26 if wkind in ["spear", "dino_spear", "iron_sword"] else 0.30))
+	_attack_t = _attack_dur
+	_attack_aim = strike_dir
+	_combo_side = -_combo_side
 	_swinging = true
-	var slash_color := Color(0.88, 0.95, 1.0, 0.82) if GameState.count("spear") > 0 else Color(1.0, 0.92, 0.75, 0.75)
-	VFX.spawn_slash_arc(get_parent(), global_position + Vector2(0, -10), last_direction, slash_color, 26.0)
-	_swing_tween = create_tween()
-	_swing_tween.tween_property(_tool_pivot, "rotation", end_rot, 0.09) \
-		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	_swing_tween.tween_property(_tool_pivot, "rotation", start_rot, 0.16) \
-		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
-	_swing_tween.tween_callback(func() -> void: _swinging = false)
+	_net_fx("swing", [wkind, strike_dir.x, strike_dir.y, _combo_side])
+
+	var tex: Texture2D = _tool.texture if (_tool_pivot and _tool_pivot.visible and _tool) else null
+	VFX.spawn_weapon_strike_fx(get_parent(), global_position + Vector2(0, -14), strike_dir, wkind, tex, _combo_side)
+	if wkind == "fist":
+		EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_punch_barrage(), global_position, randf_range(0.95, 1.07), -4.0)
+	elif wkind != "gun" and wkind != "bow":
+		EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_weapon_swing(wkind), global_position, randf_range(0.94, 1.08), -6.0)
 
 
 func _process(delta: float) -> void:
 	if not is_multiplayer_authority():
+		if delta > 0.0001:
+			_remote_vel = (global_position - _remote_last_pos) / delta
+			_remote_last_pos = global_position
 		_update_remote_held_pose(delta)
 	_update_gun(delta)
+	# Đồng bộ bóng đổ SunShadow theo frame đủ tay chân của AnimationPlayer TRƯỚC khi đổi sprite sang khung thân+đầu
 	_update_player_shadow(delta)
+	_update_articulated_limbs(delta)
+	if is_downed:
+		_beacon_t += delta
+		if not is_multiplayer_authority():
+			_bleedout_timer = maxf(0.0, _bleedout_timer - delta)
+		if _downed_beacon and _downed_beacon.visible:
+			_downed_beacon.queue_redraw()
+		if _name_label:
+			var sec_left := int(ceilf(maxf(0.0, _bleedout_timer)))
+			_name_label.text = ("✚ ĐANG GỤC (%ds)" % sec_left) if is_multiplayer_authority() else ("✚ CỨU %s! (%ds) [E]" % [display_name, sec_left])
+	elif is_multiplayer_authority() and sprite and not GameState.is_dead:
+		if GameState.spawn_protect_timer > 0.0:
+			var pulse := 0.72 + 0.28 * sin(float(Time.get_ticks_msec()) * 0.022)
+			sprite.modulate = Color(1.0, 1.0, 0.85, pulse)
+		elif sprite.modulate != Color.WHITE:
+			sprite.modulate = Color.WHITE
 	if sprite and not GameState.is_dead and not is_downed and not GameState.low_spec:
-		if velocity.length() < 5.0:
+		if velocity.length() < 5.0 and _attack_t <= 0.0:
 			var rate := 3.4 if GameState.health < 35.0 else 2.2
 			_idle_breath_t += delta * rate
 			var b := sin(_idle_breath_t)
 			sprite.scale = Vector2(1.0 - b * 0.012, 1.0 + b * 0.020)
 		else:
 			sprite.scale = sprite.scale.lerp(Vector2.ONE, clampf(delta * 12.0, 0.0, 1.0))
+
+
+func _update_articulated_limbs(delta: float) -> void:
+	if not _limbs_front or not _limbs_back or not sprite:
+		return
+	if _attack_t > 0.0:
+		_attack_t = maxf(0.0, _attack_t - delta)
+		if _attack_t <= 0.0:
+			_swinging = false
+	if _bow_draw_t > 0.0:
+		_bow_draw_t = maxf(0.0, _bow_draw_t - delta)
+
+	var facing_str := "down"
+	var cur_dir := last_direction if is_multiplayer_authority() else _remote_facing()
+	if absf(cur_dir.x) > 0.05:
+		facing_str = "side"
+	elif cur_dir.y < -0.05:
+		facing_str = "up"
+	else:
+		facing_str = "down"
+
+	# Chuyển Sprite2D sang khung thân+đầu (Col 1: frame 1/7/13) để không bao giờ bị trùng 4 tay 4 chân
+	if sprite.hframes == 6 and sprite.vframes == 6:
+		sprite.frame = 7 if facing_str == "side" else (13 if facing_str == "up" else 1)
+
+	var face_x := -1.0 if sprite.flip_h else 1.0
+	var vel_now := velocity if is_multiplayer_authority() else _remote_vel
+	var wkind := active_weapon_kind()
+	var gun_on := (_gun_pivot != null and _gun_pivot.visible and _gun_id != "")
+
+	_limbs_front.shirt_color = _cur_shirt_col
+	_limbs_front.pants_color = _cur_pants_col
+	_limbs_front.char_id = _cur_char_id
+	_limbs_front.facing = facing_str
+	_limbs_front.face_x = face_x
+	_limbs_front.is_riding = is_riding()
+	_limbs_front.is_downed = is_downed or GameState.is_dead
+	_limbs_front.weapon_kind = wkind
+	_limbs_front.attack_t = _attack_t
+	_limbs_front.attack_dur = _attack_dur
+	_limbs_front.combo_side = _combo_side
+	_limbs_front.bow_draw_t = _bow_draw_t
+	_limbs_front.gun_active = gun_on
+	_limbs_front.gun_reloading = (_reload_t > 0.0)
+
+	if gun_on:
+		var aim_v := Vector2.from_angle(_gun_pivot.rotation)
+		var g_off := Vector2(-_gun_kick, 0.0).rotated(_gun_pivot.rotation)
+		var fore_d := 3.2 if _gun_id == "pistol" else (11.5 if _gun_id in ["rifle", "sniper"] else 9.0)
+		_limbs_front.aim_dir = aim_v
+		_limbs_front.gun_grip_local = _gun_pivot.position + g_off
+		_limbs_front.gun_forend_local = _gun_pivot.position + g_off + aim_v * fore_d
+	elif _attack_t > 0.0:
+		_limbs_front.aim_dir = _attack_aim
+	else:
+		_limbs_front.aim_dir = cur_dir if cur_dir.length() > 0.05 else Vector2(face_x, 0.0)
+
+	_limbs_front.update_kinematics(delta, vel_now, GameState.sprinting if is_multiplayer_authority() else (vel_now.length() > 135.0))
+	_limbs_back.copy_pose_from(_limbs_front)
+
+	# Đồng bộ nhịp nhún & nghiêng thân của Sprite2D khớp khít với khớp hông & vai
+	var base_spr_pos := Vector2(0, -13.0) if is_riding() else Vector2.ZERO
+	if not is_downed and not GameState.is_dead:
+		if not (_lunge_tween and _lunge_tween.is_valid()):
+			sprite.position = base_spr_pos + Vector2(_limbs_front.torso_lean.x, _limbs_front.torso_bob + _limbs_front.torso_lean.y)
+		sprite.rotation = _limbs_front.torso_tilt
+		_limbs_front.position = Vector2(0, base_spr_pos.y)
+		_limbs_back.position = Vector2(0, base_spr_pos.y)
+		_limbs_front.rotation = 0.0
+		_limbs_back.rotation = 0.0
+		_limbs_front.modulate = sprite.modulate
+		_limbs_back.modulate = sprite.modulate
+	else:
+		_limbs_front.position = sprite.position
+		_limbs_back.position = sprite.position
+		_limbs_front.rotation = sprite.rotation
+		_limbs_back.rotation = sprite.rotation
+		_limbs_front.modulate = sprite.modulate
+		_limbs_back.modulate = sprite.modulate
+
+	_update_tool_pose()
 
 
 func _update_player_shadow(delta: float) -> void:
@@ -576,6 +795,9 @@ func _physics_process(delta: float) -> void:
 	if _warmth_scan_t <= 0.0:
 		_warmth_scan_t = 0.15
 		_update_warmth()
+		var cur_hk := _held_visual_key()
+		if cur_hk != _last_held_sent:
+			_refresh_tool_visibility()
 		if _recolor_mat:
 			var linfo := TimeManager.get_sun_lighting_info()
 			_recolor_mat.set_shader_parameter("sun_dir", linfo["sun_dir"])
@@ -623,22 +845,31 @@ func handle_movement(delta: float) -> void:
 	var input_direction: Vector2 = Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var amulet_mult := 1.15 if GameState.count("primal_amulet") > 0 else 1.0
 
+	_pvp_knockback = _pvp_knockback.lerp(Vector2.ZERO, clampf(delta * 9.0, 0.0, 1.0))
 	if is_riding():
 		GameState.sprinting = false
 		var raw_spd := 158.0
 		match mounted_dino.species:
 			"horse": raw_spd = 232.0
+			"zebra": raw_spd = 228.0
 			"ostrich": raw_spd = 228.0
+			"kangaroo": raw_spd = 226.0
 			"tiger": raw_spd = 224.0
+			"lion": raw_spd = 222.0
 			"snow_leopard": raw_spd = 222.0
+			"wolf": raw_spd = 220.0
 			"parasaur": raw_spd = 215.0
 			"reindeer": raw_spd = 214.0
+			"giraffe": raw_spd = 210.0
 			"deer": raw_spd = 208.0
+			"camel": raw_spd = 204.0
 			"bear": raw_spd = 176.0
 			"buffalo": raw_spd = 172.0
 			"stegosaurus": raw_spd = 168.0
+			"rhino": raw_spd = 166.0
 			"triceratops": raw_spd = 158.0
 			"elephant": raw_spd = 156.0
+			"hippo": raw_spd = 154.0
 			"mammoth": raw_spd = 152.0
 			"brachiosaurus": raw_spd = 148.0
 			"ankylosaurus": raw_spd = 146.0
@@ -646,6 +877,8 @@ func handle_movement(delta: float) -> void:
 		var target_vel := input_direction * mount_spd
 		var rate := MOVE_ACCEL * 1.25 if input_direction != Vector2.ZERO else MOVE_FRICTION
 		velocity = velocity.move_toward(target_vel, rate * delta)
+		if _pvp_knockback.length_squared() > 4.0:
+			velocity += _pvp_knockback * delta * 8.0
 		move_and_slide()
 		GameState.distance_traveled += velocity.length() * delta
 		_sync_mounted_dino(delta)
@@ -660,6 +893,8 @@ func handle_movement(delta: float) -> void:
 	var target_vel := input_direction * current_speed
 	var rate := MOVE_ACCEL if input_direction != Vector2.ZERO else MOVE_FRICTION
 	velocity = velocity.move_toward(target_vel, rate * delta)
+	if _pvp_knockback.length_squared() > 4.0:
+		velocity += _pvp_knockback * delta * 8.0
 	move_and_slide()
 	GameState.distance_traveled += velocity.length() * delta
 
@@ -667,8 +902,51 @@ func handle_movement(delta: float) -> void:
 		_dust.emitting = (not GameState.low_spec) and want_sprint and velocity.length() > 40.0
 
 
+var remote_riding := false
+var _remote_wkind := "fist"
+
+
 func is_riding() -> bool:
+	if remote_riding and not is_multiplayer_authority():
+		return true
 	return is_instance_valid(mounted_dino) and not mounted_dino.is_dead()
+
+
+func _net_fx(kind: String, data: Array) -> void:
+	if not is_multiplayer_authority():
+		return
+	var w := get_tree().get_first_node_in_group("world")
+	if w and w.has_method("broadcast_player_fx"):
+		w.broadcast_player_fx(kind, data)
+
+
+## Nhận hiệu ứng từ máy của người chơi kia: vung đòn, bắn tên/phóng giáo, cưỡi thú
+func play_remote_fx(kind: String, data: Array) -> void:
+	match kind:
+		"ride":
+			remote_riding = bool(data[0])
+			if sprite:
+				sprite.position = Vector2(0, -13) if remote_riding else Vector2.ZERO
+		"swing":
+			_remote_wkind = String(data[0])
+			var sdir := Vector2(float(data[1]), float(data[2]))
+			_attack_dur = 0.28 if _remote_wkind == "fist" else 0.30
+			_attack_t = _attack_dur
+			_attack_aim = sdir
+			_combo_side = float(data[3])
+			_swinging = true
+			var tex: Texture2D = _tool.texture if (_tool_pivot and _tool_pivot.visible and _tool) else null
+			VFX.spawn_weapon_strike_fx(get_parent(), global_position + Vector2(0, -14), sdir, _remote_wkind, tex, _combo_side)
+			if _remote_wkind == "fist":
+				EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_punch_barrage(), global_position, randf_range(0.95, 1.07), -4.0)
+			elif _remote_wkind != "gun" and _remote_wkind != "bow":
+				EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_weapon_swing(_remote_wkind), global_position, randf_range(0.94, 1.08), -6.0)
+		"proj":
+			_bow_draw_t = 0.22
+			var pdir := Vector2(float(data[3]), float(data[4]))
+			if String(data[0]).contains("arrow"):
+				VFX.spawn_weapon_strike_fx(get_parent(), global_position + Vector2(0, -14), pdir, "bow")
+			_spawn_projectile(String(data[0]), pdir, float(data[5]), float(data[6]), 0.0, float(data[7]), true)
 
 
 func toggle_mount() -> bool:
@@ -700,6 +978,7 @@ func toggle_mount() -> bool:
 		return false
 
 	mounted_dino = best_dino
+	_net_fx("ride", [true])
 	mounted_dino.is_mounted = true
 	_mount_walk_t = 0.0
 	_mount_net_t = 0.0
@@ -720,6 +999,14 @@ func toggle_mount() -> bool:
 		"buffalo": perk = "Trâu nước húc xuyên bụi rậm & quái vật!"
 		"brachiosaurus": perk = "Bước chân khổng lồ húc đổ cây, đá & quái vật!"
 		"tiger": perk = "Chúa Sơn Lâm lao xé gió & hạ gục kẻ địch!"
+		"lion": perk = "Sư tử bờm vàng oai vệ lao vào húc gục kẻ địch!"
+		"wolf": perk = "Sói xám rừng sâu phi nhanh như gió & hộ vệ chủ!"
+		"zebra": perk = "Ngựa vằn thảo nguyên phi nước đại siêu tốc!"
+		"giraffe": perk = "Hươu cao cổ sải bước dài vượt mọi địa hình!"
+		"camel": perk = "Lạc đà hai bướu bền bỉ băng qua vùng đá & sa mạc!"
+		"kangaroo": perk = "Kangaroo bật nhảy xa thần tốc qua cánh đồng!"
+		"rhino": perk = "Tê giác một sừng húc vỡ cây, đá & quái vật!"
+		"hippo": perk = "Hà mã đầm lầy dũng mãnh ủi bay mọi kẻ địch!"
 		"bear": perk = "Gấu nâu hộ vệ dũng mãnh húc văng quái vật!"
 		"snow_leopard": perk = "Báo tuyết lướt băng nhanh như chớp!"
 		"ostrich": perk = "Đà điểu chạy nước rút siêu tốc!"
@@ -731,6 +1018,8 @@ func toggle_mount() -> bool:
 
 
 func dismount() -> void:
+	if mounted_dino != null:
+		_net_fx("ride", [false])
 	if is_instance_valid(mounted_dino):
 		var dname := String(mounted_dino.name)
 		var dflip := bool(mounted_dino._sprite.flip_h) if mounted_dino._sprite else false
@@ -759,16 +1048,18 @@ func _sync_mounted_dino(delta: float) -> void:
 	if mounted_dino._sprite:
 		if absf(last_direction.x) > 0.05:
 			mounted_dino._sprite.flip_h = last_direction.x > 0
+		var has_articulated := (mounted_dino._limbs_front != null and not GameState.low_spec)
 		if velocity.length() > 8.0:
 			_mount_walk_t += delta * 15.0
-			var bob := -absf(sin(_mount_walk_t)) * 3.0
-			mounted_dino._sprite.position.y = bob
-			mounted_dino._sprite.rotation = sin(_mount_walk_t) * 0.045
-			if mounted_dino._sprite.hframes > 1:
-				mounted_dino._sprite.frame = int(_mount_walk_t * 0.9) % mounted_dino._sprite.hframes
+			var bob := mounted_dino._limbs_front.torso_bob if has_articulated else (-absf(sin(_mount_walk_t)) * 3.0)
+			if not has_articulated:
+				mounted_dino._sprite.position.y = bob
+				mounted_dino._sprite.rotation = sin(_mount_walk_t) * 0.045
+				if mounted_dino._sprite.hframes > 1:
+					mounted_dino._sprite.frame = int(_mount_walk_t * 0.9) % mounted_dino._sprite.hframes
 			if sprite and not (_lunge_tween and _lunge_tween.is_valid()):
 				sprite.position = Vector2(0, -13.0 + bob)
-		else:
+		elif not has_articulated:
 			mounted_dino._sprite.position.y = 0.0
 			mounted_dino._sprite.rotation = 0.0
 			if mounted_dino._sprite.hframes > 1:
@@ -776,7 +1067,7 @@ func _sync_mounted_dino(delta: float) -> void:
 		if mounted_dino._sun_shadow:
 			VFX.sync_sun_shadow(mounted_dino._sun_shadow, mounted_dino._sprite)
 
-	if mounted_dino.species in ["triceratops", "ankylosaurus", "stegosaurus", "mammoth", "brachiosaurus", "elephant", "buffalo", "tiger", "bear", "snow_leopard"] and velocity.length() > 50.0:
+	if mounted_dino.species in ["triceratops", "ankylosaurus", "stegosaurus", "mammoth", "brachiosaurus", "elephant", "buffalo", "tiger", "lion", "wolf", "rhino", "hippo", "bear", "snow_leopard"] and velocity.length() > 50.0:
 		_ram_timer -= delta
 		if _ram_timer <= 0.0:
 			_try_triceratops_ram()
@@ -849,19 +1140,35 @@ func _update_target() -> void:
 	var best_pri := 99
 	var best_dist := INF
 
+	# Ưu tiên CAO NHẤT (-1): quét trực tiếp đồng đội đang gục trong bán kính REVIVE_RADIUS (78px)
+	# để không bao giờ bị hụt do hitbox chân nhỏ hoặc bị cây/quái che mất!
+	for p_node in get_tree().get_nodes_in_group("player"):
+		if p_node == self or not is_instance_valid(p_node) or not (p_node is Node2D):
+			continue
+		if not bool(p_node.get("is_downed")):
+			continue
+		var dp := global_position.distance_to((p_node as Node2D).global_position)
+		if dp <= REVIVE_RADIUS:
+			var d2 := dp * dp
+			if -1 < best_pri or (-1 == best_pri and d2 < best_dist):
+				best_pri = -1
+				best_dist = d2
+				best = p_node as Node2D
+
 	# Ưu tiên theo hạng, cùng hạng thì lấy gần nhất:
-	# 0 kẻ địch · 1 tài nguyên + đất trồng · 2 lửa trại · 3 hàng rào
-	for body in _interact_area.get_overlapping_bodies():
-		if not body.has_method("interact"):
-			continue
-		var pri := _target_priority(body)
-		if pri >= 99:
-			continue
-		var d := global_position.distance_squared_to(body.global_position)
-		if pri < best_pri or (pri == best_pri and d < best_dist):
-			best_pri = pri
-			best_dist = d
-			best = body
+	# -1 đồng đội đang gục · 0 kẻ địch · 1 tài nguyên + đất trồng · 2 lửa trại · 3 hàng rào
+	if best_pri >= 0:
+		for body in _interact_area.get_overlapping_bodies():
+			if not body.has_method("interact"):
+				continue
+			var pri := _target_priority(body)
+			if pri >= 99:
+				continue
+			var d := global_position.distance_squared_to(body.global_position)
+			if pri < best_pri or (pri == best_pri and d < best_dist):
+				best_pri = pri
+				best_dist = d
+				best = body
 
 	# lửa trại không có va chạm nên phải quét theo nhóm
 	# (>= 2 để lửa trại còn so được khoảng cách với cửa/rương cùng hạng 2;
@@ -1071,15 +1378,30 @@ func _try_hit() -> void:
 	if not current_target.has_method("interact"):
 		return
 
+	var to_t := current_target.global_position - global_position
+	if to_t.length() > 2.0:
+		var tn := to_t.normalized()
+		if absf(tn.x) >= absf(tn.y):
+			last_direction = Vector2(signf(tn.x), 0)
+		else:
+			last_direction = Vector2(0, signf(tn.y))
+		if sprite:
+			sprite.flip_h = last_direction.x < 0
+
 	_hit_timer = HIT_COOLDOWN
 	current_target.interact(self)
 	_play_lunge()
-	_play_swing()
-	shake_camera(1.8, 0.08)
+	_play_swing(to_t)
+	shake_camera(2.1 if active_weapon_kind() == "fist" else 1.8, 0.09)
 	_refresh_hint()
 
 
 func _try_mouse_attack() -> void:
+	# Nếu đang đứng cạnh đồng đội bị gục -> bấm chuột trái cứu ngay (kể cả khi đang cầm súng/cung!)
+	if is_instance_valid(current_target) and current_target.is_in_group("player") and bool(current_target.get("is_downed")):
+		_try_hit()
+		return
+
 	var aim := (get_global_mouse_position() - global_position)
 	if aim.length() > 2.0:
 		var n := aim.normalized()
@@ -1110,23 +1432,90 @@ func _try_mouse_attack() -> void:
 	if GameState.selected_item() == "spear" and has_any_spear and aim.length() > 4.0:
 		_shoot_spear(aim.normalized())
 	else:
+		if active_weapon_kind() == "war_hammer":
+			_hit_timer = 0.40
 		_play_lunge()
-		_play_swing()
-		EventBus.play_sfx_2d.emit(load("res://assets/sfx_chop.wav"), global_position, randf_range(1.15, 1.3), -12.0)
+		_play_swing(aim)
+		if GameState.in_solo_arena:
+			_try_solo_melee_hit(aim.normalized() if aim.length() > 1.0 else last_direction, active_weapon_kind())
+
+
+func apply_pvp_knockback(impulse: Vector2) -> void:
+	_pvp_knockback += impulse
+	if sprite:
+		sprite.modulate = Color(2.0, 1.25, 1.25)
+		var tw := create_tween()
+		tw.tween_property(sprite, "modulate", Color.WHITE, 0.16)
+	shake_camera(3.6, 0.14)
+
+
+func _try_solo_melee_hit(dir: Vector2, wkind: String) -> void:
+	var w := get_tree().get_first_node_in_group("world")
+	if w == null:
+		return
+	var reach := 74.0 if wkind == "war_hammer" else (64.0 if wkind in ["iron_sword", "spear", "dino_spear"] else 56.0)
+	var dmg := 28.0 if wkind == "war_hammer" else (20.0 if wkind == "iron_sword" else (18.0 if wkind in ["iron_axe", "spear", "dino_spear"] else (14.0 if wkind in ["axe", "pickaxe"] else 10.0)))
+	var knock := 260.0 if wkind == "war_hammer" else 140.0
+	var wlabel := "Búa Chiến Sắt" if wkind == "war_hammer" else ("Kiếm Sắt" if wkind == "iron_sword" else ("Rìu" if wkind in ["axe", "iron_axe"] else "Cận chiến"))
+	var space := get_world_2d().direct_space_state
+	var origin := global_position + Vector2(0, -10)
+
+	# 1) Đập thùng gỗ chắn đạn trong Phòng Solo (Búa Chiến phá thùng cực nhanh!)
+	var arena := get_tree().get_first_node_in_group("solo_arena")
+	if arena and arena.has_method("damage_cover"):
+		var q_cov := PhysicsRayQueryParameters2D.create(origin, origin + dir * reach, 1 | 8, [get_rid()])
+		var h_cov := space.intersect_ray(q_cov)
+		if not h_cov.is_empty():
+			var c_obj: Object = h_cov["collider"]
+			if c_obj is StaticBody2D and c_obj.has_meta("cover_id"):
+				arena.damage_cover(int(c_obj.get_meta("cover_id")), dmg * 1.4, true)
+
+	# 2) Đánh trúng đối thủ (người chơi kia trong LAN hoặc Đấu Sĩ Tập Luyện) nếu không bị tường/bao cát chắn
+	var candidates: Array = []
+	for p in get_tree().get_nodes_in_group("player"):
+		if p != self and is_instance_valid(p):
+			candidates.append(p)
+	for b in get_tree().get_nodes_in_group("solo_bot"):
+		if is_instance_valid(b):
+			candidates.append(b)
+	for tgt in candidates:
+		var tnode := tgt as Node2D
+		if tnode == null:
+			continue
+		var to_t := tnode.global_position - global_position
+		var dist := to_t.length()
+		if dist > reach or dist < 0.01:
+			continue
+		if dir.dot(to_t / dist) < 0.25 and dist > 26.0:
+			continue
+		# Kiểm tra vật cản (tường/bao cát/trụ đá) ở giữa -> núp sau tường sẽ không bị đập xuyên tường!
+		var q_los := PhysicsRayQueryParameters2D.create(origin, tnode.global_position + Vector2(0, -10), 1 | 8, [get_rid()])
+		if not space.intersect_ray(q_los).is_empty():
+			continue
+		if tnode.has_meta("is_solo_bot") and arena and arena.has_method("damage_practice_bot"):
+			arena.damage_practice_bot(dmg, global_position, wlabel)
+			VFX.spawn_hit_ring(get_parent(), tnode.global_position + Vector2(0, -12))
+			VFX.spawn_floating_text(get_parent(), tnode.global_position + Vector2(0, -24), "-%d" % int(dmg), Color("ffd166"))
+		elif w.has_method("pvp_damage_player"):
+			w.pvp_damage_player(tnode, dmg, wlabel, global_position, knock)
+			VFX.spawn_hit_ring(get_parent(), tnode.global_position + Vector2(0, -12))
+			VFX.spawn_floating_text(get_parent(), tnode.global_position + Vector2(0, -24), "-%d" % int(dmg), Color("ffd166"))
 
 
 func _shoot_arrow(dir: Vector2) -> void:
 	if not GameState.remove_item("arrow", 1):
 		GameState.message_requested.emit("Đã hết Mũi tên — mở C vót thêm tên (1 Gỗ + 1 Đá = 6 tên)!", Color("ffb84d"))
 		return
+	_bow_draw_t = 0.22
 	_play_lunge()
+	VFX.spawn_weapon_strike_fx(get_parent(), global_position + Vector2(0, -14), dir, "bow")
 	EventBus.play_sfx_2d.emit(load("res://assets/sfx_hit.wav"), global_position, 1.65, -7.0)
 	_spawn_projectile("res://assets/item_arrow.png", dir, 360.0, 0.28, 5.5, dir.angle() + PI * 0.25)
 
 
 func _shoot_spear(dir: Vector2) -> void:
 	_play_lunge()
-	_play_swing()
+	_play_swing(dir)
 	EventBus.play_sfx_2d.emit(load("res://assets/sfx_hit.wav"), global_position, 1.35, -6.0)
 	var use_dino := GameState.count("dino_spear") > 0
 	var sp_tex := "res://assets/item_dino_spear.png" if use_dino else "res://assets/item_spear.png"
@@ -1134,11 +1523,13 @@ func _shoot_spear(dir: Vector2) -> void:
 	_spawn_projectile(sp_tex, dir, 250.0, 0.32, sp_dmg, dir.angle() + PI * 0.5)
 
 
-func _spawn_projectile(tex_path: String, dir: Vector2, dist: float, dur: float, dmg: float, rot: float) -> void:
+func _spawn_projectile(tex_path: String, dir: Vector2, dist: float, dur: float, dmg: float, rot: float, visual_only: bool = false) -> void:
+	if not visual_only:
+		_net_fx("proj", [tex_path, 0.0, 0.0, dir.x, dir.y, dist, dur, rot])
 	var proj := Area2D.new()
 	proj.name = "PlayerProjectile"
 	proj.collision_layer = 0
-	proj.collision_mask = 4 | 16 | 1   # kẻ địch (4) · thú hoang (16) · vật cản (1)
+	proj.collision_mask = 0 if visual_only else ((1 | 2 | 4 | 8 | 16) if GameState.in_solo_arena else (4 | 16 | 1))
 	proj.z_index = 8
 	proj.global_position = global_position + Vector2(0, -10) + dir * 14.0
 
@@ -1148,6 +1539,18 @@ func _spawn_projectile(tex_path: String, dir: Vector2, dist: float, dur: float, 
 	spr.scale = Vector2(ps, ps)
 	spr.rotation = rot
 	proj.add_child(spr)
+
+	# Vệt gió mảnh kéo sau mũi tên / ngọn giáo đang bay
+	if not GameState.low_spec:
+		var wake := Line2D.new()
+		wake.width = 2.6
+		wake.default_color = Color(0.92, 0.98, 1.0, 0.72)
+		var wgrad := Gradient.new()
+		wgrad.set_color(0, Color(0.92, 0.98, 1.0, 0.0))
+		wgrad.set_color(1, Color(1.0, 1.0, 1.0, 0.82))
+		wake.gradient = wgrad
+		wake.points = PackedVector2Array([-dir * 22.0, Vector2.ZERO])
+		proj.add_child(wake)
 
 	var col := CollisionShape2D.new()
 	var cs := CircleShape2D.new()
@@ -1172,7 +1575,22 @@ func _spawn_projectile(tex_path: String, dir: Vector2, dist: float, dur: float, 
 			body.hurt(dmg * 3.2, global_position)
 			VFX.spawn_burst(get_parent(), proj.global_position, Color(0.95, 0.55, 0.55, 0.9), 6, 80.0, 0.75, 100.0)
 			proj.queue_free()
+		elif GameState.in_solo_arena and body != self and (body.is_in_group("player") or body.has_meta("is_solo_bot")):
+			var pvp_d := 22.0
+			var arena_p := get_tree().get_first_node_in_group("solo_arena")
+			var w_p := get_tree().get_first_node_in_group("world")
+			if body.has_meta("is_solo_bot") and arena_p and arena_p.has_method("damage_practice_bot"):
+				arena_p.damage_practice_bot(pvp_d, global_position, "Cung / Giáo")
+			elif w_p and w_p.has_method("pvp_damage_player"):
+				w_p.pvp_damage_player(body, pvp_d, "Cung / Giáo", global_position, 130.0)
+			VFX.spawn_hit_ring(get_parent(), proj.global_position)
+			VFX.spawn_floating_text(get_parent(), proj.global_position + Vector2(0, -10), "-%d" % int(pvp_d), Color("ffd166"))
+			proj.queue_free()
 		elif body is StaticBody2D:
+			if GameState.in_solo_arena and body.has_meta("cover_id"):
+				var arena_c := get_tree().get_first_node_in_group("solo_arena")
+				if arena_c and arena_c.has_method("damage_cover"):
+					arena_c.damage_cover(int(body.get_meta("cover_id")), 18.0, true)
 			VFX.spawn_burst(get_parent(), proj.global_position, Color(0.85, 0.80, 0.70, 0.8), 4, 60.0, 0.65, 120.0)
 			proj.queue_free()
 	)
@@ -1215,10 +1633,14 @@ func _on_died() -> void:
 		_gun_pivot.visible = false
 	_set_aim_cursor(false)
 	EventBus.interact_hint_changed.emit("")
+	if _downed_beacon:
+		_downed_beacon.visible = GameState.is_lan_session()
 	if sprite:
-		var tw := create_tween()
-		tw.tween_property(sprite, "modulate", Color(0.6, 0.35, 0.35), 0.4)
-		tw.parallel().tween_property(sprite, "rotation_degrees", 90.0, 0.5)
+		if _death_tween and _death_tween.is_valid():
+			_death_tween.kill()
+		_death_tween = create_tween()
+		_death_tween.tween_property(sprite, "modulate", Color(0.6, 0.35, 0.35), 0.4)
+		_death_tween.parallel().tween_property(sprite, "rotation_degrees", 90.0, 0.5)
 	set_physics_process(false)
 
 
@@ -1501,8 +1923,9 @@ func _gun_trace(from_pos: Vector2, dir: Vector2, g: Dictionary, show_numbers: bo
 	var cursor := from_pos
 	var end_pos := to_pos
 	var kind := "none"
+	var ray_mask := (1 | 2 | 4 | 8 | 16) if GameState.in_solo_arena else (1 | 4 | 8 | 16)
 	for _i in 10:
-		var q := PhysicsRayQueryParameters2D.create(cursor, to_pos, 1 | 4 | 8 | 16, excl)
+		var q := PhysicsRayQueryParameters2D.create(cursor, to_pos, ray_mask, excl)
 		var hit := space.intersect_ray(q)
 		if hit.is_empty():
 			end_pos = to_pos
@@ -1514,6 +1937,19 @@ func _gun_trace(from_pos: Vector2, dir: Vector2, g: Dictionary, show_numbers: bo
 			excl.append(rid)          # mặt nước: đạn bay qua
 			cursor = pos
 			continue
+		if GameState.in_solo_arena and col != self and col is Node and (col.is_in_group("player") or col.has_meta("is_solo_bot")):
+			var pvp_dmg := dmg * 1.15
+			var gun_name := String(g.get("name", "Súng"))
+			var arena_g := get_tree().get_first_node_in_group("solo_arena")
+			var w_g := get_tree().get_first_node_in_group("world")
+			if col.has_meta("is_solo_bot") and arena_g and arena_g.has_method("damage_practice_bot"):
+				arena_g.damage_practice_bot(pvp_dmg, global_position, gun_name)
+			elif w_g and w_g.has_method("pvp_damage_player"):
+				w_g.pvp_damage_player(col as Node2D, pvp_dmg, gun_name, global_position, 95.0)
+			_gun_hit_fx(pos, true, pvp_dmg, show_numbers)
+			kind = "flesh"
+			end_pos = pos
+			break
 		if col is Enemy:
 			var en := col as Enemy
 			if en.is_dead():
@@ -1546,7 +1982,11 @@ func _gun_trace(from_pos: Vector2, dir: Vector2, g: Dictionary, show_numbers: bo
 			excl.append(rid)
 			cursor = pos
 			continue
-		# Cây / đá / công trình
+		# Cây / đá / công trình / chỗ núp trong Phòng Solo
+		if GameState.in_solo_arena and col is StaticBody2D and col.has_meta("cover_id"):
+			var arena_sc := get_tree().get_first_node_in_group("solo_arena")
+			if arena_sc and arena_sc.has_method("damage_cover"):
+				arena_sc.damage_cover(int(col.get_meta("cover_id")), dmg, true)
 		end_pos = pos
 		kind = "solid"
 		_gun_hit_fx(pos, false, 0.0, false)
@@ -1636,6 +2076,7 @@ func _spawn_muzzle_flash(g: Dictionary) -> void:
 	# Khói thuốc súng mảnh tản lên từ đầu nòng
 	var parent := get_parent()
 	if parent != null:
+		VFX.spawn_weapon_strike_fx(parent, _muzzle_world(g), Vector2.from_angle(_gun_pivot.rotation), "gun_blast")
 		var smoke := CPUParticles2D.new()
 		smoke.texture = VFX.get_pixel_texture()
 		smoke.global_position = _muzzle_world(g)

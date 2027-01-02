@@ -63,6 +63,11 @@ var _has_sheet := false
 var _sprite: Sprite2D
 var _sun_shadow: Sprite2D
 var _tex_normal: Texture2D
+var _limbs_back: CreatureLimbs
+var _limbs_front: CreatureLimbs
+var _call_pulse := 0.0
+var _mount_prev_pos := Vector2.ZERO
+var _shadow_walk_frame := 0
 
 
 func _ready() -> void:
@@ -76,23 +81,32 @@ func _ready() -> void:
 		"mammoth": hp = 95.0
 		"elephant": hp = 92.0
 		"ankylosaurus": hp = 85.0
+		"rhino": hp = 82.0
+		"hippo": hp = 78.0
 		"triceratops": hp = 75.0
 		"stegosaurus": hp = 70.0
 		"bear": hp = 66.0
+		"lion": hp = 62.0
 		"tiger": hp = 58.0
+		"giraffe": hp = 56.0
 		"tortoise": hp = 55.0
 		"buffalo": hp = 54.0
 		"parasaur": hp = 52.0
+		"camel": hp = 52.0
 		"snow_leopard": hp = 48.0
 		"panda": hp = 45.0
 		"cow": hp = 44.0
+		"zebra": hp = 44.0
 		"horse": hp = 42.0
+		"wolf": hp = 42.0
+		"kangaroo": hp = 40.0
 		"pterosaur": hp = 38.0
 		"ostrich": hp = 38.0
 		"reindeer": hp = 36.0
 		"eagle": hp = 30.0
 		"deer": hp = 28.0
 		"dog": hp = 26.0
+		"owl": hp = 24.0
 		"monkey": hp = 22.0
 		"peacock": hp = 20.0
 		"arctic_fox": hp = 20.0
@@ -134,13 +148,87 @@ func _build_visual() -> void:
 		_sprite.offset = Vector2(0, -_tex_normal.get_height() * 0.5 + 2.0)
 	if not GameState.low_spec:
 		_sprite.material = VFX.get_entity_lit_material()
+
+	if CreatureLimbs.has_rig(species):
+		_limbs_back = CreatureLimbs.new()
+		_limbs_back.name = "LimbsBack"
+		_limbs_back.setup(species, true)
+		add_child(_limbs_back)
+
 	add_child(_sprite)
 	_sun_shadow = VFX.attach_sun_shadow(self, _sprite, 2.0)
+
+	if CreatureLimbs.has_rig(species):
+		_limbs_front = CreatureLimbs.new()
+		_limbs_front.name = "LimbsFront"
+		_limbs_front.setup(species, false)
+		add_child(_limbs_front)
+		_limbs_back.visible = not GameState.low_spec
+		_limbs_front.visible = not GameState.low_spec
+		_limbs_front.update_kinematics(0.016, Vector2.ZERO, false)
+		_limbs_back.copy_pose_from(_limbs_front)
+		if not GameState.low_spec and _has_sheet:
+			_sprite.frame = 1
 
 
 func _on_low_spec_changed(enabled: bool) -> void:
 	if _sprite:
 		_sprite.material = null if enabled else VFX.get_entity_lit_material()
+		if enabled and _has_sheet:
+			_sprite.frame = 0
+	if _limbs_back:
+		_limbs_back.visible = not enabled
+	if _limbs_front:
+		_limbs_front.visible = not enabled
+
+
+func _update_articulated_limbs(delta: float, move_vel: Vector2, is_fast: bool = false) -> void:
+	if _sprite == null:
+		return
+	_call_pulse = maxf(0.0, _call_pulse - delta * 2.8)
+	var use_limbs := (_limbs_front != null and _limbs_back != null and _has_sheet and not GameState.low_spec)
+	var spd := move_vel.length()
+	var is_flyer := species in ["pterosaur", "eagle", "owl"]
+	# Đồng bộ bóng đổ SunShadow theo khung full-body (0/2/3) TRƯỚC khi đổi sprite sang Frame 1 thân sạch!
+	if _has_sheet:
+		if spd > 6.0 or is_flyer:
+			var wf := int(_walk_t * 0.95) % 3
+			_shadow_walk_frame = 0 if wf == 0 else (2 if wf == 1 else 3)
+		else:
+			_shadow_walk_frame = 0
+		_sprite.frame = _shadow_walk_frame
+	if _sun_shadow:
+		VFX.sync_sun_shadow(_sun_shadow, _sprite)
+		_sun_shadow.scale = _sprite.scale
+
+	if not use_limbs:
+		if _limbs_front:
+			_limbs_front.visible = false
+		if _limbs_back:
+			_limbs_back.visible = false
+		return
+
+	_limbs_front.visible = true
+	_limbs_back.visible = true
+	_sprite.frame = 1
+	var dip := sin(_peck_phase * PI) if _peck_phase > 0.0 else 0.0
+	_limbs_front.update_kinematics(delta, move_vel, _sprite.flip_h, is_fast, dip, _call_pulse)
+	_limbs_back.copy_pose_from(_limbs_front)
+
+	_sprite.position.y = _limbs_front.torso_bob
+	_sprite.rotation = _limbs_front.torso_pitch
+	_limbs_front.scale = _sprite.scale
+	_limbs_back.scale = _sprite.scale
+	_limbs_front.modulate = _sprite.modulate
+	_limbs_back.modulate = _sprite.modulate
+
+	# Tiếng bước chân / vỗ cánh tinh tế khi người chơi đứng gần (< 210px)
+	if _limbs_front.step_triggered and GameState.active:
+		var np := _nearest_player()
+		if np != null and global_position.distance_squared_to(np.global_position) < 44100.0:
+			var sk := _limbs_front.step_sound_kind
+			if sk in ["hoof", "heavy", "wing", "hop"]:
+				EventBus.play_sfx_2d.emit(ProceduralAudio.sfx_creature_step(sk), global_position, randf_range(0.90, 1.12), -14.5)
 
 
 func _build_collision() -> void:
@@ -189,19 +277,13 @@ func _physics_process(delta: float) -> void:
 		var prev_pos := global_position
 		if _net_target_pos != Vector2.ZERO:
 			global_position = global_position.lerp(_net_target_pos, clampf(delta * 14.0, 0.0, 1.0))
+		var net_vel := (global_position - prev_pos) / maxf(0.001, delta)
 		if _sprite:
 			var target_sc_net := 0.62 if is_baby else 1.0
 			_sprite.scale = Vector2(target_sc_net, target_sc_net)
-			var net_spd := global_position.distance_to(prev_pos) / maxf(0.001, delta)
-			if _sprite.hframes > 1:
-				if net_spd > 8.0 or species in ["pterosaur", "eagle"]:
-					_walk_t += delta * 9.5
-					_sprite.frame = int(_walk_t * 0.95) % _sprite.hframes
-				else:
-					_sprite.frame = 0
-		if _sun_shadow and _sprite:
-			VFX.sync_sun_shadow(_sun_shadow, _sprite)
-			_sun_shadow.scale = _sprite.scale
+			if net_vel.length() > 8.0 or species in ["pterosaur", "eagle", "owl"]:
+				_walk_t += delta * 9.5
+		_update_articulated_limbs(delta, net_vel, net_vel.length() > 55.0)
 		return
 
 	_hit_flash = maxf(0.0, _hit_flash - delta)
@@ -215,7 +297,7 @@ func _physics_process(delta: float) -> void:
 		hunger = maxf(0.0, hunger - HUNGER_DRAIN * delta)
 		_breed_cooldown = maxf(0.0, _breed_cooldown - delta)
 		_guard_timer = maxf(0.0, _guard_timer - delta)
-		if state == State.TAMED and not is_baby and species in ["triceratops", "stegosaurus", "ankylosaurus", "mammoth", "brachiosaurus", "elephant", "buffalo", "tiger", "bear", "snow_leopard", "dog"] and _guard_timer <= 0.0:
+		if state == State.TAMED and not is_baby and species in ["triceratops", "stegosaurus", "ankylosaurus", "mammoth", "brachiosaurus", "elephant", "buffalo", "tiger", "lion", "wolf", "rhino", "hippo", "bear", "snow_leopard", "dog"] and _guard_timer <= 0.0:
 			_try_triceratops_guard()
 		if _love_timer > 0.0:
 			_love_timer = maxf(0.0, _love_timer - delta)
@@ -233,7 +315,13 @@ func _physics_process(delta: float) -> void:
 	if is_mounted:
 		home = global_position
 		velocity = Vector2.ZERO
+		var m_vel := (global_position - _mount_prev_pos) / maxf(0.001, delta) if _mount_prev_pos != Vector2.ZERO else Vector2.ZERO
+		_mount_prev_pos = global_position
+		if m_vel.length() > 6.0:
+			_walk_t += delta * 10.0
+		_update_articulated_limbs(delta, m_vel, m_vel.length() > 90.0)
 		return
+	_mount_prev_pos = Vector2.ZERO
 	# Tối ưu CPU máy yếu: thú hoang ở quá xa ngoài màn hình (>850px) tạm nghỉ vật lý
 	var near_p := _nearest_player()
 	if state == State.WILD and near_p != null and global_position.distance_squared_to(near_p.global_position) > 722500.0:
@@ -241,12 +329,19 @@ func _physics_process(delta: float) -> void:
 		return
 	_update_movement(delta)
 	_update_vocalizations(delta)
-	if _sun_shadow and _sprite:
-		VFX.sync_sun_shadow(_sun_shadow, _sprite)
-		_sun_shadow.scale = _sprite.scale
+	_update_articulated_limbs(delta, velocity, _was_fleeing or _speed > WANDER_SPEED * 1.3)
 
 
-func _player_holding_feed() -> bool:
+func _player_holding_feed(p: Node = null) -> bool:
+	if p != null and is_instance_valid(p) and not p.is_multiplayer_authority():
+		var w := get_tree().get_first_node_in_group("world")
+		if w:
+			var held: Dictionary = w.get("_peer_held")
+			var key := String(held.get(p.name.to_int(), ""))
+			for f in FEED_ITEMS:
+				if key.contains(String(f)):
+					return true
+			return false
 	var sel := GameState.selected_item()
 	return sel in FEED_ITEMS and GameState.count(sel) > 0
 
@@ -315,7 +410,7 @@ func _update_movement(delta: float) -> void:
 	var mate := _find_love_mate()
 
 	var fleeing_now := false
-	if state == State.WILD and species not in ["triceratops", "ankylosaurus", "stegosaurus", "tortoise", "mammoth", "brachiosaurus", "panda", "cow", "elephant", "buffalo", "tiger", "bear", "snow_leopard"] and player != null \
+	if state == State.WILD and species not in ["triceratops", "ankylosaurus", "stegosaurus", "tortoise", "mammoth", "brachiosaurus", "panda", "cow", "elephant", "buffalo", "tiger", "lion", "wolf", "rhino", "hippo", "giraffe", "camel", "bear", "snow_leopard"] and player != null \
 			and global_position.distance_to(player.global_position) < FLEE_RANGE:
 		dir = (global_position - player.global_position).normalized()
 		_speed = FLEE_SPEED
@@ -323,7 +418,7 @@ func _update_movement(delta: float) -> void:
 	elif mate != null:
 		dir = (mate.global_position - global_position).normalized()
 		_speed = WANDER_SPEED * 1.6
-	elif state == State.TAMED and player != null and _player_holding_feed() \
+	elif state == State.TAMED and player != null and _player_holding_feed(player) \
 			and global_position.distance_to(player.global_position) < LURE_RANGE:
 		var dp := global_position.distance_to(player.global_position)
 		if dp > 28.0:
@@ -357,9 +452,10 @@ func _update_movement(delta: float) -> void:
 
 	if _sprite:
 		var base_s := 0.62 if is_baby else 1.0
-		var is_heavy := species in ["mammoth", "triceratops", "ankylosaurus", "stegosaurus", "tortoise", "brachiosaurus", "cow", "panda", "elephant", "buffalo", "bear"]
+		var is_heavy := species in ["mammoth", "triceratops", "ankylosaurus", "stegosaurus", "tortoise", "brachiosaurus", "cow", "panda", "elephant", "buffalo", "bear", "rhino", "hippo"]
 		var is_bird := species in ["fowl", "pigeon", "duck", "heron", "penguin", "peacock", "flamingo", "ostrich"]
-		var is_hopper := species in ["rabbit", "monkey", "fox", "arctic_fox", "cat", "dog", "tiger", "snow_leopard"]
+		var is_hopper := species in ["rabbit", "kangaroo", "monkey", "fox", "arctic_fox", "cat", "dog", "tiger", "lion", "wolf", "snow_leopard"]
+		var is_flyer := species in ["pterosaur", "eagle", "owl"]
 		if velocity.length() > 5.5:
 			var cad := 5.8 if is_heavy else (11.5 if is_hopper else (10.5 if is_bird else 8.4))
 			if _speed > WANDER_SPEED:
@@ -367,16 +463,16 @@ func _update_movement(delta: float) -> void:
 			_walk_t += delta * cad
 			var amp := 1.4 if is_heavy else (3.4 if is_hopper else 2.2)
 			var hop := absf(sin(_walk_t))
-			_sprite.position.y = (-4.5 - sin(_walk_t * 0.7) * 2.4) if species in ["pterosaur", "eagle"] else (-hop * amp)
+			_sprite.position.y = (-4.5 - sin(_walk_t * 0.7) * 2.4) if is_flyer else (-hop * amp)
 			_sprite.rotation = sin(_walk_t) * (0.032 if is_heavy else 0.06)
 			if _sprite.hframes > 1:
 				_sprite.frame = int(_walk_t * 0.95) % _sprite.hframes
 			if not GameState.low_spec:
-				var sq := (0.5 - hop) * (0.036 if is_heavy else 0.048)
+				var sq := (0.5 - hop) * (0.024 if is_heavy else 0.032)
 				_sprite.scale = Vector2(base_s * (1.0 + sq), base_s * (1.0 - sq))
 		else:
 			_idle_t += delta
-			if species in ["pterosaur", "eagle"]:
+			if is_flyer:
 				_sprite.position.y = -5.0 + sin(_idle_t * 3.0) * 2.5
 				_sprite.rotation = sin(_idle_t * 2.2) * 0.06
 				_sprite.scale = Vector2(base_s, base_s)
@@ -399,7 +495,7 @@ func _update_movement(delta: float) -> void:
 					if _sprite.hframes > 1:
 						_sprite.frame = 0
 					_sprite.rotation = lerpf(_sprite.rotation, 0.0, clampf(delta * 10.0, 0.0, 1.0))
-					if is_bird or species in ["goat", "sheep", "deer", "parasaur", "triceratops", "mammoth", "cow", "horse", "panda", "reindeer", "brachiosaurus"]:
+					if is_bird or species in ["goat", "sheep", "deer", "parasaur", "triceratops", "mammoth", "elephant", "cow", "horse", "zebra", "giraffe", "camel", "rhino", "hippo", "panda", "reindeer", "brachiosaurus"]:
 						_peck_timer -= delta
 						if _peck_timer <= 0.0:
 							_peck_phase = 1.0
@@ -412,17 +508,21 @@ func _update_vocalizations(delta: float) -> void:
 	_call_timer -= delta
 	if _call_timer > 0.0:
 		return
-	var is_diurnal := species in ["fowl", "pigeon", "duck", "heron", "goat", "sheep", "penguin", "cow", "horse", "peacock", "flamingo", "panda"]
+	var is_diurnal := species in ["fowl", "pigeon", "duck", "heron", "goat", "sheep", "penguin", "cow", "horse", "zebra", "giraffe", "camel", "peacock", "flamingo", "panda"]
+	var is_nocturnal := species in ["owl", "wolf"]
 	var excited := _love_timer > 0.0 or (state == State.TAMED and _player_holding_feed())
 	if excited:
 		_call_timer = randf_range(3.8, 7.5)
+	elif TimeManager.is_night and is_nocturnal:
+		_call_timer = randf_range(4.2, 8.5)
 	elif TimeManager.is_night and is_diurnal:
 		_call_timer = randf_range(12.0, 19.0)
 	else:
 		_call_timer = randf_range(5.5, 13.5)
 	var pitch := randf_range(1.22, 1.34) if is_baby else randf_range(0.91, 1.09)
-	var vol_db := -7.5 if (TimeManager.is_night and is_diurnal) else -4.5
+	var vol_db := -7.5 if (TimeManager.is_night and is_diurnal) else (-3.5 if (TimeManager.is_night and is_nocturnal) else -4.5)
 	if AudioManager.play_creature_call(species, global_position, pitch, vol_db):
+		_call_pulse = 1.0
 		if _sprite and _peck_phase <= 0.0 and velocity.length() < 6.0 and not GameState.low_spec:
 			var bs := 0.62 if is_baby else 1.0
 			var tw := create_tween()
@@ -528,7 +628,7 @@ func is_tamed() -> bool:
 
 
 func is_mountable() -> bool:
-	return is_tamed() and not is_baby and species in ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "deer", "mammoth", "horse", "reindeer", "brachiosaurus", "buffalo", "elephant", "tiger", "bear", "ostrich", "snow_leopard"]
+	return is_tamed() and not is_baby and species in ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "deer", "mammoth", "horse", "zebra", "giraffe", "camel", "kangaroo", "lion", "wolf", "rhino", "hippo", "reindeer", "brachiosaurus", "buffalo", "elephant", "tiger", "bear", "ostrich", "snow_leopard"]
 
 
 func is_dead() -> bool:
@@ -664,7 +764,7 @@ func _die() -> void:
 	if state == State.TAMED:
 		GameState.message_requested.emit("%s đã bị bóng đêm giết." % display_name, Color("ff6b6b"))
 	else:
-		var meat_qty := 3 if species in ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "pterosaur", "mammoth"] else (2 if species in ["boar", "goat", "sheep", "deer", "monkey"] else 1)
+		var meat_qty := 3 if species in ["triceratops", "parasaur", "stegosaurus", "ankylosaurus", "pterosaur", "mammoth", "elephant", "rhino", "hippo", "giraffe", "brachiosaurus"] else (2 if species in ["boar", "goat", "sheep", "deer", "monkey", "lion", "wolf", "zebra", "camel", "kangaroo", "tiger", "bear"] else 1)
 		var world := get_tree().get_first_node_in_group("world")
 		if world and world.has_method("spawn_pickup"):
 			world.spawn_pickup("raw_meat", meat_qty, global_position + Vector2(0, -6))

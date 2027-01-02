@@ -116,6 +116,47 @@ func hit(damage: int, from_position: Vector2) -> void:
 
 	if hits_left <= 0:
 		_deplete()
+	else:
+		var w := get_tree().get_first_node_in_group("world")
+		if w and w.has_method("notify_resource_hit"):
+			w.notify_resource_hit(tile_pos, hits_left, from_position)
+
+
+## Máy khác vừa đánh nhưng chưa cạn -> rung, rơi lá, đồng bộ số nhát còn lại
+func apply_hit_remote(new_hits: int, from_position: Vector2) -> void:
+	if depleted:
+		return
+	hits_left = mini(hits_left, new_hits)
+	_play_hit_feedback(from_position)
+
+
+## Máy khác đã chặt/đập cạn: cây thành gốc cây y hệt, đá/bụi mờ dần
+func apply_depleted_remote() -> void:
+	if depleted:
+		return
+	depleted = true
+	hits_left = 0
+	remove_from_group("interactable")
+	if stump_texture and _sprite:
+		_sprite.texture = stump_texture
+		_sprite.material = null
+		_sprite.flip_h = false
+		_sprite.position = Vector2.ZERO
+		_sprite.offset = Vector2(0, -14)
+		if _sun_shadow:
+			VFX.set_sun_shadow_static(_sun_shadow)
+			VFX.sync_sun_shadow(_sun_shadow, _sprite)
+		if _base_tuft:
+			_base_tuft.visible = false
+		VFX.spawn_burst(get_parent(), global_position + Vector2(0, -4), Color(0.62, 0.50, 0.36, 0.65), 8, 55.0, 0.9, 90.0)
+		if _shape:
+			_shape.set_deferred("disabled", true)
+		return
+	if _shape:
+		_shape.set_deferred("disabled", true)
+	var tw := create_tween()
+	tw.tween_property(self, "modulate:a", 0.0, 0.35)
+	tw.tween_callback(queue_free)
 
 
 func _play_hit_feedback(from_position: Vector2) -> void:

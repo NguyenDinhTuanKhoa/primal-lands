@@ -30,6 +30,9 @@ var _sprite: Sprite2D
 var _sun_shadow: Sprite2D
 var _bar_bg: ColorRect
 var _bar_fill: ColorRect
+var _limbs_back: CreatureLimbs
+var _limbs_front: CreatureLimbs
+var _net_prev_pos := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -84,6 +87,12 @@ func _build_visual() -> void:
 func _on_low_spec_changed(enabled: bool) -> void:
 	if _sprite:
 		_sprite.material = null if enabled else VFX.get_entity_lit_material()
+		if enabled and _sprite.hframes > 1:
+			_sprite.frame = 0
+	if _limbs_back:
+		_limbs_back.visible = not enabled
+	if _limbs_front:
+		_limbs_front.visible = not enabled
 
 
 func _apply_enemy_sheet(species_key: String, spr_offset: Vector2) -> void:
@@ -102,6 +111,59 @@ func _apply_enemy_sheet(species_key: String, spr_offset: Vector2) -> void:
 	_sprite.offset = spr_offset
 	if _sun_shadow:
 		VFX.sync_sun_shadow(_sun_shadow, _sprite)
+	if CreatureLimbs.has_rig(species_key):
+		_setup_enemy_limbs(species_key)
+
+
+func _setup_enemy_limbs(species_key: String) -> void:
+	if _limbs_back != null:
+		_limbs_back.queue_free()
+	if _limbs_front != null:
+		_limbs_front.queue_free()
+	_limbs_back = CreatureLimbs.new()
+	_limbs_back.name = "LimbsBack"
+	_limbs_back.setup(species_key, true)
+	add_child(_limbs_back)
+	if _sprite:
+		move_child(_limbs_back, _sprite.get_index())
+	_limbs_front = CreatureLimbs.new()
+	_limbs_front.name = "LimbsFront"
+	_limbs_front.setup(species_key, false)
+	add_child(_limbs_front)
+	if _sprite:
+		move_child(_limbs_front, _sprite.get_index() + 1)
+	_limbs_back.visible = not GameState.low_spec
+	_limbs_front.visible = not GameState.low_spec
+	_limbs_front.update_kinematics(0.016, Vector2.ZERO, false)
+	_limbs_back.copy_pose_from(_limbs_front)
+	if not GameState.low_spec and _sprite and _sprite.hframes > 1:
+		_sprite.frame = 1
+
+
+func _tick_enemy_limbs(delta: float, move_vel: Vector2, is_fast: bool = false) -> void:
+	if _sprite == null:
+		return
+	var use_limbs := (_limbs_front != null and _limbs_back != null and _sprite.hframes > 1 and not GameState.low_spec)
+	if _sprite.hframes > 1:
+		var wf := int(_walk_t * 0.95) % 3
+		_sprite.frame = 0 if (move_vel.length() <= 6.0 and _voice_species != "cave_bat") else (0 if wf == 0 else (2 if wf == 1 else 3))
+	if _sun_shadow:
+		VFX.sync_sun_shadow(_sun_shadow, _sprite)
+	if not use_limbs:
+		if _limbs_front:
+			_limbs_front.visible = false
+		if _limbs_back:
+			_limbs_back.visible = false
+		return
+	_limbs_front.visible = true
+	_limbs_back.visible = true
+	_sprite.frame = 1
+	_limbs_front.update_kinematics(delta, move_vel, _sprite.flip_h, is_fast)
+	_limbs_back.copy_pose_from(_limbs_front)
+	_sprite.position.y = _limbs_front.torso_bob
+	_sprite.rotation = _limbs_front.torso_pitch
+	_limbs_front.modulate = _sprite.modulate
+	_limbs_back.modulate = _sprite.modulate
 
 
 func _tick_enemy_voice(delta: float, is_aggro: bool, pitch_min: float = 0.92, pitch_max: float = 1.08) -> void:

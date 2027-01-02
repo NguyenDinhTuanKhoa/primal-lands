@@ -13,6 +13,7 @@ static var _shadow_tex: Texture2D
 static var _pixel_tex: Texture2D
 static var _leaf_tex: Texture2D
 static var _base_tuft_tex: Texture2D
+static var _punch_fist_tex: Texture2D
 static var _sun_mat_static: ShaderMaterial
 static var _sun_mats_sway: Array[ShaderMaterial] = []
 static var _entity_lit_mat: ShaderMaterial
@@ -436,3 +437,382 @@ static func spawn_slash_arc(parent: Node, pos: Vector2, dir: Vector2,
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_property(line, "modulate:a", 0.0, 0.14)
 	tw.chain().tween_callback(line.queue_free)
+
+
+# =============================================================================
+# HIỆU ỨNG ĐẤM LIÊN HOÀN KIỂU ANIME (GATLING FIST BARRAGE) & VŨ KHÍ ĐẶC TRƯNG
+# =============================================================================
+
+## Nắm đấm 3D phối cảnh 48x40 hướng sang phải (+X): 4 ngón tay cuộn tròn + ngón cái gập + viền mực đậm
+static func get_punch_fist_texture() -> Texture2D:
+	if _punch_fist_tex != null:
+		return _punch_fist_tex
+	var w := 48
+	var h := 40
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+
+	var ink := Color("1c1310")
+	var sk_hi := Color("fbe4ca")
+	var sk_md := Color("e8b28a")
+	var sk_sh := Color("b87349")
+
+	# Helper vẽ elip đặc vào img
+	var fill_el := func(cx: float, cy: float, rx: float, ry: float, col: Color) -> void:
+		for y: int in range(maxi(0, int(floor(cy - ry - 1.0))), mini(h, int(ceil(cy + ry + 1.0)) + 1)):
+			for x: int in range(maxi(0, int(floor(cx - rx - 1.0))), mini(w, int(ceil(cx + rx + 1.0)) + 1)):
+				var dx := (float(x) - cx) / maxf(0.5, rx)
+				var dy := (float(y) - cy) / maxf(0.5, ry)
+				if dx * dx + dy * dy <= 1.0:
+					img.set_pixel(x, y, col)
+
+	# 1) Mu bàn tay & cổ tay nối phía sau (x=10..26)
+	fill_el.call(18.0, 19.0, 11.5, 11.0, sk_sh)
+	fill_el.call(19.0, 17.5, 9.5, 9.2, sk_md)
+	fill_el.call(18.0, 14.0, 6.5, 4.2, sk_hi)
+
+	# 2) 4 ngón tay cuộn tròn xếp chồng rõ rệt ở mặt trước (x=21..43, y=7..31)
+	var fingers := [
+		Vector4(30.5, 9.5, 10.5, 4.0),   # ngón út / trỏ trên
+		Vector4(33.0, 15.8, 11.2, 4.3),  # ngón giữa trên
+		Vector4(33.0, 22.4, 11.2, 4.3),  # ngón giữa dưới
+		Vector4(30.0, 28.6, 10.0, 3.9),  # ngón dưới
+	]
+	for fg: Vector4 in fingers:
+		fill_el.call(fg.x, fg.y, fg.z, fg.w, sk_sh)
+		fill_el.call(fg.x + 0.8, fg.y - 0.6, fg.z * 0.86, fg.w * 0.78, sk_md)
+		fill_el.call(fg.x + 2.2, fg.y - 1.2, fg.z * 0.56, fg.w * 0.45, sk_hi)
+
+	# 3) Ngón cái cuộn gọn bên dưới (x=17..33, y=28..35)
+	fill_el.call(24.5, 31.8, 8.8, 4.2, sk_sh)
+	fill_el.call(25.2, 31.0, 7.2, 3.2, sk_md)
+	fill_el.call(26.5, 30.2, 4.2, 1.8, sk_hi)
+
+	# 4) Viền mực đậm 1.5px bao quanh toàn bộ nắm đấm
+	var outlined := img.duplicate() as Image
+	for y: int in range(h):
+		for x: int in range(w):
+			if img.get_pixel(x, y).a > 0.1:
+				continue
+			var near := false
+			for oy: int in [-1, 0, 1]:
+				for ox: int in [-1, 0, 1]:
+					var nx := x + ox
+					var ny := y + oy
+					if nx >= 0 and nx < w and ny >= 0 and ny < h and img.get_pixel(nx, ny).a > 0.2:
+						near = true
+						break
+				if near:
+					break
+			if near:
+				outlined.set_pixel(x, y, ink)
+
+	# 5) Đường nét mực tách khe 4 ngón tay & khớp ngón cái sắc nét như tranh vẽ tay!
+	var draw_ink_line := func(x0: int, y0: int, x1: int, y1: int) -> void:
+		var steps := maxi(absi(x1 - x0), absi(y1 - y0))
+		for s: int in range(steps + 1):
+			var t := float(s) / maxf(1.0, float(steps))
+			var px := int(round(lerpf(float(x0), float(x1), t)))
+			var py := int(round(lerpf(float(y0), float(y1), t)))
+			if px >= 0 and px < w and py >= 0 and py < h:
+				outlined.set_pixel(px, py, ink)
+
+	draw_ink_line.call(22, 12, 41, 12)
+	draw_ink_line.call(22, 19, 43, 19)
+	draw_ink_line.call(22, 25, 41, 25)
+	draw_ink_line.call(19, 28, 32, 28)
+	draw_ink_line.call(31, 29, 32, 33)
+	# Nếp khớp đốt ngón tay
+	draw_ink_line.call(34, 8, 35, 11)
+	draw_ink_line.call(36, 14, 37, 17)
+	draw_ink_line.call(36, 21, 37, 24)
+	draw_ink_line.call(33, 27, 34, 29)
+
+	_punch_fist_tex = ImageTexture.create_from_image(outlined)
+	return _punch_fist_tex
+
+
+## Đấm liên hoàn 6 nắm đấm phối cảnh kèm vệt đuôi cong răng cưa (giống tranh Luffy Gatling!)
+static func spawn_fist_barrage(parent: Node, origin: Vector2, dir: Vector2, hit_target: bool = true) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var base_dir := dir.normalized() if dir.length() > 0.01 else Vector2.RIGHT
+	var base_ang := base_dir.angle()
+	var fist_tex := get_punch_fist_texture()
+
+	var count := 3 if GameState.low_spec else 6
+	var ang_offsets := [-0.56, 0.48, -0.20, 0.60, 0.06, -0.38]
+	var scales := [0.54, 0.48, 0.66, 0.44, 0.60, 0.50]
+	var reaches := [44.0, 40.0, 52.0, 38.0, 48.0, 42.0]
+
+	# Vòng sóng xung kích nhẹ ngay trước nắm đấm
+	if not GameState.low_spec:
+		spawn_slash_arc(parent, origin + base_dir * 12.0, base_dir, Color(1.0, 0.96, 0.88, 0.72), 20.0)
+
+	for i: int in range(count):
+		var a_off: float = ang_offsets[i % ang_offsets.size()] + randf_range(-0.05, 0.05)
+		var f_ang := base_ang + a_off
+		var f_dir := Vector2.from_angle(f_ang)
+		var perp := Vector2(-f_dir.y, f_dir.x)
+		var f_scale: float = scales[i % scales.size()]
+		var f_reach: float = reaches[i % reaches.size()]
+		var flip_hand := (i % 2 == 1)
+		var curve_s := 1.0 if (a_off >= 0.0) else -1.0
+
+		var holder := Node2D.new()
+		holder.name = "PunchFistBarrage_%d" % i
+		holder.z_index = 14
+		holder.global_position = origin + f_dir * 9.0 + perp * (curve_s * 3.5)
+		holder.rotation = f_ang
+		holder.scale = Vector2(f_scale * 0.45, f_scale * 0.45)
+		holder.modulate.a = 0.0
+
+		# Đuôi vệt tốc độ cong nhọn có răng cưa mực đen + lõi da-trắng (y hệt tranh mẫu!)
+		var tail_out := Polygon2D.new()
+		tail_out.color = Color("1c1310")
+		tail_out.polygon = PackedVector2Array([
+			Vector2(-2.0, -10.5),
+			Vector2(-18.0, -7.0 + curve_s * 4.5),
+			Vector2(-26.0, -2.5 + curve_s * 9.0),
+			Vector2(-46.0, curve_s * 14.0),
+			Vector2(-28.0, 3.0 + curve_s * 7.5),
+			Vector2(-23.0, 0.5 + curve_s * 5.0),
+			Vector2(-32.0, 6.5 + curve_s * 9.5),
+			Vector2(-14.0, 6.5 + curve_s * 2.5),
+			Vector2(-2.0, 10.5),
+		])
+		holder.add_child(tail_out)
+
+		var tail_in := Polygon2D.new()
+		tail_in.color = Color("f6d4b6")
+		tail_in.polygon = PackedVector2Array([
+			Vector2(-3.0, -8.2),
+			Vector2(-17.0, -5.0 + curve_s * 4.2),
+			Vector2(-24.0, -1.2 + curve_s * 8.2),
+			Vector2(-41.0, curve_s * 12.8),
+			Vector2(-26.0, 2.0 + curve_s * 6.8),
+			Vector2(-21.0, 0.0 + curve_s * 4.6),
+			Vector2(-28.0, 4.8 + curve_s * 8.2),
+			Vector2(-13.0, 4.8 + curve_s * 2.2),
+			Vector2(-3.0, 8.2),
+		])
+		holder.add_child(tail_in)
+
+		var spr := Sprite2D.new()
+		spr.texture = fist_tex
+		spr.position = Vector2(6.0, 0.0)
+		spr.flip_v = flip_hand
+		holder.add_child(spr)
+
+		parent.add_child(holder)
+
+		var end_pos := origin + f_dir * f_reach + perp * (curve_s * 4.0)
+		var delay := float(i) * 0.022
+		var tw := holder.create_tween()
+		if delay > 0.0:
+			tw.tween_interval(delay)
+		tw.set_parallel(true)
+		tw.tween_property(holder, "modulate:a", 0.98, 0.025)
+		tw.tween_property(holder, "global_position", end_pos, 0.115).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		tw.tween_property(holder, "scale", Vector2(f_scale * 1.12, f_scale * 1.12), 0.115).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.chain().tween_callback(func() -> void:
+			if hit_target and i in [2, 4] and is_instance_valid(parent):
+				spawn_hit_ring(parent, end_pos, Color(1.0, 0.95, 0.85, 0.72), 16.0)
+		)
+		tw.set_parallel(true)
+		tw.tween_property(holder, "scale", Vector2(f_scale * 1.24, f_scale * 1.24), 0.07)
+		tw.tween_property(holder, "modulate:a", 0.0, 0.07)
+		tw.chain().tween_callback(holder.queue_free)
+
+
+## Hiệu ứng đánh/chém/đâm/bắn riêng biệt theo từng loại vũ khí!
+static func spawn_weapon_strike_fx(parent: Node, origin: Vector2, dir: Vector2,
+		weapon_kind: String, weapon_tex: Texture2D = null, combo_side: float = 1.0) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var base_dir := dir.normalized() if dir.length() > 0.01 else Vector2.RIGHT
+	var base_ang := base_dir.angle()
+
+	if weapon_kind == "fist":
+		spawn_fist_barrage(parent, origin, base_dir, true)
+		return
+
+	if weapon_kind in ["axe", "iron_axe"]:
+		var is_iron := weapon_kind == "iron_axe"
+		var outer_col := Color("48cae4") if is_iron else Color("ffb703")
+		var rad := 33.0 if is_iron else 29.0
+		# Vệt chém lưỡi liềm 3 lớp (viền mực đậm + luồng năng lượng + lõi trắng sắc)
+		_spawn_layered_arc(parent, origin, base_ang, rad, 1.18, Color("1c1310"), 11.5, 0.16)
+		_spawn_layered_arc(parent, origin, base_ang, rad, 1.15, outer_col, 8.2, 0.15)
+		_spawn_layered_arc(parent, origin, base_ang, rad + 1.5, 1.08, Color(1, 1, 1, 0.95), 3.4, 0.13)
+		# 3 ảnh bóng mờ lưỡi rìu quạt theo cung bổ
+		if weapon_tex != null and not GameState.low_spec:
+			_spawn_weapon_afterimages(parent, origin, base_ang, weapon_tex, rad * 0.72, 1.0, outer_col)
+		spawn_hit_ring(parent, origin + base_dir * (rad * 0.9), outer_col, 18.0)
+
+	elif weapon_kind == "pickaxe":
+		_spawn_layered_arc(parent, origin, base_ang, 29.0, 1.05, Color("1c1310"), 10.5, 0.15)
+		_spawn_layered_arc(parent, origin, base_ang, 29.0, 1.02, Color("ffd166"), 7.2, 0.14)
+		_spawn_layered_arc(parent, origin, base_ang, 30.0, 0.95, Color.WHITE, 3.0, 0.12)
+		if weapon_tex != null and not GameState.low_spec:
+			_spawn_weapon_afterimages(parent, origin, base_ang, weapon_tex, 21.0, 1.0, Color("ffd166"))
+		# 3 tia gai vỡ đá phóng thẳng về phía mục tiêu
+		for si: int in [-1, 0, 1]:
+			_spawn_thrust_streak(parent, origin + base_dir * 12.0, base_ang + float(si) * 0.28, 34.0, Color("ffd166"), Color("fff8dc"), float(si + 1) * 0.015)
+
+	elif weapon_kind in ["spear", "dino_spear"]:
+		var is_dino := weapon_kind == "dino_spear"
+		var s_col := Color("ff6b6b") if is_dino else Color("90e0ef")
+		var s_core := Color("fff5e4") if is_dino else Color("ffffff")
+		# Đâm giáo liên hoàn 4 mũi nhọn phóng nón (tương ứng Gatling đấm cho vũ khí đâm!)
+		var thrust_angs := [-0.30, 0.26, -0.08, 0.12]
+		var thrust_lens := [42.0, 40.0, 50.0, 46.0]
+		var cnt := 2 if GameState.low_spec else 4
+		for i: int in range(cnt):
+			_spawn_thrust_streak(parent, origin + base_dir * 8.0, base_ang + thrust_angs[i], thrust_lens[i], s_col, s_core, float(i) * 0.025)
+		spawn_hit_ring(parent, origin + base_dir * 26.0, s_col, 15.0)
+
+	elif weapon_kind == "iron_sword":
+		# Nhát kiếm khí bán nguyệt trượt tới trước + ánh sao chữ thập
+		var sw_col := Color("48cae4")
+		_spawn_layered_arc(parent, origin, base_ang, 34.0, 1.32, Color("1c1310"), 11.5, 0.17, base_dir * 16.0)
+		_spawn_layered_arc(parent, origin, base_ang, 34.0, 1.28, sw_col, 8.2, 0.16, base_dir * 18.0)
+		_spawn_layered_arc(parent, origin, base_ang, 35.5, 1.20, Color.WHITE, 3.6, 0.14, base_dir * 20.0)
+		if weapon_tex != null and not GameState.low_spec:
+			_spawn_weapon_afterimages(parent, origin, base_ang, weapon_tex, 25.0, combo_side, sw_col)
+		spawn_hit_ring(parent, origin + base_dir * 32.0, Color("caf0f8"), 20.0)
+
+	elif weapon_kind == "torch":
+		_spawn_layered_arc(parent, origin, base_ang, 27.0, 1.12, Color("d00000"), 9.5, 0.16)
+		_spawn_layered_arc(parent, origin, base_ang, 27.0, 1.08, Color("ff9e00"), 6.2, 0.15)
+		_spawn_layered_arc(parent, origin, base_ang, 28.0, 0.98, Color("fff3b0"), 2.8, 0.13)
+		spawn_sparks(parent, origin + base_dir * 22.0, Color("ffb703"), 8)
+
+	elif weapon_kind == "war_hammer":
+		# Búa chiến đập sóng xung kích vàng-thép + tia lửa rèn + vòng chấn động mặt đất!
+		_spawn_layered_arc(parent, origin, base_ang, 38.0, 1.35, Color("ffd166"), 8.5, 0.22)
+		_spawn_layered_arc(parent, origin, base_ang, 34.0, 1.15, Color("ffffff"), 3.6, 0.17)
+		var slam_pos := origin + base_dir * 32.0
+		spawn_hit_ring(parent, slam_pos, Color(1.0, 0.82, 0.38, 0.92), 34.0)
+		spawn_sparks(parent, slam_pos, Color("ffd166"), 10)
+		spawn_burst(parent, slam_pos, Color(0.75, 0.68, 0.56, 0.72), 6, 85.0, 0.85, 110.0)
+		if weapon_tex != null and not GameState.low_spec:
+			_spawn_weapon_afterimages(parent, origin, base_ang, weapon_tex, 20.0, combo_side, Color("ffe082"))
+
+	elif weapon_kind == "fishing_rod":
+		_spawn_layered_arc(parent, origin, base_ang, 28.0, 1.0, Color("90e0ef"), 4.2, 0.16)
+
+	elif weapon_kind == "bow":
+		# Vòng xoáy gió ngay đầu cung khi mũi tên rời dây
+		spawn_hit_ring(parent, origin + base_dir * 14.0, Color(0.92, 0.98, 1.0, 0.80), 16.0)
+		for si: int in [-1, 1]:
+			_spawn_thrust_streak(parent, origin + base_dir * 10.0, base_ang + float(si) * 0.24, 24.0, Color("bde0fe"), Color.WHITE, 0.0)
+
+	elif weapon_kind == "gun_blast":
+		# Vòng sóng áp suất đầu nòng súng phóng về phía trước
+		spawn_hit_ring(parent, origin + base_dir * 8.0, Color(1.0, 0.90, 0.65, 0.78), 18.0)
+
+
+static func _spawn_layered_arc(parent: Node, origin: Vector2, base_ang: float, radius: float,
+		half_arc: float, col: Color, width_px: float, dur: float, travel: Vector2 = Vector2.ZERO) -> void:
+	var line := Line2D.new()
+	line.z_index = 13
+	line.width = width_px
+	line.default_color = col
+	line.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	line.end_cap_mode = Line2D.LINE_CAP_ROUND
+	var curve := Curve.new()
+	curve.add_point(Vector2(0.0, 0.15))
+	curve.add_point(Vector2(0.5, 1.0))
+	curve.add_point(Vector2(1.0, 0.12))
+	line.width_curve = curve
+	var pts := PackedVector2Array()
+	for i: int in range(11):
+		var t := float(i) / 10.0
+		var a := base_ang + lerpf(-half_arc, half_arc, t)
+		pts.append(Vector2(cos(a), sin(a)) * radius)
+	line.points = pts
+	line.global_position = origin
+	parent.add_child(line)
+	var tw := line.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(line, "scale", Vector2(1.18, 1.18), dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	if travel != Vector2.ZERO:
+		tw.tween_property(line, "global_position", origin + travel, dur).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	tw.tween_property(line, "modulate:a", 0.0, dur)
+	tw.chain().tween_callback(line.queue_free)
+
+
+static func _spawn_weapon_afterimages(parent: Node, origin: Vector2, base_ang: float,
+		tex: Texture2D, dist: float, swing_dir: float, tint: Color) -> void:
+	var sc := 24.0 / float(maxi(24, tex.get_height()))
+	for i: int in range(3):
+		var a := base_ang + lerpf(-0.95, 0.85, float(i) / 2.0) * swing_dir
+		var ghost := Sprite2D.new()
+		ghost.texture = tex
+		ghost.z_index = 12
+		ghost.scale = Vector2(sc, sc)
+		ghost.global_position = origin + Vector2.from_angle(a) * dist
+		ghost.rotation = a + PI * 0.5
+		ghost.modulate = Color(tint.r, tint.g, tint.b, 0.58 - float(i) * 0.12)
+		parent.add_child(ghost)
+		var tw := ghost.create_tween()
+		tw.tween_interval(float(i) * 0.018)
+		tw.tween_property(ghost, "modulate:a", 0.0, 0.11)
+		tw.tween_callback(ghost.queue_free)
+
+
+static func _spawn_thrust_streak(parent: Node, origin: Vector2, ang: float, reach: float,
+		edge_col: Color, core_col: Color, delay: float) -> void:
+	var f_dir := Vector2.from_angle(ang)
+	var holder := Node2D.new()
+	holder.z_index = 14
+	holder.global_position = origin
+	holder.rotation = ang
+	holder.scale = Vector2(0.45, 0.65)
+	holder.modulate.a = 0.0
+
+	var outer := Polygon2D.new()
+	outer.color = Color("1c1310")
+	outer.polygon = PackedVector2Array([
+		Vector2(18.0, 0.0), Vector2(2.0, -6.5), Vector2(-18.0, -2.8),
+		Vector2(-32.0, 0.0), Vector2(-18.0, 2.8), Vector2(2.0, 6.5),
+	])
+	holder.add_child(outer)
+
+	var mid := Polygon2D.new()
+	mid.color = edge_col
+	mid.polygon = PackedVector2Array([
+		Vector2(15.5, 0.0), Vector2(1.5, -4.8), Vector2(-16.0, -1.8),
+		Vector2(-28.0, 0.0), Vector2(-16.0, 1.8), Vector2(1.5, 4.8),
+	])
+	holder.add_child(mid)
+
+	var core := Polygon2D.new()
+	core.color = core_col
+	core.polygon = PackedVector2Array([
+		Vector2(12.5, 0.0), Vector2(1.0, -2.2), Vector2(-14.0, -0.7),
+		Vector2(-22.0, 0.0), Vector2(-14.0, 0.7), Vector2(1.0, 2.2),
+	])
+	holder.add_child(core)
+
+	parent.add_child(holder)
+	var tw := holder.create_tween()
+	if delay > 0.0:
+		tw.tween_interval(delay)
+	tw.set_parallel(true)
+	tw.tween_property(holder, "modulate:a", 0.96, 0.02)
+	tw.tween_property(holder, "global_position", origin + f_dir * reach, 0.11).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	tw.tween_property(holder, "scale", Vector2(1.12, 0.95), 0.11)
+	tw.chain().tween_property(holder, "modulate:a", 0.0, 0.065)
+	tw.chain().tween_callback(holder.queue_free)
+
+
+## Hiệu ứng ánh sáng hồi sinh / cứu đồng đội (2 vòng sáng ngọc-vàng + hạt bay lên + chữ nổi)
+static func spawn_revive_fx(parent: Node, pos: Vector2) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	spawn_hit_ring(parent, pos + Vector2(0, -8), Color("52e57b"), 26.0)
+	spawn_hit_ring(parent, pos + Vector2(0, -8), Color("ffd166"), 36.0)
+	spawn_burst(parent, pos + Vector2(0, -10), Color("7ae582"), 12, 95.0, 0.95, -55.0)
+	spawn_floating_text(parent, pos + Vector2(0, -24), "✚ HỒI SINH!", Color("8ee88e"))
